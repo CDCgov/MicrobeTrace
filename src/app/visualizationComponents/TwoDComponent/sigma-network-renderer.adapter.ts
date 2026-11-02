@@ -192,6 +192,9 @@ export interface SigmaPocLink {
   overlayDashColor?: string;
   overlayDashOpacity?: number;
   routing?: 'straight' | 'orthogonal';
+  changeOverlayColor?: string;
+  changeOverlayOpacity?: number;
+  changeOverlayDashed?: boolean;
   head?: 'arrow' | 'none';
   tail?: 'arrow' | 'none';
   raw: any;
@@ -293,6 +296,9 @@ interface SigmaEdgeAttributes extends Record<string, unknown> {
   overlayDashColor: string | null;
   overlayDashOpacity: number;
   routing: 'straight' | 'orthogonal';
+  changeOverlayColor: string | null;
+  changeOverlayOpacity: number;
+  changeOverlayDashed: boolean;
   sourceId: string;
   targetId: string;
   stableBucket: number;
@@ -870,6 +876,11 @@ export class SigmaNetworkRendererAdapter {
           ? Math.max(0, Math.min(1, Number(link.overlayDashOpacity)))
           : 1,
         routing: link.routing === 'orthogonal' ? 'orthogonal' : 'straight',
+        changeOverlayColor: link.changeOverlayColor || null,
+        changeOverlayOpacity: Number.isFinite(Number(link.changeOverlayOpacity))
+          ? Math.max(0, Math.min(1, Number(link.changeOverlayOpacity)))
+          : 0.82,
+        changeOverlayDashed: link.changeOverlayDashed === true,
         sourceId: link.source,
         targetId: link.target,
         stableBucket: stableHash(edgeId),
@@ -2296,9 +2307,15 @@ export class SigmaNetworkRendererAdapter {
     ));
     const overlayEdges = this.displayGraph.edges().filter(edgeId => (
       Boolean(this.displayGraph.getEdgeAttribute(edgeId, 'overlayDashColor'))
+      || Boolean(this.displayGraph.getEdgeAttribute(edgeId, 'changeOverlayColor'))
     ));
     this.edgeOverlayLayer.dataset.orthogonalLinkCount = String(routedEdges.length);
-    this.edgeOverlayLayer.dataset.duoLinkCount = String(overlayEdges.length);
+    this.edgeOverlayLayer.dataset.duoLinkCount = String(overlayEdges.filter(edgeId => (
+      Boolean(this.displayGraph.getEdgeAttribute(edgeId, 'overlayDashColor'))
+    )).length);
+    this.edgeOverlayLayer.dataset.changeLinkCount = String(overlayEdges.filter(edgeId => (
+      Boolean(this.displayGraph.getEdgeAttribute(edgeId, 'changeOverlayColor'))
+    )).length);
     if (routedEdges.length === 0 && overlayEdges.length === 0) return;
     let maxOverlayStrokeWidth = 0;
 
@@ -2352,7 +2369,8 @@ export class SigmaNetworkRendererAdapter {
 
     // Cytoscape represented a two-origin link as a solid edge for the first
     // origin with a dashed edge for the second. Keep one resident Sigma edge
-    // and reproduce the second source as a lightweight Canvas overlay.
+    // and reproduce the second source as a lightweight Canvas overlay. Change
+    // highlighting uses a separate halo so it does not replace either origin.
     overlayEdges.forEach(edgeId => {
       const [sourceId, targetId] = this.displayGraph.extremities(edgeId);
       const source = this.displayGraph.getNodeAttributes(sourceId);
@@ -2366,47 +2384,73 @@ export class SigmaNetworkRendererAdapter {
         (sourcePoint.y > height && targetPoint.y > height)
       ) return;
 
-      context.save();
-      context.strokeStyle = String(this.displayGraph.getEdgeAttribute(edgeId, 'overlayDashColor'));
-      context.globalAlpha = Number(this.displayGraph.getEdgeAttribute(edgeId, 'overlayDashOpacity'));
-      // Match the primary edge's zoom scaling, emphasis, and minimum width.
-      // Sigma's edge shader renders its scaled thickness at half the size.
-      const edgeSize = this.renderer!.getEdgeDisplayData(edgeId)!.size;
-      context.lineWidth = Math.max(
+      const changeColor = this.displayGraph.getEdgeAttribute(edgeId, 'changeOverlayColor');
+      const duoColor = this.displayGraph.getEdgeAttribute(edgeId, 'overlayDashColor');
+      // Match the primary edge's zoom scaling and minimum rendered width.
+      const edgeSize = this.renderer!.getEdgeDisplayData(edgeId)?.size
+        ?? Number(this.displayGraph.getEdgeAttribute(edgeId, 'size'));
+      const edgeWidth = Math.max(
         this.renderer!.getSetting('minEdgeThickness'),
         this.renderer!.scaleSize(edgeSize),
       ) / 2;
-      maxOverlayStrokeWidth = Math.max(maxOverlayStrokeWidth, context.lineWidth);
-      context.lineCap = 'butt';
-      context.setLineDash([10, 10]);
-      context.lineDashOffset = 5;
-      context.beginPath();
-      if (sourceId === targetId) {
-        const radius = this.renderer!.scaleSize(Number(source.size)) + context.lineWidth * 2 + 6;
-        context.arc(sourcePoint.x + radius * 0.45, sourcePoint.y - radius * 0.45, radius, 0.35, Math.PI * 1.85);
-      } else {
-        const clipped = clipSigmaEdgeSegment(
-          {
-            ...sourcePoint,
-            radius: this.getOverlayNodeRadius(sourceId, source),
-            shape: source.shape,
-          },
-          {
-            ...targetPoint,
-            radius: this.getOverlayNodeRadius(targetId, target),
-            shape: target.shape,
-          },
-          context.lineWidth,
-        );
-        if (!clipped) {
-          context.restore();
-          return;
+      const overlaySpecs = [
+        changeColor ? {
+          color: String(changeColor),
+          opacity: Number(this.displayGraph.getEdgeAttribute(edgeId, 'changeOverlayOpacity')),
+          width: Math.max(2.5, edgeWidth + 4),
+          dash: this.displayGraph.getEdgeAttribute(edgeId, 'changeOverlayDashed') ? [7, 5] : []
+        } : null,
+        changeColor ? {
+          color: String(this.displayGraph.getEdgeAttribute(edgeId, 'color')),
+          opacity: Number(this.displayGraph.getEdgeAttribute(edgeId, 'opacity')),
+          width: edgeWidth,
+          dash: []
+        } : null,
+        duoColor ? {
+          color: String(duoColor),
+          opacity: Number(this.displayGraph.getEdgeAttribute(edgeId, 'overlayDashOpacity')),
+          width: edgeWidth,
+          dash: [10, 10]
+        } : null
+      ].filter(Boolean) as Array<{ color: string; opacity: number; width: number; dash: number[] }>;
+
+      overlaySpecs.forEach(spec => {
+        maxOverlayStrokeWidth = Math.max(maxOverlayStrokeWidth, spec.width);
+        context.save();
+        context.strokeStyle = spec.color;
+        context.globalAlpha = spec.opacity;
+        context.lineWidth = spec.width;
+        context.lineCap = spec.dash.length ? 'butt' : 'round';
+        context.setLineDash(spec.dash);
+        context.lineDashOffset = spec.dash.length ? 5 : 0;
+        context.beginPath();
+        if (sourceId === targetId) {
+          const radius = this.renderer!.scaleSize(Number(source.size)) + context.lineWidth * 2 + 6;
+          context.arc(sourcePoint.x + radius * 0.45, sourcePoint.y - radius * 0.45, radius, 0.35, Math.PI * 1.85);
+        } else {
+          const clipped = clipSigmaEdgeSegment(
+            {
+              ...sourcePoint,
+              radius: this.getOverlayNodeRadius(sourceId, source),
+              shape: source.shape,
+            },
+            {
+              ...targetPoint,
+              radius: this.getOverlayNodeRadius(targetId, target),
+              shape: target.shape,
+            },
+            context.lineWidth,
+          );
+          if (!clipped) {
+            context.restore();
+            return;
+          }
+          context.moveTo(clipped.source.x, clipped.source.y);
+          context.lineTo(clipped.target.x, clipped.target.y);
         }
-        context.moveTo(clipped.source.x, clipped.source.y);
-        context.lineTo(clipped.target.x, clipped.target.y);
-      }
-      context.stroke();
-      context.restore();
+        context.stroke();
+        context.restore();
+      });
     });
 
     // This Canvas must stay above the WebGL stage so the second origin is

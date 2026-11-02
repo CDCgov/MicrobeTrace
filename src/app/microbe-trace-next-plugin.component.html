@@ -158,6 +158,75 @@
         </div>
       </div>
 
+      @if (SelectedTimelineChangeHighlightVariable && SelectedTimelineVariable !== 'None') {
+        @if (timelineComparisonDrawerOpen) {
+          <aside class="timeline-comparison-drawer" data-testid="timeline-comparison-drawer" aria-labelledby="timeline-comparison-title">
+            <header>
+              <div>
+                <span class="timeline-comparison-eyebrow">Timeline comparison</span>
+                <h2 id="timeline-comparison-title">What changed?</h2>
+              </div>
+              <button type="button" class="timeline-comparison-close" data-testid="timeline-comparison-close" aria-label="Collapse timeline comparison" (click)="toggleTimelineComparisonDrawer()">×</button>
+            </header>
+
+            @if (timelineComparisonResult; as comparison) {
+              <div class="timeline-comparison-dates">
+                <div><span>Baseline</span><strong>{{ formatTimelineComparisonDate(comparison.baselineDate) }}</strong></div>
+                <span class="timeline-comparison-arrow" aria-hidden="true">→</span>
+                <div><span>Current</span><strong>{{ formatTimelineComparisonDate(comparison.currentDate) }}</strong></div>
+              </div>
+
+              <div class="timeline-change-summary" aria-live="polite" data-testid="timeline-change-summary">
+                <div class="timeline-change-stat timeline-change-stat--new"><strong>{{ comparison.summary.newCases }}</strong><span>New cases</span></div>
+                <div class="timeline-change-stat timeline-change-stat--link"><strong>{{ comparison.summary.newLinks }}</strong><span>New links</span></div>
+                <div class="timeline-change-stat timeline-change-stat--merge"><strong>{{ comparison.summary.mergedClusters }}</strong><span>Merges</span></div>
+                <div class="timeline-change-stat timeline-change-stat--growth"><strong>{{ comparison.summary.expandedClusters }}</strong><span>Expansions</span></div>
+              </div>
+
+              <p class="timeline-comparison-narrative">{{ getTimelineComparisonSummaryLabel() }}</p>
+
+              @if (comparison.clusterChanges.length > 0) {
+                <section class="timeline-cluster-change-list" aria-labelledby="timeline-cluster-change-heading">
+                  <h3 id="timeline-cluster-change-heading">Structural changes</h3>
+                  @for (change of comparison.clusterChanges; track change.id) {
+                    <div class="timeline-cluster-change-item">
+                      <span class="timeline-cluster-change-icon" [class.timeline-cluster-change-icon--merge]="change.type === 'merge'" aria-hidden="true">{{ change.type === 'merge' ? '⇢' : '+' }}</span>
+                      <div>
+                        <strong>{{ change.type === 'merge' ? 'Cluster merge' : 'Cluster expanded' }}</strong>
+                        <span>
+                          @if (change.type === 'merge') {
+                            {{ change.baselineClusterCount }} baseline clusters joined
+                          } @else {
+                            {{ change.newNodeCount }} case{{ change.newNodeCount === 1 ? '' : 's' }} and {{ change.newLinkCount }} link{{ change.newLinkCount === 1 ? '' : 's' }} added
+                          }
+                        </span>
+                      </div>
+                    </div>
+                  }
+                </section>
+              }
+
+              <section class="timeline-change-legend" aria-label="Change highlight legend">
+                <span><i class="timeline-legend-node-new" aria-hidden="true"></i>New case</span>
+                <span><i class="timeline-legend-link-new" aria-hidden="true"></i>New link</span>
+                <span><i class="timeline-legend-link-bridge" aria-hidden="true"></i>Cluster-joining link</span>
+                @if (timelineComparisonFadeContext) {
+                  <span><i class="timeline-legend-context" aria-hidden="true"></i>Unchanged context</span>
+                }
+              </section>
+
+              @if (comparison.summary.createdBridges > 0) {
+                <div class="timeline-comparison-callout"><strong>{{ comparison.summary.createdBridges }}</strong> cluster-joining link{{ comparison.summary.createdBridges === 1 ? '' : 's' }} created at this checkpoint</div>
+              }
+            } @else {
+              <div class="timeline-comparison-empty" data-testid="timeline-comparison-empty">Move the timeline to a dated checkpoint to see what changed.</div>
+            }
+          </aside>
+        } @else {
+          <button type="button" class="timeline-comparison-reopen" data-testid="timeline-comparison-reopen" (click)="toggleTimelineComparisonDrawer()"><span aria-hidden="true">＋</span> What changed?</button>
+        }
+      }
+
       <p-dialog class="table-z-index" id="global-settings-link-color-table"
         position="right"
         [(visible)]="GlobalSettingsLinkColorDialogSettings.isVisible"
@@ -1263,6 +1332,45 @@
                   <div class="form-group row " title="How much time between ticks of the timeline (ms)?">
                     <div class="col-6"><label>Timeline Speed: {{ timelineSpeed }} ms</label></div>
                     <div class="col-6"><input type="range" class="custom-range" min="0" step="1" [max]="timelineSpeedOptions.length - 1" [ngModel]="timelineSpeedIndex" (ngModelChange)="onTimelineSpeedIndexChanged($event)"></div>
+                  </div>
+                  <div class="timeline-change-settings" [class.timeline-change-settings--disabled]="SelectedTimelineVariable === 'None'">
+                    <div class="form-group row timeline-change-toggle-row" title="Explain what changed between the current timeline checkpoint and a baseline.">
+                      <div class="col-6">
+                        <label for="timeline-change-highlight">Highlight changes</label>
+                        <small>Compare two dated network states</small>
+                      </div>
+                      <div class="col-6 timeline-change-switch-cell">
+                        <label class="timeline-change-switch" for="timeline-change-highlight">
+                          <input type="checkbox" id="timeline-change-highlight" data-testid="timeline-change-highlight" [ngModel]="SelectedTimelineChangeHighlightVariable" (ngModelChange)="onTimelineChangeHighlightChanged($event)" [disabled]="SelectedTimelineVariable === 'None'">
+                          <span aria-hidden="true"></span>
+                        </label>
+                      </div>
+                    </div>
+                    @if (SelectedTimelineChangeHighlightVariable) {
+                      <div class="form-group row" title="Choose the dated network state to use as the comparison baseline.">
+                        <div class="col-6"><label for="timeline-change-baseline">Compare with</label></div>
+                        <div class="col-6">
+                          <p-select id="timeline-change-baseline" data-testid="timeline-change-baseline" class="width-percent-100" appendTo="body" [options]="timelineComparisonBaselineOptions" [ngModel]="SelectedTimelineComparisonBaselineMode" (onChange)="onTimelineComparisonBaselineChanged($event.value)"></p-select>
+                        </div>
+                      </div>
+                      @if (SelectedTimelineComparisonBaselineMode === 'custom') {
+                        <div class="form-group row" title="Choose a baseline date inside the selected timeline range.">
+                          <div class="col-6"><label for="timeline-change-custom-baseline">Baseline date</label></div>
+                          <div class="col-6">
+                            <input type="date" id="timeline-change-custom-baseline" data-testid="timeline-change-custom-baseline" class="form-control form-control-sm" [ngModel]="timelineComparisonCustomBaselineInput" (ngModelChange)="onTimelineComparisonCustomBaselineChanged($event)">
+                          </div>
+                        </div>
+                      }
+                      <div class="form-group row timeline-change-context-row" title="Fade unchanged nodes and links without removing them from the network.">
+                        <div class="col-6"><label for="timeline-change-fade-context">Fade unchanged context</label></div>
+                        <div class="col-6 timeline-change-switch-cell">
+                          <label class="timeline-change-switch" for="timeline-change-fade-context">
+                            <input type="checkbox" id="timeline-change-fade-context" data-testid="timeline-change-fade-context" [ngModel]="timelineComparisonFadeContext" (ngModelChange)="onTimelineComparisonFadeContextChanged($event)">
+                            <span aria-hidden="true"></span>
+                          </label>
+                        </div>
+                      </div>
+                    }
                   </div>
                   <div>Timeline works on 2D Network, Map, and Bubble Views.</div>
                 </div>

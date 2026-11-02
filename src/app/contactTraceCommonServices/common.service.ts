@@ -47,6 +47,11 @@ import {
     type StoredDistanceEdgeCache,
     type ThresholdSweepSummary
 } from './threshold-analysis';
+import {
+    buildTemporalComparison,
+    type TemporalComparisonBaselineMode,
+    type TemporalComparisonResult
+} from './temporal-comparison';
 import * as tn93 from 'tn93';
 import { normalizeHIVTraceNetwork } from './hivtrace-import';
 import type { ClusterGeneticEdge } from '../visualizationComponents/TwoDComponent/cluster-merge-layout';
@@ -678,6 +683,10 @@ export class CommonService extends AppComponentBase implements OnInit {
             'selected-node-stroke-color': '#ff8300',
             'selected-node-stroke-width': '4px',
             'timeline-date-field': 'None',
+            'timeline-change-baseline-mode': 'previous',
+            'timeline-change-custom-baseline': '',
+            'timeline-change-fade-context': true,
+            'timeline-change-highlight': false,
             'timeline-noncumulative': true,
             'tree-animation-on': true,
             'tree-bootstrap-custom-replicates': 100,
@@ -4703,6 +4712,35 @@ align(params): Promise<any> {
     getVisibleLinksIgnoringTimeline(copy: any = false) {
         return this.getVisibleLinks(copy);
     };
+
+    /**
+     * Builds the optional before/after comparison used by Timeline change highlighting.
+     * It reads the non-timeline-filtered graph so both snapshots use the same active
+     * threshold, subset, and cluster visibility rules.
+     */
+    getTemporalComparisonResult(): TemporalComparisonResult | null {
+        const widgets = this.session.style.widgets;
+        const dateField = String(widgets['timeline-date-field'] ?? 'None');
+        if (widgets['timeline-change-highlight'] !== true || dateField === 'None') {
+            return null;
+        }
+
+        if (!this.hasValidTimelineDateValue(this.session.state.timeStart)
+            || !this.hasValidTimelineDateValue(this.session.state.timeEnd)) {
+            return null;
+        }
+
+        return buildTemporalComparison({
+            nodes: this.getVisibleNodesIgnoringTimeline(false),
+            links: this.getVisibleLinksIgnoringTimeline(false),
+            dateField,
+            rangeStart: moment(this.session.state.timeStart).toDate(),
+            currentDate: moment(this.session.state.timeEnd).toDate(),
+            baselineMode: (widgets['timeline-change-baseline-mode'] || 'previous') as TemporalComparisonBaselineMode,
+            customBaselineDate: widgets['timeline-change-custom-baseline'] || null,
+            fadeUnchangedContext: widgets['timeline-change-fade-context'] !== false
+        });
+    }
 
     /**
      * Gets visible clusters for non-target data views while ignoring the timeline-specific node gate.

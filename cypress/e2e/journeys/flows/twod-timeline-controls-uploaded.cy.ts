@@ -299,6 +299,72 @@ describe('Journey Flow - 2D uploaded timeline controls', () => {
     });
   });
 
+  it('explains changes from the previous checkpoint without changing current membership', () => {
+    let nodeIdsBeforeComparison: string[] = [];
+    let linkIdsBeforeComparison: string[] = [];
+
+    launchProfileToTwoD(profile);
+    assertAfterLaunchCounts(profile);
+    setTimelineField(timeline.field);
+    waitForTwoDRenderIdle();
+    clickTimelineSliderAtDate(midCheckpoint.date);
+    waitForTwoDRenderIdle();
+
+    cy.window().then((win: unknown) => {
+      const typedWindow = win as WinWithCy;
+      nodeIdsBeforeComparison = getRenderedVisibleNodeIds(typedWindow);
+      linkIdsBeforeComparison = getRenderedVisibleLinkIds(typedWindow);
+    });
+
+    cy.openGlobalSettings();
+    cy.contains('.nav-link:visible', 'Timeline').click({ force: true });
+    cy.get('[data-testid="timeline-change-highlight"]')
+      .should('be.enabled')
+      .check({ force: true });
+    cy.window()
+      .its('commonService.session.style.widgets.timeline-change-highlight')
+      .should('equal', true);
+    cy.closeGlobalSettings();
+    waitForTwoDRenderIdle();
+
+    cy.get('[data-testid="timeline-comparison-drawer"]', { timeout: 15000 }).should('be.visible');
+    cy.get('[data-testid="timeline-change-summary"]').should('be.visible');
+
+    cy.window().should((win: unknown) => {
+      const typedWindow = win as WinWithCy;
+      const comparison = typedWindow.commonService.getTemporalComparisonResult();
+      expect(comparison, 'temporal comparison result').to.exist;
+      expect(comparison.summary.newCases, 'new cases').to.be.greaterThan(0);
+      expect(comparison.summary.newLinks, 'new links').to.be.greaterThan(0);
+
+      expect(getRenderedVisibleNodeIds(typedWindow), 'comparison preserves current node membership')
+        .to.deep.equal(nodeIdsBeforeComparison);
+      expect(getRenderedVisibleLinkIds(typedWindow), 'comparison preserves current link membership')
+        .to.deep.equal(linkIdsBeforeComparison);
+
+      const renderedNewNodes = typedWindow.cytoscapeInstance
+        .nodes('[temporalChangeStatus = "new"]')
+        .filter((node: any) => node.children().length === 0);
+      const renderedNewLinks = typedWindow.cytoscapeInstance
+        .edges('[temporalChangeStatus = "new"], [temporalChangeStatus = "bridge"]');
+      const renderedNewLogicalLinkIds = Array.from(new Set(
+        renderedNewLinks.map((edge: any) => normalizeLogicalLinkId(String(edge.id()))),
+      ));
+
+      expect(renderedNewNodes.length, 'rendered new cases').to.equal(comparison.summary.newCases);
+      expect(renderedNewLogicalLinkIds.length, 'rendered logical new links').to.equal(comparison.summary.newLinks);
+      renderedNewNodes.forEach((node: any) => {
+        expect(normalizeColor(node.style('border-color')), `new-case ring for ${node.id()}`)
+          .to.equal('rgb(249,115,22)');
+      });
+    });
+
+    cy.get('[data-testid="timeline-comparison-close"]').click();
+    cy.get('[data-testid="timeline-comparison-drawer"]').should('not.exist');
+    cy.get('[data-testid="timeline-comparison-reopen"]').should('be.visible').click();
+    cy.get('[data-testid="timeline-comparison-drawer"]').should('be.visible');
+  });
+
   it('keeps edited 2D node colors after timeline mode is turned off', () => {
     const updatedNodeColor = '#123456';
     const expectedNodeColor = normalizeColor(hexToRgbString(updatedNodeColor));

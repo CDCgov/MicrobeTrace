@@ -30,6 +30,10 @@ import { KeyTablesComponent } from './visualizationComponents/KeyTablesComponent
 import { KEY_TABLE_NAMES, KeyTableName, KeyTablesController } from './visualizationComponents/KeyTablesComponent/key-tables.controller';
 import { NetworkStatisticsComponent } from './visualizationComponents/NetworkStatisticsComponent/network-statistics-plugin.component';
 import type { ThresholdSweepSummary } from './contactTraceCommonServices/threshold-analysis';
+import type {
+    TemporalComparisonBaselineMode,
+    TemporalComparisonResult
+} from './contactTraceCommonServices/temporal-comparison';
 import { FEATURE_FLAGS } from './feature-flags';
 import {
     computeComponentStructureMetrics,
@@ -403,6 +407,17 @@ export class MicrobeTraceNextHomeComponent extends AppComponentBase implements A
     SelectedLinkColorVariable: string = '#1f77b4';
     SelectedColorLinksByVariable: string = 'origin';
     SelectedTimelineVariable: string = 'None';
+    SelectedTimelineChangeHighlightVariable: boolean = false;
+    SelectedTimelineComparisonBaselineMode: TemporalComparisonBaselineMode = 'previous';
+    timelineComparisonCustomBaselineInput: string = '';
+    timelineComparisonFadeContext: boolean = true;
+    timelineComparisonDrawerOpen: boolean = true;
+    timelineComparisonResult: TemporalComparisonResult | null = null;
+    readonly timelineComparisonBaselineOptions = [
+        { label: 'Previous checkpoint', value: 'previous' },
+        { label: 'Start of selected range', value: 'range-start' },
+        { label: 'Custom date', value: 'custom' }
+    ];
     timelineSpeedOptions: number[] = [50, 100, 200, 300, 400, 500, 600, 700, 800, 900, 1000];
     timelineSpeed: number = 200;
     timelineSpeedIndex: number = this.timelineSpeedOptions.indexOf(this.timelineSpeed);
@@ -484,6 +499,10 @@ export class MicrobeTraceNextHomeComponent extends AppComponentBase implements A
     public timelineRangeEndInput: string = '';
 
     private rangeSelection: any;
+
+    private timelineComparisonMarker: any;
+
+    private timelineComparisonMarkerLabel: any;
 
     private timelineDomainStart: Date | null = null;
 
@@ -756,6 +775,7 @@ export class MicrobeTraceNextHomeComponent extends AppComponentBase implements A
         this.SelectedColorLinksByVariable = this.commonService.GlobalSettingsModel.SelectedColorLinksByVariable;
 
         this.SelectedTimelineVariable = this.commonService.session.style.widgets['node-timeline-variable'];
+        this.syncTimelineComparisonSettingsFromWidgets();
         this.SelectedColorVariable = this.commonService.session.style.widgets['selected-color'];
 
         this.setKeyTableDisplayMode('node-color', this.normalizeKeyTableDisplayMode(this.commonService.GlobalSettingsModel.SelectedNodeColorTableTypesVariable ?? this.SelectedNodeColorTableTypesVariable));
@@ -2400,6 +2420,7 @@ export class MicrobeTraceNextHomeComponent extends AppComponentBase implements A
 
     applyStyleFileSettings() {
         this.widgets = this.commonService.session.style.widgets;
+        this.syncTimelineComparisonSettingsFromWidgets();
 
         if (this.SelectedClusterMinimumSizeVariable != this.widgets['cluster-minimum-size']){
             this.SelectedClusterMinimumSizeVariable = this.widgets['cluster-minimum-size'];
@@ -3757,6 +3778,7 @@ ${warnings.join('\n')}`,
             .text((date: Date) => this.timelineTickDateFormat?.(date) ?? '');
 
         this.syncTimelineRangeGraphics();
+        this.syncTimelineComparisonGraphics();
         const activeX = this.xAttribute(activeDate);
         this.currentTimelineValue = activeX;
         this.handle?.attr('cx', activeX);
@@ -3790,8 +3812,101 @@ ${warnings.join('\n')}`,
         // events. Explorer and other static views keep their current graph.
         this.commonService.setNodeVisibility(false);
         this.commonService.setLinkVisibility(false);
+        this.refreshTimelineComparison();
         this.commonService.updateStatistics();
         this.scheduleTimelineTablesRefresh();
+    }
+
+    private syncTimelineComparisonSettingsFromWidgets(): void {
+        const widgets = this.commonService.session.style.widgets;
+        this.SelectedTimelineChangeHighlightVariable = widgets['timeline-change-highlight'] === true;
+        const baselineMode = String(widgets['timeline-change-baseline-mode'] || 'previous');
+        this.SelectedTimelineComparisonBaselineMode = (
+            baselineMode === 'range-start' || baselineMode === 'custom'
+                ? baselineMode
+                : 'previous'
+        );
+        this.timelineComparisonCustomBaselineInput = String(widgets['timeline-change-custom-baseline'] || '');
+        this.timelineComparisonFadeContext = widgets['timeline-change-fade-context'] !== false;
+        this.refreshTimelineComparison();
+    }
+
+    private refreshTimelineComparison(): void {
+        this.timelineComparisonResult = this.commonService.getTemporalComparisonResult();
+        this.syncTimelineComparisonGraphics();
+        this.cdref.markForCheck();
+    }
+
+    public onTimelineChangeHighlightChanged(enabled: boolean): void {
+        this.SelectedTimelineChangeHighlightVariable = enabled;
+        this.commonService.session.style.widgets['timeline-change-highlight'] = enabled;
+        if (enabled) this.timelineComparisonDrawerOpen = true;
+        this.applyTimelineVisibility();
+    }
+
+    public onTimelineComparisonBaselineChanged(mode: TemporalComparisonBaselineMode): void {
+        this.SelectedTimelineComparisonBaselineMode = mode;
+        this.commonService.session.style.widgets['timeline-change-baseline-mode'] = mode;
+        this.applyTimelineVisibility();
+    }
+
+    public onTimelineComparisonCustomBaselineChanged(value: string): void {
+        this.timelineComparisonCustomBaselineInput = value;
+        this.commonService.session.style.widgets['timeline-change-custom-baseline'] = value;
+        this.applyTimelineVisibility();
+    }
+
+    public onTimelineComparisonFadeContextChanged(enabled: boolean): void {
+        this.timelineComparisonFadeContext = enabled;
+        this.commonService.session.style.widgets['timeline-change-fade-context'] = enabled;
+        this.applyTimelineVisibility();
+    }
+
+    public toggleTimelineComparisonDrawer(): void {
+        this.timelineComparisonDrawerOpen = !this.timelineComparisonDrawerOpen;
+    }
+
+    public formatTimelineComparisonDate(value: Date | string | null | undefined): string {
+        if (!value) return '—';
+        const parsed = moment(value);
+        return parsed.isValid() ? parsed.format('MMM D, YYYY') : '—';
+    }
+
+    public getTimelineComparisonSummaryLabel(): string {
+        const summary = this.timelineComparisonResult?.summary;
+        if (!summary) return 'Choose an active timeline checkpoint to compare.';
+        if (this.timelineComparisonResult
+            && this.timelineComparisonResult.baselineDate.getTime() === this.timelineComparisonResult.currentDate.getTime()) {
+            return 'Move to another checkpoint to compare changes.';
+        }
+        const totalChanges = summary.newCases + summary.newLinks + summary.expandedClusters
+            + summary.mergedClusters + summary.createdBridges;
+        if (totalChanges === 0) return 'No network changes between these checkpoints.';
+        return `${summary.newCases} new case${summary.newCases === 1 ? '' : 's'}, `
+            + `${summary.newLinks} new link${summary.newLinks === 1 ? '' : 's'}, `
+            + `${summary.mergedClusters} merge${summary.mergedClusters === 1 ? '' : 's'}.`;
+    }
+
+    private syncTimelineComparisonGraphics(): void {
+        if (!this.timelineComparisonMarker || !this.timelineComparisonMarkerLabel || !this.xAttribute) {
+            return;
+        }
+
+        const result = this.timelineComparisonResult;
+        const visible = this.SelectedTimelineChangeHighlightVariable
+            && !!result
+            && result.baselineDate.getTime() !== result.currentDate.getTime();
+        this.timelineComparisonMarker.style('display', visible ? null : 'none');
+        this.timelineComparisonMarkerLabel.style('display', visible ? null : 'none');
+        if (!visible || !result) return;
+
+        const baselineX = this.xAttribute(result.baselineDate);
+        this.timelineComparisonMarker
+            .attr('x1', baselineX)
+            .attr('x2', baselineX);
+        this.timelineComparisonMarkerLabel
+            .attr('x', baselineX)
+            .text('Baseline');
     }
 
     private setTimelineRange(
@@ -3857,6 +3972,8 @@ ${warnings.join('\n')}`,
             console.log('timeline changed: ', e);
         }
         d3.select('#global-timeline svg').remove();
+        this.timelineComparisonMarker = null;
+        this.timelineComparisonMarkerLabel = null;
         this.stopTimelinePlayback();
         this.timelineDomainStart = null;
         this.timelineDomainEnd = null;
@@ -4017,6 +4134,16 @@ ${warnings.join('\n')}`,
             .attr("class", "timeline-selected-range")
             .attr("x1", this.xAttribute.range()[0])
             .attr("x2", this.xAttribute.range()[1]);
+        this.timelineComparisonMarker = slider.append('line')
+            .attr('class', 'timeline-comparison-marker')
+            .attr('y1', -20)
+            .attr('y2', 18)
+            .style('display', 'none');
+        this.timelineComparisonMarkerLabel = slider.append('text')
+            .attr('class', 'timeline-comparison-marker-label')
+            .attr('text-anchor', 'middle')
+            .attr('y', -28)
+            .style('display', 'none');
         slider.append('line')
             // Pre D3
             // .select(function() { return this.parentNode.appendChild(this.cloneNode(true)); })

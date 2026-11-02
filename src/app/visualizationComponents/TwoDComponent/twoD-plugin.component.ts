@@ -47,6 +47,10 @@ import {
     type ThresholdSensitivityModel,
     type ThresholdStabilityReport
 } from '@app/contactTraceCommonServices/threshold-sensitivity';
+import {
+    getTemporalLinkKey,
+    type TemporalNodeChangeStatus
+} from '@app/contactTraceCommonServices/temporal-comparison';
 import { buildPieChartPathSlices, buildPieChartSlicesWithSegmentedFills, buildPieChartSvgDataUri, getCollapsedAggregateBorderWidth, getCollapsedAggregateMinimumRenderedSize, PieChartSlice } from '@app/contactTraceCommonServices/pie-chart-utils';
 import { buildCanonicalNodeColorCounts } from '@app/contactTraceCommonServices/color-mapping.service';
 import {
@@ -645,6 +649,7 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Aft
             y: node.y,
             visible: node.visible,
             selected: node.selected,
+            temporalChangeStatus: node.temporalChangeStatus,
             degree: node.degree,
             label: node.label,
             isCollapsedAggregate: node.isCollapsedAggregate,
@@ -1676,6 +1681,37 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Aft
         return { nodes, links };
     }
 
+    private applyTemporalComparisonStatus(networkData: { nodes: any[]; links: any[] }): void {
+        const comparison = this.commonService.getTemporalComparisonResult();
+        if (!comparison) {
+            networkData.nodes.forEach(node => delete node.temporalChangeStatus);
+            networkData.links.forEach(link => delete link.temporalChangeStatus);
+            return;
+        }
+
+        const statusPriority: Record<TemporalNodeChangeStatus, number> = {
+            unchanged: 0,
+            historical: 1,
+            changed: 2,
+            new: 3
+        };
+        networkData.nodes.forEach(node => {
+            const memberIds = node?.isCollapsedAggregate === true
+                ? (node.collapsedMemberIds || []).map((memberId: any) => String(memberId))
+                : [this.getNodeId(node)];
+            node.temporalChangeStatus = memberIds
+                .map((memberId: string) => comparison.nodeStatusById[memberId])
+                .filter(Boolean)
+                .sort((left, right) => statusPriority[right] - statusPriority[left])[0];
+        });
+
+        networkData.links.forEach((link, index) => {
+            const comparisonKey = String(link?.temporalComparisonKey || getTemporalLinkKey(link, index));
+            link.temporalComparisonKey = comparisonKey;
+            link.temporalChangeStatus = comparison.linkStatusById[comparisonKey];
+        });
+    }
+
     private getSigmaGroupColor(group: string): string {
         try {
             return this.widgets['polygons-color-show']
@@ -1929,6 +1965,7 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Aft
                 timelineTick || this.isTimelineFilteringActive()
             );
             this.normalizeNetworkDataForCytoscape(networkData, false);
+            this.applyTemporalComparisonStatus(networkData);
             const sigmaGroupingNodes = networkData.nodes;
             networkData = this.applyNodeCollapseToNetworkData(networkData);
             this.normalizeNetworkDataForCytoscape(networkData, false);
@@ -1946,6 +1983,7 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Aft
                 this.sigmaRenderer.setEdgeDetailMode('detail');
                 this.widgets['network-edge-detail-mode'] = 'detail';
             }
+            this.applyTemporalComparisonStatus(networkData);
 
             networkData.nodes.forEach(node => {
                 node.nodeSize = Number(this.getNodeSize(node));
@@ -2057,8 +2095,15 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Aft
                 const [color, opacity] = this.getNodeColor(node);
                 const nodeId = this.getNodeId(node);
                 const shapeKey = this.getNodeShape(node);
-                const borderColor = String(node.borderColor || '#000000');
-                const borderWidth = this.getNodeBorderWidth(node);
+                const temporalChangeStatus = String(node.temporalChangeStatus || '');
+                const borderColor = temporalChangeStatus === 'new'
+                    ? '#f97316'
+                    : temporalChangeStatus === 'changed' ? '#7c3aed' : String(node.borderColor || '#000000');
+                const borderWidth = temporalChangeStatus === 'new'
+                    ? Math.max(5, this.getNodeBorderWidth(node))
+                    : temporalChangeStatus === 'changed'
+                        ? Math.max(4, this.getNodeBorderWidth(node))
+                        : this.getNodeBorderWidth(node);
                 const size = this.getSigmaNodeRadius(node);
                 const imageDataUri = node.pieBackgroundImage || this.getMixedColorNodeImage(
                     node,
@@ -2086,7 +2131,9 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Aft
                     borderColor,
                     borderWidth,
                     color: String(color || '#2563eb'),
-                    opacity: Number.isFinite(Number(opacity)) ? Number(opacity) : 1,
+                    opacity: temporalChangeStatus === 'historical'
+                        ? Math.min(0.2, Number.isFinite(Number(opacity)) ? Number(opacity) : 1)
+                        : Number.isFinite(Number(opacity)) ? Number(opacity) : 1,
                     size,
                     selected: node.selected === true,
                     group,
@@ -2108,21 +2155,30 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Aft
                     : null;
                 const linkColor = this.getLinkColor(firstOriginLink);
                 const overlayDashColor = secondOriginLink ? this.getLinkColor(secondOriginLink) : null;
+                const temporalChangeStatus = String(link.temporalChangeStatus || '');
+                const temporalOverlayColor = temporalChangeStatus === 'bridge'
+                    ? '#7c3aed'
+                    : temporalChangeStatus === 'new' ? '#f97316' : null;
                 const extremities = this.getSigmaLinkExtremities(link);
                 return {
                     id: String(link.id ?? `${this.getLinkEndpointId(link.source)}--${this.getLinkEndpointId(link.target)}--${index}`),
                     source: this.getLinkEndpointId(link.source),
                     target: this.getLinkEndpointId(link.target),
                     color: String(linkColor.color || '#94a3b8'),
-                    opacity: Number.isFinite(Number(linkColor.opacity))
-                        ? Math.max(0, Math.min(1, Number(linkColor.opacity)))
-                        : 0.25,
+                    opacity: temporalChangeStatus === 'historical'
+                        ? Math.min(0.14, Number.isFinite(Number(linkColor.opacity)) ? Number(linkColor.opacity) : 0.25)
+                        : Number.isFinite(Number(linkColor.opacity))
+                            ? Math.max(0, Math.min(1, Number(linkColor.opacity)))
+                            : 0.25,
                     size: Math.max(0.25, Number(this.getLinkWidth(link)) || 0.75),
                     distance: Number.isFinite(Number(link.distance)) ? Number(link.distance) : undefined,
                     label: String(this.getLinkLabel(link).text || ''),
                     labelSize: Math.max(6, Number(this.widgets['link-label-size']) || 12),
                     overlayDashColor: overlayDashColor?.color,
                     overlayDashOpacity: overlayDashColor?.opacity,
+                    changeOverlayColor: temporalOverlayColor || undefined,
+                    changeOverlayOpacity: temporalOverlayColor ? 0.82 : undefined,
+                    changeOverlayDashed: temporalChangeStatus === 'bridge',
                     ...extremities,
                     raw: link
                 };
@@ -3559,7 +3615,62 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Aft
                 }
             }
         ];
-        return [...baseStyles, ...sensitivityStyles];
+        const temporalStyles: cytoscape.StylesheetCSS[] = [
+            {
+                selector: 'node[temporalChangeStatus = "historical"]',
+                style: { opacity: 0.2 }
+            },
+            {
+                selector: 'node[temporalChangeStatus = "changed"]',
+                style: {
+                    'border-color': '#7c3aed',
+                    'border-width': 4,
+                    'overlay-color': '#7c3aed',
+                    'overlay-opacity': 0.08,
+                    'overlay-padding': 4
+                }
+            },
+            {
+                selector: 'node[temporalChangeStatus = "new"]',
+                style: {
+                    'border-color': '#f97316',
+                    'border-width': 5,
+                    'overlay-color': '#f97316',
+                    'overlay-opacity': 0.16,
+                    'overlay-padding': 6
+                }
+            },
+            {
+                selector: 'edge[temporalChangeStatus = "historical"]',
+                style: { 'line-opacity': 0.14 }
+            },
+            {
+                selector: 'edge[temporalChangeStatus = "new"]',
+                style: {
+                    'underlay-color': '#f97316',
+                    'underlay-opacity': 0.82,
+                    'underlay-padding': 3
+                }
+            },
+            {
+                selector: 'edge[temporalChangeStatus = "bridge"]',
+                style: {
+                    'line-style': 'dashed',
+                    'underlay-color': '#7c3aed',
+                    'underlay-opacity': 0.9,
+                    'underlay-padding': 4
+                }
+            },
+            {
+                selector: 'node[temporalChangeStatus]:selected',
+                style: {
+                    'border-color': 'data(selectedBorderColor)',
+                    'border-width': 6,
+                    opacity: 1
+                }
+            }
+        ];
+        return [...baseStyles, ...sensitivityStyles, ...temporalStyles];
     }
 
     attachCytoscapeEvents() {
@@ -7109,8 +7220,10 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Aft
         const collectDataStart = this.getPerformanceNow();
         let networkData = this.getVisibleNetworkDataForRender(timelineTick || this.isTimelineFilteringActive());
         this.normalizeNetworkDataForCytoscape(networkData, false);
+        this.applyTemporalComparisonStatus(networkData);
         networkData = this.applyNodeCollapseToNetworkData(networkData);
         this.normalizeNetworkDataForCytoscape(networkData, false);
+        this.applyTemporalComparisonStatus(networkData);
         this.recordTwoDRenderTiming('twoDCollectVisibleGraphData', collectDataStart, {
             timelineTick,
             nodes: networkData.nodes.length,
