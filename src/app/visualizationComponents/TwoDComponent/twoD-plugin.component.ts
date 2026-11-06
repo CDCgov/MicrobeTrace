@@ -2158,7 +2158,7 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Aft
                 const temporalChangeStatus = String(link.temporalChangeStatus || '');
                 const temporalOverlayColor = temporalChangeStatus === 'bridge'
                     ? '#7c3aed'
-                    : temporalChangeStatus === 'new' ? '#f97316' : null;
+                    : temporalChangeStatus === 'new' ? '#0ea5e9' : null;
                 const extremities = this.getSigmaLinkExtremities(link);
                 return {
                     id: String(link.id ?? `${this.getLinkEndpointId(link.source)}--${this.getLinkEndpointId(link.target)}--${index}`),
@@ -3647,7 +3647,7 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Aft
             {
                 selector: 'edge[temporalChangeStatus = "new"]',
                 style: {
-                    'underlay-color': '#f97316',
+                    'underlay-color': '#0ea5e9',
                     'underlay-opacity': 0.82,
                     'underlay-padding': 3
                 }

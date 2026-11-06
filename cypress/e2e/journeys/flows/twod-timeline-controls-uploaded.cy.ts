@@ -408,6 +408,8 @@ describe('Journey Flow - 2D uploaded timeline controls', () => {
         .filter((node: any) => node.children().length === 0);
       const renderedNewLinks = typedWindow.cytoscapeInstance
         .edges('[temporalChangeStatus = "new"], [temporalChangeStatus = "bridge"]');
+      const renderedOrdinaryNewLinks = typedWindow.cytoscapeInstance
+        .edges('[temporalChangeStatus = "new"]');
       const renderedNewLogicalLinkIds = Array.from(new Set(
         renderedNewLinks.map((edge: any) => normalizeLogicalLinkId(String(edge.id()))),
       ));
@@ -417,6 +419,11 @@ describe('Journey Flow - 2D uploaded timeline controls', () => {
       renderedNewNodes.forEach((node: any) => {
         expect(normalizeColor(node.style('border-color')), `new-case ring for ${node.id()}`)
           .to.equal('rgb(249,115,22)');
+      });
+      expect(renderedOrdinaryNewLinks.length, 'ordinary new links').to.be.greaterThan(0);
+      renderedOrdinaryNewLinks.forEach((edge: any) => {
+        expect(normalizeColor(edge.style('underlay-color')), `new-link highlight for ${edge.id()}`)
+          .to.equal('rgb(14,165,233)');
       });
     });
 
