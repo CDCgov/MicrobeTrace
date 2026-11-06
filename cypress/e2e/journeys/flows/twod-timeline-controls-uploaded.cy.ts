@@ -300,6 +300,46 @@ describe('Journey Flow - 2D uploaded timeline controls', () => {
     });
   });
 
+  it('opens a useful full-window comparison the first time change highlights are enabled', () => {
+    launchProfileToTwoD(profile);
+    assertAfterLaunchCounts(profile);
+    setTimelineField(timeline.field);
+    waitForTwoDRenderIdle();
+
+    cy.window().should((win: unknown) => {
+      const state = (win as WinWithCy).commonService.session.state;
+      expect(new Date(state.timeEnd).getTime(), 'initial checkpoint is window start')
+        .to.equal(new Date(state.timeStart).getTime());
+      expect(new Date(state.timeTarget).getTime(), 'timeline window has later dates')
+        .to.be.greaterThan(new Date(state.timeStart).getTime());
+    });
+
+    cy.openGlobalSettings();
+    cy.contains('.nav-link:visible', 'Timeline').click({ force: true });
+    cy.get('[data-testid="timeline-change-highlight"]').check({ force: true });
+    cy.closeGlobalSettings();
+    waitForTwoDRenderIdle();
+
+    cy.get('[data-testid="timeline-comparison-drawer"]', { timeout: 15000 }).should('be.visible');
+    cy.window().should((win: unknown) => {
+      const typedWindow = win as WinWithCy;
+      const state = typedWindow.commonService.session.state;
+      const widgets = typedWindow.commonService.session.style.widgets;
+      const comparison = typedWindow.commonService.getTemporalComparisonResult();
+
+      expect(widgets['timeline-change-baseline-mode'], 'intuitive first-use baseline')
+        .to.equal('range-start');
+      expect(new Date(state.timeEnd).getTime(), 'comparison opens at window end')
+        .to.equal(new Date(state.timeTarget).getTime());
+      expect(comparison.baselineDate.getTime(), 'comparison begins at window start')
+        .to.equal(new Date(state.timeStart).getTime());
+      expect(comparison.currentDate.getTime(), 'comparison ends at window end')
+        .to.equal(new Date(state.timeTarget).getTime());
+      expect(comparison.summary.newCases + comparison.summary.newLinks, 'visible changes')
+        .to.be.greaterThan(0);
+    });
+  });
+
   it('immediately explains changes when highlighting is enabled after setting a date range', () => {
     let nodeIdsBeforeComparison: string[] = [];
     let linkIdsBeforeComparison: string[] = [];

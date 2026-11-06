@@ -408,15 +408,15 @@ export class MicrobeTraceNextHomeComponent extends AppComponentBase implements A
     SelectedColorLinksByVariable: string = 'origin';
     SelectedTimelineVariable: string = 'None';
     SelectedTimelineChangeHighlightVariable: boolean = false;
-    SelectedTimelineComparisonBaselineMode: TemporalComparisonBaselineMode = 'previous';
+    SelectedTimelineComparisonBaselineMode: TemporalComparisonBaselineMode = 'range-start';
     timelineComparisonCustomBaselineInput: string = '';
     timelineComparisonFadeContext: boolean = true;
     timelineComparisonDrawerOpen: boolean = true;
     timelineComparisonResult: TemporalComparisonResult | null = null;
     readonly timelineComparisonBaselineOptions = [
-        { label: 'Previous checkpoint', value: 'previous' },
-        { label: 'Start of selected range', value: 'range-start' },
-        { label: 'Custom date', value: 'custom' }
+        { label: 'Start of timeline window', value: 'range-start' },
+        { label: 'Previous available date', value: 'previous' },
+        { label: 'Choose a date', value: 'custom' }
     ];
     timelineSpeedOptions: number[] = [50, 100, 200, 300, 400, 500, 600, 700, 800, 900, 1000];
     timelineSpeed: number = 200;
@@ -3822,11 +3822,11 @@ ${warnings.join('\n')}`,
     private syncTimelineComparisonSettingsFromWidgets(): void {
         const widgets = this.commonService.session.style.widgets;
         this.SelectedTimelineChangeHighlightVariable = widgets['timeline-change-highlight'] === true;
-        const baselineMode = String(widgets['timeline-change-baseline-mode'] || 'previous');
+        const baselineMode = String(widgets['timeline-change-baseline-mode'] || 'range-start');
         this.SelectedTimelineComparisonBaselineMode = (
             baselineMode === 'range-start' || baselineMode === 'custom'
                 ? baselineMode
-                : 'previous'
+                : 'range-start'
         );
         this.timelineComparisonCustomBaselineInput = String(widgets['timeline-change-custom-baseline'] || '');
         this.timelineComparisonFadeContext = widgets['timeline-change-fade-context'] !== false;
@@ -3842,7 +3842,24 @@ ${warnings.join('\n')}`,
     public onTimelineChangeHighlightChanged(enabled: boolean): void {
         this.SelectedTimelineChangeHighlightVariable = enabled;
         this.commonService.session.style.widgets['timeline-change-highlight'] = enabled;
-        if (enabled) this.timelineComparisonDrawerOpen = true;
+        if (enabled) {
+            this.timelineComparisonDrawerOpen = true;
+
+            // A newly enabled comparison should show a useful result without
+            // requiring the user to discover and move the timeline marker.
+            // Preserve their chosen checkpoint unless it is still at the
+            // first date, where there is no earlier state to compare.
+            if (this.xAttribute) {
+                const rangeStart = this.getSelectedTimelineStart();
+                const rangeEnd = this.getSelectedTimelineEnd();
+                const activeDate = this.getActiveTimelineEnd();
+                if (activeDate.getTime() <= rangeStart.getTime()
+                    && rangeEnd.getTime() > rangeStart.getTime()) {
+                    this.update(rangeEnd);
+                    return;
+                }
+            }
+        }
         this.applyTimelineVisibility();
     }
 
@@ -3908,7 +3925,7 @@ ${warnings.join('\n')}`,
             .attr('x2', baselineX);
         this.timelineComparisonMarkerLabel
             .attr('x', baselineX)
-            .text('Baseline');
+            .text('Earlier date');
     }
 
     private setTimelineRange(

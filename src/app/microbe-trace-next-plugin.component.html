@@ -163,7 +163,7 @@
           <aside class="timeline-comparison-drawer" data-testid="timeline-comparison-drawer" aria-labelledby="timeline-comparison-title">
             <header>
               <div>
-                <span class="timeline-comparison-eyebrow">Timeline comparison</span>
+                <span class="timeline-comparison-eyebrow">Change highlights</span>
                 <h2 id="timeline-comparison-title">What changed?</h2>
               </div>
               <button type="button" class="timeline-comparison-close" data-testid="timeline-comparison-close" aria-label="Collapse timeline comparison" (click)="toggleTimelineComparisonDrawer()">×</button>
@@ -171,9 +171,9 @@
 
             @if (timelineComparisonResult; as comparison) {
               <div class="timeline-comparison-dates">
-                <div><span>Baseline</span><strong>{{ formatTimelineComparisonDate(comparison.baselineDate) }}</strong></div>
+                <div><span>Earlier date</span><strong>{{ formatTimelineComparisonDate(comparison.baselineDate) }}</strong></div>
                 <span class="timeline-comparison-arrow" aria-hidden="true">→</span>
-                <div><span>Current</span><strong>{{ formatTimelineComparisonDate(comparison.currentDate) }}</strong></div>
+                <div><span>Current date</span><strong>{{ formatTimelineComparisonDate(comparison.currentDate) }}</strong></div>
               </div>
 
               <div class="timeline-change-summary" aria-live="polite" data-testid="timeline-change-summary">
@@ -1305,39 +1305,43 @@
 
               <tab heading="{{'Timeline' | localize}}" customClass="m-tabs__item" style='width: 100%; height: 100%;'>
                 <div id="timeline-config" role="tabpanel" aria-labelledby="timeline-tab">
+                  <div class="timeline-settings-heading">
+                    <strong>Timeline window</strong>
+                    <small>Choose the dates available for playback and comparison.</small>
+                  </div>
                   <div class="form-group row" title="By what variable timeline applied?">
-                    <div class="col-6"><label for="node-timeline-variable">Timeline By</label></div>
+                    <div class="col-6"><label for="node-timeline-variable">Date field</label></div>
                     <div class="col-6">
                       <p-select id="node-timeline-variable" class="width-percent-100" [options]="FieldList" appendTo="body" [(ngModel)]="SelectedTimelineVariable" (onChange)="onTimelineChanged($event.value)"></p-select>
                     </div>
                   </div>
-                  <div class="form-group row" title="Start date for the temporary timeline range filter.">
-                    <div class="col-6"><label for="timeline-range-start">Range Start</label></div>
+                  <div class="form-group row" title="First date available in the timeline window.">
+                    <div class="col-6"><label for="timeline-range-start">Start date</label></div>
                     <div class="col-6">
                       <input type="date" id="timeline-range-start" data-testid="timeline-range-start" class="form-control form-control-sm" [ngModel]="timelineRangeStartInput" (ngModelChange)="onTimelineRangeStartInputChanged($event)" [disabled]="SelectedTimelineVariable === 'None'">
                     </div>
                   </div>
-                  <div class="form-group row" title="End date for the temporary timeline range filter.">
-                    <div class="col-6"><label for="timeline-range-end">Range End</label></div>
+                  <div class="form-group row" title="Last date available in the timeline window.">
+                    <div class="col-6"><label for="timeline-range-end">End date</label></div>
                     <div class="col-6">
                       <input type="date" id="timeline-range-end" data-testid="timeline-range-end" class="form-control form-control-sm" [ngModel]="timelineRangeEndInput" (ngModelChange)="onTimelineRangeEndInputChanged($event)" [disabled]="SelectedTimelineVariable === 'None'">
                     </div>
                   </div>
-                  <div class="form-group row" title="Reset the timeline range to all dates in the selected timeline field.">
+                  <div class="form-group row" title="Use every date in the selected date field.">
                     <div class="col-6"></div>
                     <div class="col-6">
-                      <button type="button" id="timeline-range-reset" data-testid="timeline-range-reset" class="btn btn-light btn-sm width-percent-100" (click)="resetTimelineRange()" [disabled]="SelectedTimelineVariable === 'None'">Reset Range</button>
+                      <button type="button" id="timeline-range-reset" data-testid="timeline-range-reset" class="btn btn-light btn-sm width-percent-100" (click)="resetTimelineRange()" [disabled]="SelectedTimelineVariable === 'None'">Use full range</button>
                     </div>
                   </div>
                   <div class="form-group row " title="How much time between ticks of the timeline (ms)?">
-                    <div class="col-6"><label>Timeline Speed: {{ timelineSpeed }} ms</label></div>
+                    <div class="col-6"><label>Playback delay: {{ timelineSpeed }} ms</label></div>
                     <div class="col-6"><input type="range" class="custom-range" min="0" step="1" [max]="timelineSpeedOptions.length - 1" [ngModel]="timelineSpeedIndex" (ngModelChange)="onTimelineSpeedIndexChanged($event)"></div>
                   </div>
                   <div class="timeline-change-settings" [class.timeline-change-settings--disabled]="SelectedTimelineVariable === 'None'">
-                    <div class="form-group row timeline-change-toggle-row" title="Explain what changed between the current timeline checkpoint and a baseline.">
+                    <div class="form-group row timeline-change-toggle-row" title="Highlight what appeared or changed at the current timeline date.">
                       <div class="col-6">
-                        <label for="timeline-change-highlight">Highlight changes</label>
-                        <small>Compare two dated network states</small>
+                        <label for="timeline-change-highlight">Show what changed</label>
+                        <small>Compare the current date with an earlier date</small>
                       </div>
                       <div class="col-6 timeline-change-switch-cell">
                         <label class="timeline-change-switch" for="timeline-change-highlight">
@@ -1347,22 +1351,23 @@
                       </div>
                     </div>
                     @if (SelectedTimelineChangeHighlightVariable) {
-                      <div class="form-group row" title="Choose the dated network state to use as the comparison baseline.">
-                        <div class="col-6"><label for="timeline-change-baseline">Compare with</label></div>
+                      <div class="timeline-change-helper">The first comparison opens at the end of the timeline window. Move the timeline marker to inspect another date.</div>
+                      <div class="form-group row" title="Choose the earlier network state used for comparison.">
+                        <div class="col-6"><label for="timeline-change-baseline">Compare current date with</label></div>
                         <div class="col-6">
                           <p-select id="timeline-change-baseline" data-testid="timeline-change-baseline" class="width-percent-100" appendTo="body" [options]="timelineComparisonBaselineOptions" [ngModel]="SelectedTimelineComparisonBaselineMode" (onChange)="onTimelineComparisonBaselineChanged($event.value)"></p-select>
                         </div>
                       </div>
                       @if (SelectedTimelineComparisonBaselineMode === 'custom') {
-                        <div class="form-group row" title="Choose a baseline date inside the selected timeline range.">
-                          <div class="col-6"><label for="timeline-change-custom-baseline">Baseline date</label></div>
+                        <div class="form-group row" title="Choose an earlier date inside the timeline window.">
+                          <div class="col-6"><label for="timeline-change-custom-baseline">Earlier date</label></div>
                           <div class="col-6">
                             <input type="date" id="timeline-change-custom-baseline" data-testid="timeline-change-custom-baseline" class="form-control form-control-sm" [ngModel]="timelineComparisonCustomBaselineInput" (ngModelChange)="onTimelineComparisonCustomBaselineChanged($event)">
                           </div>
                         </div>
                       }
-                      <div class="form-group row timeline-change-context-row" title="Fade unchanged nodes and links without removing them from the network.">
-                        <div class="col-6"><label for="timeline-change-fade-context">Fade unchanged context</label></div>
+                      <div class="form-group row timeline-change-context-row" title="Dim unchanged nodes and links without removing them from the network.">
+                        <div class="col-6"><label for="timeline-change-fade-context">Dim unchanged network</label></div>
                         <div class="col-6 timeline-change-switch-cell">
                           <label class="timeline-change-switch" for="timeline-change-fade-context">
                             <input type="checkbox" id="timeline-change-fade-context" data-testid="timeline-change-fade-context" [ngModel]="timelineComparisonFadeContext" (ngModelChange)="onTimelineComparisonFadeContextChanged($event)">
@@ -1372,7 +1377,7 @@
                       </div>
                     }
                   </div>
-                  <div>Timeline works on 2D Network, Map, and Bubble Views.</div>
+                  <div class="timeline-settings-footnote">Available in 2D Network, Map, and Bubble views.</div>
                 </div>
               </tab>
             </tabset>
