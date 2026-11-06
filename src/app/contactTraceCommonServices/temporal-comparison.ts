@@ -182,42 +182,94 @@ function buildSnapshot(
     return { nodeIds, links, components, componentByNodeId };
 }
 
-function findBridgeLinkIds(snapshot: TemporalGraphSnapshot): Set<string> {
-    const adjacency = new Map<string, Array<{ nodeId: string; linkId: string }>>();
-    snapshot.nodeIds.forEach(nodeId => adjacency.set(nodeId, []));
-    snapshot.links.forEach(link => {
-        adjacency.get(link.source)?.push({ nodeId: link.target, linkId: link.id });
-        adjacency.get(link.target)?.push({ nodeId: link.source, linkId: link.id });
+/**
+ * Finds the stable, causal links that first join groups which were separate in
+ * the baseline snapshot. New links are processed by the first date on which
+ * both endpoints can be visible, then by id for deterministic same-day data.
+ * Unlike graph-theoretic bridges, these classifications do not disappear when
+ * later links add an alternate path.
+ */
+function findMergeFormingLinkIds(
+    input: TemporalComparisonInput,
+    baseline: TemporalGraphSnapshot,
+    current: TemporalGraphSnapshot,
+    newLinkIds: Set<string>
+): Set<string> {
+    const parent = new Map<string, string>();
+    const baselineComponents = new Map<string, Set<number>>();
+    const nodeObservedAt = new Map<string, number>();
+    const rangeStartTime = input.rangeStart.getTime();
+
+    current.nodeIds.forEach(nodeId => {
+        parent.set(nodeId, nodeId);
+        baselineComponents.set(nodeId, new Set());
+    });
+    input.nodes.forEach(node => {
+        const nodeId = getTemporalNodeId(node);
+        if (!current.nodeIds.has(nodeId)) return;
+        const observedDate = parseDate(node?.[input.dateField]);
+        nodeObservedAt.set(nodeId, observedDate?.getTime() ?? rangeStartTime);
     });
 
-    const discovery = new Map<string, number>();
-    const low = new Map<string, number>();
-    const bridges = new Set<string>();
-    let sequence = 0;
-
-    const visit = (nodeId: string, parentLinkId: string | null) => {
-        sequence += 1;
-        discovery.set(nodeId, sequence);
-        low.set(nodeId, sequence);
-
-        adjacency.get(nodeId)?.forEach(neighbor => {
-            if (neighbor.linkId === parentLinkId) return;
-            if (!discovery.has(neighbor.nodeId)) {
-                visit(neighbor.nodeId, neighbor.linkId);
-                low.set(nodeId, Math.min(low.get(nodeId) as number, low.get(neighbor.nodeId) as number));
-                if ((low.get(neighbor.nodeId) as number) > (discovery.get(nodeId) as number)) {
-                    bridges.add(neighbor.linkId);
-                }
-            } else {
-                low.set(nodeId, Math.min(low.get(nodeId) as number, discovery.get(neighbor.nodeId) as number));
-            }
-        });
+    const find = (nodeId: string): string => {
+        const currentParent = parent.get(nodeId) ?? nodeId;
+        if (currentParent === nodeId) return nodeId;
+        const root = find(currentParent);
+        parent.set(nodeId, root);
+        return root;
     };
 
-    snapshot.nodeIds.forEach(nodeId => {
-        if (!discovery.has(nodeId)) visit(nodeId, null);
+    const union = (source: string, target: string): string => {
+        const sourceRoot = find(source);
+        const targetRoot = find(target);
+        if (sourceRoot === targetRoot) return sourceRoot;
+
+        const root = sourceRoot < targetRoot ? sourceRoot : targetRoot;
+        const mergedRoot = root === sourceRoot ? targetRoot : sourceRoot;
+        parent.set(mergedRoot, root);
+        const componentIds = baselineComponents.get(root) ?? new Set<number>();
+        (baselineComponents.get(mergedRoot) ?? new Set<number>())
+            .forEach(componentId => componentIds.add(componentId));
+        baselineComponents.set(root, componentIds);
+        baselineComponents.delete(mergedRoot);
+        return root;
+    };
+
+    baseline.links.forEach(link => union(link.source, link.target));
+    baseline.nodeIds.forEach(nodeId => {
+        const componentId = baseline.componentByNodeId.get(nodeId);
+        if (componentId === undefined) return;
+        const root = find(nodeId);
+        const componentIds = baselineComponents.get(root) ?? new Set<number>();
+        componentIds.add(componentId);
+        baselineComponents.set(root, componentIds);
     });
-    return bridges;
+
+    const mergeFormingLinkIds = new Set<string>();
+    current.links
+        .filter(link => newLinkIds.has(link.id))
+        .map(link => ({
+            ...link,
+            observedAt: Math.max(
+                nodeObservedAt.get(link.source) ?? rangeStartTime,
+                nodeObservedAt.get(link.target) ?? rangeStartTime
+            )
+        }))
+        .sort((left, right) => left.observedAt - right.observedAt || left.id.localeCompare(right.id))
+        .forEach(link => {
+            const sourceRoot = find(link.source);
+            const targetRoot = find(link.target);
+            if (sourceRoot === targetRoot) return;
+
+            const sourceComponents = baselineComponents.get(sourceRoot) ?? new Set<number>();
+            const targetComponents = baselineComponents.get(targetRoot) ?? new Set<number>();
+            if (sourceComponents.size > 0 && targetComponents.size > 0) {
+                mergeFormingLinkIds.add(link.id);
+            }
+            union(link.source, link.target);
+        });
+
+    return mergeFormingLinkIds;
 }
 
 export function buildTemporalComparison(input: TemporalComparisonInput): TemporalComparisonResult {
@@ -233,10 +285,8 @@ export function buildTemporalComparison(input: TemporalComparisonInput): Tempora
     const baselineLinkIds = new Set(baseline.links.map(link => link.id));
     const newNodeIds = new Set(Array.from(current.nodeIds).filter(id => !baseline.nodeIds.has(id)));
     const newLinkIds = new Set(current.links.filter(link => !baselineLinkIds.has(link.id)).map(link => link.id));
-    const graphBridgeIds = findBridgeLinkIds(current);
 
     const clusterChanges: TemporalClusterChange[] = [];
-    const mergedComponentIds = new Set<number>();
     current.components.forEach((nodeIds, currentComponentIndex) => {
         const baselineComponentIds = new Set<number>();
         nodeIds.forEach(nodeId => {
@@ -256,7 +306,6 @@ export function buildTemporalComparison(input: TemporalComparisonInput): Tempora
                 ? 'expansion'
                 : null;
 
-        if (type === 'merge') mergedComponentIds.add(currentComponentIndex);
         if (type) {
             clusterChanges.push({
                 id: `temporal-cluster-${currentComponentIndex}`,
@@ -270,13 +319,7 @@ export function buildTemporalComparison(input: TemporalComparisonInput): Tempora
         }
     });
 
-    const createdBridgeIds = new Set(current.links
-        .filter(link => newLinkIds.has(link.id) && graphBridgeIds.has(link.id))
-        .filter(link => {
-            const componentId = current.componentByNodeId.get(link.source);
-            return componentId !== undefined && mergedComponentIds.has(componentId);
-        })
-        .map(link => link.id));
+    const createdBridgeIds = findMergeFormingLinkIds(normalizedInput, baseline, current, newLinkIds);
 
     const incidentToNewLink = new Set<string>();
     current.links.forEach(link => {

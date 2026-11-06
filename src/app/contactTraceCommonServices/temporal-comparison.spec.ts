@@ -44,7 +44,7 @@ describe('temporal comparison', () => {
         expect(result.summary.newLinks).toBe(1);
     });
 
-    it('identifies a new case that merges two baseline clusters and creates bridges', () => {
+    it('marks the link that completes a merge between two baseline clusters', () => {
         const result = buildTemporalComparison({
             nodes: [
                 { _id: 'A', diagnosisDate: '2024-01-01T00:00:00Z' },
@@ -65,11 +65,46 @@ describe('temporal comparison', () => {
             newLinks: 2,
             expandedClusters: 0,
             mergedClusters: 1,
-            createdBridges: 2
+            createdBridges: 1
         });
         expect(result.clusterChanges[0].baselineClusterCount).toBe(2);
-        expect(result.linkStatusById.AC).toBe('bridge');
+        expect(result.linkStatusById.AC).toBe('new');
         expect(result.linkStatusById.BC).toBe('bridge');
+    });
+
+    it('keeps a merge-forming link marked after later links add alternate paths', () => {
+        const input = {
+            nodes: [
+                { _id: 'A', diagnosisDate: '2024-01-01T00:00:00Z' },
+                { _id: 'B', diagnosisDate: '2024-01-01T00:00:00Z' },
+                { _id: 'C', diagnosisDate: '2024-01-02T00:00:00Z' },
+                { _id: 'D', diagnosisDate: '2024-01-03T00:00:00Z' }
+            ],
+            links: [
+                { id: 'AC', source: 'A', target: 'C' },
+                { id: 'BC', source: 'B', target: 'C' },
+                { id: 'AD', source: 'A', target: 'D' },
+                { id: 'BD', source: 'B', target: 'D' }
+            ],
+            dateField: 'diagnosisDate',
+            rangeStart,
+            baselineMode: 'range-start' as const
+        };
+
+        const atMerge = buildTemporalComparison({
+            ...input,
+            currentDate: new Date('2024-01-02T00:00:00Z')
+        });
+        const afterAlternatePath = buildTemporalComparison({
+            ...input,
+            currentDate: new Date('2024-01-03T00:00:00Z')
+        });
+
+        expect(atMerge.linkStatusById.BC).toBe('bridge');
+        expect(afterAlternatePath.linkStatusById.BC).toBe('bridge');
+        expect(afterAlternatePath.linkStatusById.AD).toBe('new');
+        expect(afterAlternatePath.linkStatusById.BD).toBe('new');
+        expect(afterAlternatePath.summary.createdBridges).toBe(1);
     });
 
     it('identifies cluster expansion without classifying it as a merge', () => {

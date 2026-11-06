@@ -213,7 +213,7 @@
                         <strong>{{ change.type === 'merge' ? 'Cluster merge' : 'Cluster expanded' }}</strong>
                         <span>
                           @if (change.type === 'merge') {
-                            {{ change.baselineClusterCount }} baseline clusters joined
+                            {{ change.baselineClusterCount }} earlier-date clusters joined
                           } @else {
                             {{ change.newNodeCount }} case{{ change.newNodeCount === 1 ? '' : 's' }} and {{ change.newLinkCount }} link{{ change.newLinkCount === 1 ? '' : 's' }} added
                           }
@@ -227,14 +227,14 @@
               <section class="timeline-change-legend" aria-label="Change highlight legend">
                 <span><i class="timeline-legend-node-new" aria-hidden="true"></i>New case</span>
                 <span><i class="timeline-legend-link-new" aria-hidden="true"></i>New link</span>
-                <span><i class="timeline-legend-link-bridge" aria-hidden="true"></i>Cluster-joining link</span>
+                <span title="New link that first connected groups which were separate at the earlier date."><i class="timeline-legend-link-bridge" aria-hidden="true"></i>Merge-forming link</span>
                 @if (timelineComparisonFadeContext) {
                   <span><i class="timeline-legend-context" aria-hidden="true"></i>Unchanged context</span>
                 }
               </section>
 
               @if (comparison.summary.createdBridges > 0) {
-                <div class="timeline-comparison-callout"><strong>{{ comparison.summary.createdBridges }}</strong> cluster-joining link{{ comparison.summary.createdBridges === 1 ? '' : 's' }} created at this checkpoint</div>
+                <div class="timeline-comparison-callout"><strong>{{ comparison.summary.createdBridges }}</strong> merge-forming link{{ comparison.summary.createdBridges === 1 ? '' : 's' }} first connected groups that were separate at the earlier date</div>
               }
               }
             } @else {

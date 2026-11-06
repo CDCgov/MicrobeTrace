@@ -378,6 +378,7 @@ describe('Journey Flow - 2D uploaded timeline controls', () => {
 
     cy.get('[data-testid="timeline-comparison-drawer"]', { timeout: 15000 }).should('be.visible');
     cy.get('[data-testid="timeline-change-summary"]').should('be.visible');
+    cy.get('.timeline-change-legend').should('contain.text', 'Merge-forming link');
     cy.get('.timeline-cluster-change-icon')
       .should(($icons) => {
         expect($icons.length, 'structural change badges').to.be.greaterThan(0);
