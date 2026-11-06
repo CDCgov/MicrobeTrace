@@ -300,7 +300,7 @@ describe('Journey Flow - 2D uploaded timeline controls', () => {
     });
   });
 
-  it('opens a useful full-window comparison the first time change highlights are enabled', () => {
+  it('keeps the first timeline date and explains why no comparison is available yet', () => {
     launchProfileToTwoD(profile);
     assertAfterLaunchCounts(profile);
     setTimelineField(timeline.field);
@@ -327,17 +327,22 @@ describe('Journey Flow - 2D uploaded timeline controls', () => {
       const widgets = typedWindow.commonService.session.style.widgets;
       const comparison = typedWindow.commonService.getTemporalComparisonResult();
 
-      expect(widgets['timeline-change-baseline-mode'], 'intuitive first-use baseline')
-        .to.equal('range-start');
-      expect(new Date(state.timeEnd).getTime(), 'comparison opens at window end')
-        .to.equal(new Date(state.timeTarget).getTime());
-      expect(comparison.baselineDate.getTime(), 'comparison begins at window start')
+      expect(widgets['timeline-change-baseline-mode'], 'intuitive step-by-step baseline')
+        .to.equal('previous');
+      expect(new Date(state.timeEnd).getTime(), 'current date stays at window start')
         .to.equal(new Date(state.timeStart).getTime());
-      expect(comparison.currentDate.getTime(), 'comparison ends at window end')
-        .to.equal(new Date(state.timeTarget).getTime());
-      expect(comparison.summary.newCases + comparison.summary.newLinks, 'visible changes')
-        .to.be.greaterThan(0);
+      expect(new Date(state.timeEnd).getTime(), 'current date remains before window end')
+        .to.be.lessThan(new Date(state.timeTarget).getTime());
+      expect(comparison.baselineDate.getTime(), 'no earlier comparison at first date')
+        .to.equal(comparison.currentDate.getTime());
+      expect(typedWindow.cytoscapeInstance.nodes('[temporalChangeStatus]').length, 'no misleading first-date highlights')
+        .to.equal(0);
     });
+
+    cy.get('[data-testid="timeline-comparison-first-date"]')
+      .should('be.visible')
+      .and('contain.text', 'There is no earlier date to compare yet');
+    cy.get('[data-testid="timeline-change-summary"]').should('not.exist');
   });
 
   it('immediately explains changes when highlighting is enabled after setting a date range', () => {

@@ -170,18 +170,25 @@
             </header>
 
             @if (timelineComparisonResult; as comparison) {
-              <div class="timeline-comparison-dates">
-                <div><span>Earlier date</span><strong>{{ formatTimelineComparisonDate(comparison.baselineDate) }}</strong></div>
-                <span class="timeline-comparison-arrow" aria-hidden="true">→</span>
-                <div><span>Current date</span><strong>{{ formatTimelineComparisonDate(comparison.currentDate) }}</strong></div>
-              </div>
+              @if (comparison.baselineDate.getTime() === comparison.currentDate.getTime()) {
+                <div class="timeline-comparison-empty timeline-comparison-empty--first" data-testid="timeline-comparison-first-date">
+                  <strong>First date in the timeline window</strong>
+                  <span>There is no earlier date to compare yet. Press Play or move the current-date marker forward.</span>
+                </div>
+              } @else {
+                <div class="timeline-comparison-dates">
+                  <div><span>Earlier date</span><strong>{{ formatTimelineComparisonDate(comparison.baselineDate) }}</strong></div>
+                  <span class="timeline-comparison-arrow" aria-hidden="true">→</span>
+                  <div><span>Current date</span><strong>{{ formatTimelineComparisonDate(comparison.currentDate) }}</strong></div>
+                </div>
+                <p class="timeline-comparison-scope" data-testid="timeline-comparison-scope">{{ getTimelineComparisonScopeLabel() }}</p>
 
-              <div class="timeline-change-summary" aria-live="polite" data-testid="timeline-change-summary">
-                <div class="timeline-change-stat timeline-change-stat--new"><strong>{{ comparison.summary.newCases }}</strong><span>New cases</span></div>
-                <div class="timeline-change-stat timeline-change-stat--link"><strong>{{ comparison.summary.newLinks }}</strong><span>New links</span></div>
-                <div class="timeline-change-stat timeline-change-stat--merge"><strong>{{ comparison.summary.mergedClusters }}</strong><span>Merges</span></div>
-                <div class="timeline-change-stat timeline-change-stat--growth"><strong>{{ comparison.summary.expandedClusters }}</strong><span>Expansions</span></div>
-              </div>
+                <div class="timeline-change-summary" aria-live="polite" data-testid="timeline-change-summary">
+                  <div class="timeline-change-stat timeline-change-stat--new"><strong>{{ comparison.summary.newCases }}</strong><span>New cases</span></div>
+                  <div class="timeline-change-stat timeline-change-stat--link"><strong>{{ comparison.summary.newLinks }}</strong><span>New links</span></div>
+                  <div class="timeline-change-stat timeline-change-stat--merge"><strong>{{ comparison.summary.mergedClusters }}</strong><span>Merges</span></div>
+                  <div class="timeline-change-stat timeline-change-stat--growth"><strong>{{ comparison.summary.expandedClusters }}</strong><span>Expansions</span></div>
+                </div>
 
               <p class="timeline-comparison-narrative">{{ getTimelineComparisonSummaryLabel() }}</p>
 
@@ -217,6 +224,7 @@
 
               @if (comparison.summary.createdBridges > 0) {
                 <div class="timeline-comparison-callout"><strong>{{ comparison.summary.createdBridges }}</strong> cluster-joining link{{ comparison.summary.createdBridges === 1 ? '' : 's' }} created at this checkpoint</div>
+              }
               }
             } @else {
               <div class="timeline-comparison-empty" data-testid="timeline-comparison-empty">Move the timeline to a dated checkpoint to see what changed.</div>
@@ -1351,7 +1359,7 @@
                       </div>
                     </div>
                     @if (SelectedTimelineChangeHighlightVariable) {
-                      <div class="timeline-change-helper">The first comparison opens at the end of the timeline window. Move the timeline marker to inspect another date.</div>
+                      <div class="timeline-change-helper">Your current date stays where it is. Press Play or move the timeline marker to inspect changes over time.</div>
                       <div class="form-group row" title="Choose the earlier network state used for comparison.">
                         <div class="col-6"><label for="timeline-change-baseline">Compare current date with</label></div>
                         <div class="col-6">

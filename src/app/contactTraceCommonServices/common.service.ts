@@ -683,7 +683,7 @@ export class CommonService extends AppComponentBase implements OnInit {
             'selected-node-stroke-color': '#ff8300',
             'selected-node-stroke-width': '4px',
             'timeline-date-field': 'None',
-            'timeline-change-baseline-mode': 'range-start',
+            'timeline-change-baseline-mode': 'previous',
             'timeline-change-custom-baseline': '',
             'timeline-change-fade-context': true,
             'timeline-change-highlight': false,
@@ -4736,7 +4736,7 @@ align(params): Promise<any> {
             dateField,
             rangeStart: moment(this.session.state.timeStart).toDate(),
             currentDate: moment(this.session.state.timeEnd).toDate(),
-            baselineMode: (widgets['timeline-change-baseline-mode'] || 'range-start') as TemporalComparisonBaselineMode,
+            baselineMode: (widgets['timeline-change-baseline-mode'] || 'previous') as TemporalComparisonBaselineMode,
             customBaselineDate: widgets['timeline-change-custom-baseline'] || null,
             fadeUnchangedContext: widgets['timeline-change-fade-context'] !== false
         });

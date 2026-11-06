@@ -1683,7 +1683,7 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Aft
 
     private applyTemporalComparisonStatus(networkData: { nodes: any[]; links: any[] }): void {
         const comparison = this.commonService.getTemporalComparisonResult();
-        if (!comparison) {
+        if (!comparison || comparison.baselineDate.getTime() === comparison.currentDate.getTime()) {
             networkData.nodes.forEach(node => delete node.temporalChangeStatus);
             networkData.links.forEach(link => delete link.temporalChangeStatus);
             return;
