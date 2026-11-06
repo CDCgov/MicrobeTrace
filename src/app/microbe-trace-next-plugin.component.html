@@ -169,11 +169,22 @@
               <button type="button" class="timeline-comparison-close" data-testid="timeline-comparison-close" aria-label="Collapse timeline comparison" (click)="toggleTimelineComparisonDrawer()">×</button>
             </header>
 
+            <section class="timeline-comparison-controls" aria-label="Comparison date settings">
+              <label for="timeline-comparison-baseline">Compare current date with</label>
+              <p-select id="timeline-comparison-baseline" data-testid="timeline-comparison-baseline" appendTo="body" [options]="timelineComparisonBaselineOptions" [ngModel]="SelectedTimelineComparisonBaselineMode" (onChange)="onTimelineComparisonBaselineChanged($event.value)"></p-select>
+              <small>{{ getTimelineComparisonModeDescription() }}</small>
+              @if (SelectedTimelineComparisonBaselineMode === 'custom') {
+                <label for="timeline-comparison-custom-date">Specific earlier date</label>
+                <input type="date" id="timeline-comparison-custom-date" data-testid="timeline-comparison-custom-date" class="form-control form-control-sm" [min]="getTimelineComparisonCustomMinInput()" [max]="getTimelineComparisonCustomMaxInput()" [ngModel]="timelineComparisonCustomBaselineInput" (ngModelChange)="onTimelineComparisonCustomBaselineChanged($event)" [attr.aria-invalid]="getTimelineComparisonCustomBaselineError() ? 'true' : null" aria-describedby="timeline-comparison-custom-help">
+                <small id="timeline-comparison-custom-help" [class.timeline-comparison-control-error]="getTimelineComparisonCustomBaselineError()" [attr.role]="getTimelineComparisonCustomBaselineError() ? 'alert' : null">{{ getTimelineComparisonCustomBaselineError() || 'Choose a date from the timeline window, no later than the current date.' }}</small>
+              }
+            </section>
+
             @if (timelineComparisonResult; as comparison) {
               @if (comparison.baselineDate.getTime() === comparison.currentDate.getTime()) {
                 <div class="timeline-comparison-empty timeline-comparison-empty--first" data-testid="timeline-comparison-first-date">
-                  <strong>First date in the timeline window</strong>
-                  <span>There is no earlier date to compare yet. Press Play or move the current-date marker forward.</span>
+                  <strong>{{ getTimelineComparisonEmptyTitle() }}</strong>
+                  <span>{{ getTimelineComparisonEmptyDescription() }}</span>
                 </div>
               } @else {
                 <div class="timeline-comparison-dates">
@@ -1370,7 +1381,7 @@
                         <div class="form-group row" title="Choose an earlier date inside the timeline window.">
                           <div class="col-6"><label for="timeline-change-custom-baseline">Earlier date</label></div>
                           <div class="col-6">
-                            <input type="date" id="timeline-change-custom-baseline" data-testid="timeline-change-custom-baseline" class="form-control form-control-sm" [ngModel]="timelineComparisonCustomBaselineInput" (ngModelChange)="onTimelineComparisonCustomBaselineChanged($event)">
+                            <input type="date" id="timeline-change-custom-baseline" data-testid="timeline-change-custom-baseline" class="form-control form-control-sm" [min]="getTimelineComparisonCustomMinInput()" [max]="getTimelineComparisonCustomMaxInput()" [ngModel]="timelineComparisonCustomBaselineInput" (ngModelChange)="onTimelineComparisonCustomBaselineChanged($event)">
                           </div>
                         </div>
                       }

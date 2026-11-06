@@ -414,9 +414,9 @@ export class MicrobeTraceNextHomeComponent extends AppComponentBase implements A
     timelineComparisonDrawerOpen: boolean = true;
     timelineComparisonResult: TemporalComparisonResult | null = null;
     readonly timelineComparisonBaselineOptions = [
-        { label: 'Previous date', value: 'previous' },
+        { label: 'Previous observed date', value: 'previous' },
         { label: 'Start of timeline window', value: 'range-start' },
-        { label: 'Choose a date', value: 'custom' }
+        { label: 'Specific date…', value: 'custom' }
     ];
     timelineSpeedOptions: number[] = [50, 100, 200, 300, 400, 500, 600, 700, 800, 900, 1000];
     timelineSpeed: number = 200;
@@ -3849,11 +3849,20 @@ ${warnings.join('\n')}`,
     public onTimelineComparisonBaselineChanged(mode: TemporalComparisonBaselineMode): void {
         this.SelectedTimelineComparisonBaselineMode = mode;
         this.commonService.session.style.widgets['timeline-change-baseline-mode'] = mode;
+        if (mode === 'custom' && this.getTimelineComparisonCustomBaselineError()) {
+            const rangeStart = this.formatTimelineDateInput(this.getSelectedTimelineStart());
+            this.timelineComparisonCustomBaselineInput = rangeStart;
+            this.commonService.session.style.widgets['timeline-change-custom-baseline'] = rangeStart;
+        }
         this.applyTimelineVisibility();
     }
 
     public onTimelineComparisonCustomBaselineChanged(value: string): void {
         this.timelineComparisonCustomBaselineInput = value;
+        if (this.getTimelineComparisonCustomBaselineError()) {
+            this.cdref.markForCheck();
+            return;
+        }
         this.commonService.session.style.widgets['timeline-change-custom-baseline'] = value;
         this.applyTimelineVisibility();
     }
@@ -3872,6 +3881,56 @@ ${warnings.join('\n')}`,
         if (!value) return '—';
         const parsed = moment(value);
         return parsed.isValid() ? parsed.format('MMM D, YYYY') : '—';
+    }
+
+    public getTimelineComparisonCustomMinInput(): string {
+        return this.formatTimelineDateInput(this.getSelectedTimelineStart());
+    }
+
+    public getTimelineComparisonCustomMaxInput(): string {
+        return this.formatTimelineDateInput(this.getActiveTimelineEnd());
+    }
+
+    public getTimelineComparisonCustomBaselineError(): string {
+        if (this.SelectedTimelineComparisonBaselineMode !== 'custom') return '';
+
+        const customDate = this.parseTimelineDate(this.timelineComparisonCustomBaselineInput);
+        if (!customDate) return 'Choose a valid comparison date.';
+
+        const rangeStart = this.getSelectedTimelineStart();
+        const currentDate = this.getActiveTimelineEnd();
+        if (customDate.getTime() < rangeStart.getTime()) {
+            return 'Choose a date on or after the start of the timeline window.';
+        }
+        if (customDate.getTime() > currentDate.getTime()) {
+            return 'Choose a date on or before the current date.';
+        }
+        return '';
+    }
+
+    public getTimelineComparisonModeDescription(): string {
+        if (this.SelectedTimelineComparisonBaselineMode === 'range-start') {
+            return 'Fixed at the start of the timeline window.';
+        }
+        if (this.SelectedTimelineComparisonBaselineMode === 'custom') {
+            return 'Fixed date; does not move with the timeline.';
+        }
+        return 'Updates automatically to the most recent observed date.';
+    }
+
+    public getTimelineComparisonEmptyTitle(): string {
+        return this.SelectedTimelineComparisonBaselineMode === 'custom'
+            && this.getTimelineComparisonCustomBaselineError()
+            ? 'Current date is before the comparison date'
+            : 'First date in the timeline window';
+    }
+
+    public getTimelineComparisonEmptyDescription(): string {
+        if (this.SelectedTimelineComparisonBaselineMode === 'custom'
+            && this.getTimelineComparisonCustomBaselineError()) {
+            return 'Move the current-date marker forward or choose an earlier comparison date.';
+        }
+        return 'There is no earlier date to compare yet. Press Play or move the current-date marker forward.';
     }
 
     public getTimelineComparisonScopeLabel(): string {

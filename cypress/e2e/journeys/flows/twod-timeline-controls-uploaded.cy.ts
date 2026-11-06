@@ -342,6 +342,9 @@ describe('Journey Flow - 2D uploaded timeline controls', () => {
     cy.get('[data-testid="timeline-comparison-first-date"]')
       .should('be.visible')
       .and('contain.text', 'There is no earlier date to compare yet');
+    cy.get('[data-testid="timeline-comparison-baseline"]')
+      .should('be.visible')
+      .and('contain.text', 'Previous observed date');
     cy.get('[data-testid="timeline-change-summary"]').should('not.exist');
   });
 
@@ -415,6 +418,35 @@ describe('Journey Flow - 2D uploaded timeline controls', () => {
           .to.equal('rgb(249,115,22)');
       });
     });
+
+    selectPrimeOption('[data-testid="timeline-comparison-baseline"]', 'Start of timeline window');
+    waitForTwoDRenderIdle();
+    cy.get('[data-testid="timeline-comparison-scope"]')
+      .should('contain.text', 'start of the timeline window');
+    cy.window().should((win: unknown) => {
+      const typedWindow = win as WinWithCy;
+      const comparison = typedWindow.commonService.getTemporalComparisonResult();
+      expect(typedWindow.commonService.session.style.widgets['timeline-change-baseline-mode'])
+        .to.equal('range-start');
+      expect(comparison.baselineDate.getTime())
+        .to.equal(new Date(typedWindow.commonService.session.state.timeStart).getTime());
+    });
+
+    selectPrimeOption('[data-testid="timeline-comparison-baseline"]', 'Specific date…');
+    cy.get('[data-testid="timeline-comparison-custom-date"]')
+      .should('be.visible')
+      .and('have.attr', 'min', moment(startCheckpoint.date).format('YYYY-MM-DD'))
+      .and('have.attr', 'max', moment(midCheckpoint.date).format('YYYY-MM-DD'));
+    cy.get('[data-testid="timeline-comparison-custom-date"]').then(($input) => {
+      const input = $input.get(0) as HTMLInputElement;
+      input.value = moment(midCheckpoint.date).add(1, 'day').format('YYYY-MM-DD');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    cy.get('[data-testid="timeline-comparison-custom-date"]')
+      .should('have.attr', 'aria-invalid', 'true');
+    cy.get('[role="alert"]')
+      .should('contain.text', 'Choose a date on or before the current date');
 
     cy.get('[data-testid="timeline-comparison-close"]').click();
     cy.get('[data-testid="timeline-comparison-drawer"]').should('not.exist');
