@@ -10,6 +10,7 @@ import {
   launchProfileToTwoD,
   openGlobalStylingTab,
   setTimelineField,
+  setTimelineRange,
 } from '../../../support/journey-helpers';
 import type { OracleStep } from '../../../oracle/types';
 
@@ -299,7 +300,7 @@ describe('Journey Flow - 2D uploaded timeline controls', () => {
     });
   });
 
-  it('explains changes from the previous checkpoint without changing current membership', () => {
+  it('immediately explains changes when highlighting is enabled after setting a date range', () => {
     let nodeIdsBeforeComparison: string[] = [];
     let linkIdsBeforeComparison: string[] = [];
 
@@ -307,7 +308,7 @@ describe('Journey Flow - 2D uploaded timeline controls', () => {
     assertAfterLaunchCounts(profile);
     setTimelineField(timeline.field);
     waitForTwoDRenderIdle();
-    clickTimelineSliderAtDate(midCheckpoint.date);
+    setTimelineRange(startCheckpoint.date, midCheckpoint.date);
     waitForTwoDRenderIdle();
 
     cy.window().then((win: unknown) => {

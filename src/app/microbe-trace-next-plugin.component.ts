@@ -3808,11 +3808,13 @@ ${warnings.join('\n')}`,
     }
 
     private applyTimelineVisibility(): void {
-        // Timeline-only changes notify the views that subscribe to visibility
-        // events. Explorer and other static views keep their current graph.
-        this.commonService.setNodeVisibility(false);
-        this.commonService.setLinkVisibility(false);
+        // Recalculate the full temporal state before notifying graph views. If
+        // node visibility emits first, a view can render the previous link and
+        // comparison state until another date change triggers a second render.
+        this.commonService.setNodeVisibility(true);
+        this.commonService.setLinkVisibility(true);
         this.refreshTimelineComparison();
+        $(document).trigger("node-visibility");
         this.commonService.updateStatistics();
         this.scheduleTimelineTablesRefresh();
     }
