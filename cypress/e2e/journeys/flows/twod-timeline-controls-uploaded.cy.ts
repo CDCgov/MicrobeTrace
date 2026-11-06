@@ -375,6 +375,17 @@ describe('Journey Flow - 2D uploaded timeline controls', () => {
 
     cy.get('[data-testid="timeline-comparison-drawer"]', { timeout: 15000 }).should('be.visible');
     cy.get('[data-testid="timeline-change-summary"]').should('be.visible');
+    cy.get('.timeline-cluster-change-icon')
+      .should(($icons) => {
+        expect($icons.length, 'structural change badges').to.be.greaterThan(0);
+      })
+      .each(($icon) => {
+        const style = getComputedStyle($icon.get(0));
+        // An inline-flex child is blockified to "flex" inside its flex parent.
+        expect(style.display, 'badge uses flex centering').to.be.oneOf(['flex', 'inline-flex']);
+        expect(style.alignItems, 'badge vertically centers its icon').to.equal('center');
+        expect(style.justifyContent, 'badge horizontally centers its icon').to.equal('center');
+      });
 
     cy.window().should((win: unknown) => {
       const typedWindow = win as WinWithCy;
