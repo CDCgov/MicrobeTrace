@@ -68,6 +68,9 @@
         <button class="navbar-item" data-testid="app-view-menu-button" mat-button [matMenuTriggerFor]="viewMenu"><i class="far nav-icon flaticon-web"></i>View<span class="dropdown-symbol">&#9660;</span></button>
         <mat-menu #viewMenu="matMenu" overlapTrigger="false">
           <button data-testid="app-view-menu-2d-network" mat-menu-item (click)="Viewclick('2D Network')">2D Network</button>
+          @if (allelicTreeEnabled) {
+            <button data-testid="app-view-menu-allelic-tree" mat-menu-item (click)="Viewclick('Allelic Tree')">Allelic Tree</button>
+          }
           <button data-testid="app-view-menu-aggregate" mat-menu-item (click)="Viewclick('Aggregate')">Aggregate</button>
           <button data-testid="app-view-menu-alignment" mat-menu-item (click)="Viewclick('Alignment View')">Alignment View</button>
           <button data-testid="app-view-menu-bubble" mat-menu-item (click)="Viewclick('Bubble')">Bubble</button>
@@ -1495,6 +1498,10 @@
           </div>
 
           <p-footer>
+            @if (commonService.temp.allelicTreeCancel) {
+              <button type="button" class="btn btn-outline-danger" data-testid="cancel-allelic-tree-build"
+                (click)="cancelAllelicTreeBuild()">Cancel tree build</button>
+            }
             <button type="button" class="btn btn-success" data-dismiss="modal" (click)="displayloadingInformationModal=false">Close</button>
           </p-footer>
         </div><!-- /.modal-content -->

@@ -95,6 +95,35 @@ export function clipSigmaEdgeSegment(
   };
 }
 
+/**
+ * Builds a compact right-angle route between two screen-space node centers.
+ * The first and last segments stay horizontal so labels and dense tree rows
+ * remain easy to scan, while the centered vertical segment avoids crowding
+ * either endpoint.
+ */
+export function buildOrthogonalEdgePolyline(
+  source: SigmaViewportPoint,
+  target: SigmaViewportPoint,
+  sourceRadius = 0,
+  targetRadius = 0,
+  strokeWidth = 0,
+): SigmaViewportPoint[] | null {
+  const deltaX = target.x - source.x;
+  if (!Number.isFinite(deltaX) || Math.abs(deltaX) <= Number.EPSILON) return null;
+  const directionX = Math.sign(deltaX);
+  const strokeClearance = Math.max(0, Number(strokeWidth) || 0) / 2;
+  const startX = source.x + directionX * (Math.max(0, sourceRadius) + strokeClearance);
+  const endX = target.x - directionX * (Math.max(0, targetRadius) + strokeClearance);
+  if ((endX - startX) * directionX <= 0) return null;
+  const elbowX = (startX + endX) / 2;
+  return [
+    { x: startX, y: source.y },
+    { x: elbowX, y: source.y },
+    { x: elbowX, y: target.y },
+    { x: endX, y: target.y },
+  ];
+}
+
 export interface SigmaNodeIconVectorData {
   width: number;
   height: number;
@@ -162,6 +191,7 @@ export interface SigmaPocLink {
   labelSize?: number;
   overlayDashColor?: string;
   overlayDashOpacity?: number;
+  routing?: 'straight' | 'orthogonal';
   head?: 'arrow' | 'none';
   tail?: 'arrow' | 'none';
   raw: any;
@@ -172,6 +202,11 @@ export interface SigmaPocGraphData {
   links: SigmaPocLink[];
   showGroupHulls: boolean;
   showGroupLabels?: boolean;
+  nodeLabelDensity?: number;
+  nodeLabelGridCellSize?: number;
+  nodeLabelRenderedSizeThreshold?: number;
+  hideNodeLabelsOnMove?: boolean;
+  alwaysShowNodeLabels?: boolean;
   groupLabelSize?: number;
   groupLabelPosition?: 'left' | 'right' | 'above' | 'below' | 'over';
   edgeLabelSize?: number;
@@ -234,6 +269,7 @@ interface SigmaEdgeAttributes extends Record<string, unknown> {
   size: number;
   overlayDashColor: string | null;
   overlayDashOpacity: number;
+  routing: 'straight' | 'orthogonal';
   sourceId: string;
   targetId: string;
   stableBucket: number;
@@ -638,6 +674,11 @@ export class SigmaNetworkRendererAdapter {
   private effectiveEdgeStride = 1;
   private showGroupHulls = false;
   private showGroupLabels = true;
+  private nodeLabelDensity = 0.55;
+  private nodeLabelGridCellSize = 140;
+  private nodeLabelRenderedSizeThreshold = 6;
+  private hideNodeLabelsOnMove = true;
+  private alwaysShowNodeLabels = false;
   private groupLabelSize = 12;
   private groupLabelPosition: 'left' | 'right' | 'above' | 'below' | 'over' = 'above';
   private rankedEdges: SigmaRankedEdge[] = [];
@@ -791,6 +832,7 @@ export class SigmaNetworkRendererAdapter {
         overlayDashOpacity: Number.isFinite(Number(link.overlayDashOpacity))
           ? Math.max(0, Math.min(1, Number(link.overlayDashOpacity)))
           : 1,
+        routing: link.routing === 'orthogonal' ? 'orthogonal' : 'straight',
         sourceId: link.source,
         targetId: link.target,
         stableBucket: stableHash(edgeId),
@@ -807,6 +849,11 @@ export class SigmaNetworkRendererAdapter {
     this.rebuildActiveNeighborhood();
     this.showGroupHulls = data.showGroupHulls;
     this.showGroupLabels = data.showGroupLabels !== false;
+    this.nodeLabelDensity = Math.max(0, Number(data.nodeLabelDensity ?? 0.55));
+    this.nodeLabelGridCellSize = Math.max(20, Number(data.nodeLabelGridCellSize ?? 140));
+    this.nodeLabelRenderedSizeThreshold = Math.max(0, Number(data.nodeLabelRenderedSizeThreshold ?? 6));
+    this.hideNodeLabelsOnMove = data.hideNodeLabelsOnMove !== false;
+    this.alwaysShowNodeLabels = data.alwaysShowNodeLabels === true;
     this.groupLabelSize = Math.max(6, Number(data.groupLabelSize) || 12);
     this.groupLabelPosition = data.groupLabelPosition || 'above';
     this.edgeLabelSize = Math.max(6, Number(data.edgeLabelSize) || 12);
@@ -824,6 +871,10 @@ export class SigmaNetworkRendererAdapter {
     if (existingRenderer) {
       this.renderer.setGraph(this.displayGraph);
       this.renderer.setSetting('renderEdgeLabels', false);
+      this.renderer.setSetting('labelDensity', this.nodeLabelDensity);
+      this.renderer.setSetting('labelGridCellSize', this.nodeLabelGridCellSize);
+      this.renderer.setSetting('labelRenderedSizeThreshold', this.nodeLabelRenderedSizeThreshold);
+      this.renderer.setSetting('hideLabelsOnMove', this.hideNodeLabelsOnMove);
     }
 
     this.renderer.setCustomBBox(stableGraphBounds);
@@ -1106,10 +1157,10 @@ export class SigmaNetworkRendererAdapter {
         dragPositionToAttributes: () => ({}),
         enableEdgeEvents: true,
         hideEdgesOnMove: false,
-        hideLabelsOnMove: true,
-        labelDensity: 0.55,
-        labelGridCellSize: 140,
-        labelRenderedSizeThreshold: 6,
+        hideLabelsOnMove: this.hideNodeLabelsOnMove,
+        labelDensity: this.nodeLabelDensity,
+        labelGridCellSize: this.nodeLabelGridCellSize,
+        labelRenderedSizeThreshold: this.nodeLabelRenderedSizeThreshold,
         // Sigma 4 beta currently hard-codes edge-label size. MicrobeTrace uses
         // a dedicated overlay so the existing label-size control remains exact.
         renderEdgeLabels: false,
@@ -1142,7 +1193,12 @@ export class SigmaNetworkRendererAdapter {
           label: inActiveNeighborhood ? String(attributes.label) : null,
           labelSize: attributes.labelSize,
           labelPosition: attributes.labelPosition,
-          labelVisibility: selected || state.isHovered || focused ? 'visible' : 'auto',
+          // Some purpose-built views keep every label visible. In that mode,
+          // do not promote only the hovered label: changing collision priority
+          // on every pointer transition makes neighboring labels flicker.
+          labelVisibility: this.alwaysShowNodeLabels || selected || state.isHovered || focused
+            ? 'visible'
+            : 'auto',
           backdropVisibility: 'hidden',
           backdropArea: 'node',
           backdropColor: 'rgba(0,0,0,0)',
@@ -1167,11 +1223,14 @@ export class SigmaNetworkRendererAdapter {
           this.selectedNodeIds.has(String(attributes.sourceId)) ||
           this.selectedNodeIds.has(String(attributes.targetId))
         );
+        const routedOnCanvas = attributes.routing === 'orthogonal';
         return {
           ...displayData,
           visibility: 'visible',
-          color: incidentToHover || incidentToSelection ? this.selectedColor : String(attributes.color),
-          opacity: incidentToHover || incidentToSelection ? 0.9 : Number(attributes.opacity),
+          color: routedOnCanvas
+            ? 'rgba(0, 0, 0, 0)'
+            : incidentToHover || incidentToSelection ? this.selectedColor : String(attributes.color),
+          opacity: routedOnCanvas ? 0 : incidentToHover || incidentToSelection ? 0.9 : Number(attributes.opacity),
           size: Number(attributes.size) * (incidentToHover || incidentToSelection || state.isHovered ? 1.75 : 1),
           head: attributes.head,
           tail: attributes.tail,
@@ -2155,12 +2214,64 @@ export class SigmaNetworkRendererAdapter {
     const prepared = this.prepareOverlayCanvas(this.edgeOverlayLayer);
     if (!prepared) return;
     const { context, width, height } = prepared;
+    const routedEdges = this.displayGraph.edges().filter(edgeId => (
+      this.displayGraph.getEdgeAttribute(edgeId, 'routing') === 'orthogonal'
+    ));
     const overlayEdges = this.displayGraph.edges().filter(edgeId => (
       Boolean(this.displayGraph.getEdgeAttribute(edgeId, 'overlayDashColor'))
     ));
+    this.edgeOverlayLayer.dataset.orthogonalLinkCount = String(routedEdges.length);
     this.edgeOverlayLayer.dataset.duoLinkCount = String(overlayEdges.length);
-    if (overlayEdges.length === 0) return;
+    if (routedEdges.length === 0 && overlayEdges.length === 0) return;
     let maxOverlayStrokeWidth = 0;
+
+    routedEdges.forEach(edgeId => {
+      const [sourceId, targetId] = this.displayGraph.extremities(edgeId);
+      const source = this.displayGraph.getNodeAttributes(sourceId);
+      const target = this.displayGraph.getNodeAttributes(targetId);
+      const sourcePoint = this.renderer!.graphToViewport({ x: Number(source.x), y: Number(source.y) });
+      const targetPoint = this.renderer!.graphToViewport({ x: Number(target.x), y: Number(target.y) });
+      if (
+        (sourcePoint.x < 0 && targetPoint.x < 0) ||
+        (sourcePoint.x > width && targetPoint.x > width) ||
+        (sourcePoint.y < 0 && targetPoint.y < 0) ||
+        (sourcePoint.y > height && targetPoint.y > height)
+      ) return;
+      const incidentToHover = Boolean(this.hoveredNodeId
+        && (sourceId === this.hoveredNodeId || targetId === this.hoveredNodeId));
+      const incidentToSelection = this.selectedNodeIds.has(sourceId) || this.selectedNodeIds.has(targetId);
+      const emphasized = incidentToHover || incidentToSelection;
+      const edgeSize = Number(this.displayGraph.getEdgeAttribute(edgeId, 'size')) * (emphasized ? 1.75 : 1);
+      const lineWidth = Math.max(
+        this.renderer!.getSetting('minEdgeThickness'),
+        this.renderer!.scaleSize(edgeSize),
+      ) / 2;
+      const points = buildOrthogonalEdgePolyline(
+        sourcePoint,
+        targetPoint,
+        this.getOverlayNodeRadius(sourceId, source),
+        this.getOverlayNodeRadius(targetId, target),
+        lineWidth,
+      );
+      if (!points) return;
+
+      context.save();
+      context.strokeStyle = emphasized
+        ? this.selectedColor
+        : String(this.displayGraph.getEdgeAttribute(edgeId, 'color'));
+      context.globalAlpha = emphasized
+        ? 0.9
+        : Number(this.displayGraph.getEdgeAttribute(edgeId, 'opacity'));
+      context.lineWidth = lineWidth;
+      context.lineCap = 'butt';
+      context.lineJoin = 'miter';
+      context.beginPath();
+      context.moveTo(points[0].x, points[0].y);
+      points.slice(1).forEach(point => context.lineTo(point.x, point.y));
+      context.stroke();
+      context.restore();
+      maxOverlayStrokeWidth = Math.max(maxOverlayStrokeWidth, lineWidth);
+    });
 
     // Cytoscape represented a two-origin link as a solid edge for the first
     // origin with a dashed edge for the second. Keep one resident Sigma edge
@@ -2296,8 +2407,10 @@ export class SigmaNetworkRendererAdapter {
       const target = this.displayGraph.getNodeAttributes(targetId);
       const sourcePoint = this.renderer!.graphToViewport({ x: Number(source.x), y: Number(source.y) });
       const targetPoint = this.renderer!.graphToViewport({ x: Number(target.x), y: Number(target.y) });
-      const x = (sourcePoint.x + targetPoint.x) / 2;
-      const y = (sourcePoint.y + targetPoint.y) / 2;
+      const orthogonal = this.displayGraph.getEdgeAttribute(edgeId, 'routing') === 'orthogonal';
+      const elbowX = (sourcePoint.x + targetPoint.x) / 2;
+      const x = orthogonal ? (elbowX + targetPoint.x) / 2 : elbowX;
+      const y = orthogonal ? targetPoint.y : (sourcePoint.y + targetPoint.y) / 2;
       const margin = this.edgeLabelSize * 2;
       if (x < -margin || x > width + margin || y < -margin || y > height + margin) return;
       const label = String(this.displayGraph.getEdgeAttribute(edgeId, 'label'));

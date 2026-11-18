@@ -101,7 +101,7 @@ describe('File Handling and Processing', () => {
       .should('have.text', unsafeFileName);
     cy.get('@unsafeFileRow').find('[autofocus]').should('not.exist');
     cy.get('@unsafeFileRow').find('[onfocus]').should('not.exist');
-    cy.get('@unsafeFileRow').find('input[type="radio"]').should('have.length', 8);
+    cy.get('@unsafeFileRow').find('input[type="radio"]').should('have.length', 9);
     cy.window().its('__mtInjected').should('equal', false);
 
     cy.get('@unsafeFileRow').find('input[data-type="node"]').should('be.checked');

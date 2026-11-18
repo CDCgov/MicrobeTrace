@@ -188,6 +188,7 @@ function buildNodeShapeTreeOptions(groups: NodeShapeOptionGroup[], defaultExpand
 export class MicrobeTraceNextHomeComponent extends AppComponentBase implements AfterViewInit, OnInit, OnDestroy {
 
     readonly componentStructureThresholdRecommendationEnabled = FEATURE_FLAGS.componentStructureThresholdRecommendation;
+    readonly allelicTreeEnabled = FEATURE_FLAGS.allelicTree;
 
     colorTransparencyPercent = 100;
     readonly shapeTreeSelectPassThrough = NODE_SHAPE_TREE_SELECT_PASS_THROUGH;
@@ -937,6 +938,15 @@ export class MicrobeTraceNextHomeComponent extends AppComponentBase implements A
     private clearLoadingInformationModal(): void {
         this.displayloadingInformationModal = false;
         this.messages = [];
+    }
+
+    cancelAllelicTreeBuild(): void {
+        const cancel = this.commonService.temp?.allelicTreeCancel;
+        if (typeof cancel !== 'function') return;
+        this.commonService.temp.allelicTreeCancel = null;
+        this.messages = [...this.messages, 'Cancelling allelic tree build...'];
+        cancel();
+        this.cdref.detectChanges();
     }
 
     private normalizeDashboardLabel(value: string): string {
@@ -3234,7 +3244,7 @@ ${warnings.join('\n')}`,
         this.onNodeShapeByChanged(true, false, 'None');
     }
 
-    public resetKeyTablesForNewDataset(): void {
+    public resetKeyTablesForNewDataset(defaultDisplayMode: KeyTableDisplayMode = 'Dock'): void {
         if (!this.commonService.session.style.widgets) {
             this.commonService.session.style.widgets = this.commonService.defaultWidgets();
         }
@@ -3270,7 +3280,7 @@ ${warnings.join('\n')}`,
         this.linkColorAssignmentStatus = null;
 
         KEY_TABLE_NAMES.forEach(table => {
-            this.setKeyTableDisplayMode(table, 'Dock');
+            this.setKeyTableDisplayMode(table, defaultDisplayMode);
             this.getFloatingKeyTableDialog(table)?.setVisibility(false);
             this.clearFloatingKeyTable(table);
         });
@@ -6070,7 +6080,9 @@ ${warnings.join('\n')}`,
             const instance = this._goldenLayoutHostComponent.getComponentRef(container).instance as any;
             console.log('--- viewClick exisitng view - load settings');
 
-            if ((viewName === '2D Network' || viewName === 'Transmission Chain Explorer') && !instance.cy) {
+            if (viewName === 'Allelic Tree' && instance.onLoadNewData) {
+                instance.onLoadNewData();
+            } else if ((viewName === '2D Network' || viewName === 'Transmission Chain Explorer') && !instance.cy) {
                 if (instance.onLoadNewData) {
                     instance.onLoadNewData();
                 }
@@ -6494,6 +6506,18 @@ ${warnings.join('\n')}`,
                 this.showExport = true;
                 this.showCenter = true;
                 this.showPinAllNodes = true;
+                this.showRefresh = false;
+                this.showButtonGroup = false;
+                this.showSorting = false;
+
+                break;
+            }
+            case "Allelic Tree": {
+
+                this.showSettings = false;
+                this.showExport = true;
+                this.showCenter = true;
+                this.showPinAllNodes = false;
                 this.showRefresh = false;
                 this.showButtonGroup = false;
                 this.showSorting = false;

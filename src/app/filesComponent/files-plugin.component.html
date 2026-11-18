@@ -48,6 +48,19 @@
               </div>
             }
           </div>
+          @if (row.format === 'allele') {
+            <div class="row w-100 mt-2" data-testid="allelic-profile-summary">
+              <div class="col-12">
+                <div class="alert alert-info py-2 mb-0" role="note">
+                  <strong>Allelic MST</strong>
+                  <span class="ml-2">{{ getAllelicProfileSummary(row) }}</span>
+                  <button type="button" class="btn btn-sm btn-outline-primary float-right"
+                    data-testid="configure-allelic-tree" (click)="openAllelicConfiguration(row)">Configure</button>
+                  <div><small>Blank, -, NA, N/A, NULL, and ? are treated as missing. No-overlap pairs are excluded.</small></div>
+                </div>
+              </div>
+            </div>
+          }
         </div>
       }
     </div>
@@ -78,6 +91,137 @@
 
 
   <div class="view-controls">
+    <p-dialog id="allelic-tree-configuration" data-testid="allelic-tree-configuration"
+      [(visible)]="displayAllelicTreeSettings" (onHide)="closeAllelicConfiguration()"
+      header="Configure allelic tree" [modal]="true" [style]="{'width': 'min(760px, 94vw)'}" appendTo="body">
+      <div class="allelic-config-steps" aria-label="Configuration progress">
+        @for (step of [1, 2, 3, 4]; track step) {
+          <button type="button" [class.active]="allelicConfigurationStep === step"
+            [class.complete]="allelicConfigurationStep > step"
+            [disabled]="step > allelicConfigurationStep || !allelicConfigurationCanContinue"
+            (click)="allelicConfigurationStep = step">
+            <span>{{ step }}</span>
+            {{ step === 1 ? 'Data' : step === 2 ? 'Distance' : step === 3 ? 'Profiles' : 'Review' }}
+          </button>
+        }
+      </div>
+
+      @if (allelicConfigurationStep === 1 && allelicConfigurationRow) {
+        <section class="allelic-config-panel" data-testid="allelic-config-data-step">
+          <div class="allelic-config-heading">
+            <div><h3>Choose the profile columns</h3><p>Identify each sample and the loci that define its allelic profile.</p></div>
+            @if (allelicImportPreview; as preview) {
+              <span class="allelic-config-count">{{ preview.sampleCount.toLocaleString() }} samples</span>
+            }
+          </div>
+          <label for="allelic-sample-id-column">Sample ID</label>
+          <select id="allelic-sample-id-column" class="form-control" [ngModel]="allelicSampleIdColumn"
+            (ngModelChange)="onAllelicSampleIdChange($event)">
+            @for (header of allelicConfigurationRow.headers; track header) { <option [value]="header">{{ header }}</option> }
+          </select>
+          <div class="allelic-config-field-heading">
+            <label>Allele loci <span>{{ allelicLocusColumns.length }} selected</span></label>
+            <button type="button" (click)="allelicLocusColumns = allelicAvailableLocusColumns; refreshAllelicImportPreview()">Select all</button>
+          </div>
+          <div class="allelic-locus-grid" role="group" aria-label="Allele locus columns">
+            @for (column of allelicAvailableLocusColumns; track column) {
+              <label><input type="checkbox" [checked]="isAllelicLocusSelected(column)"
+                (change)="onAllelicLocusToggle(column, $any($event.target).checked)"> <span>{{ column }}</span></label>
+            }
+          </div>
+          <label for="allelic-missing-tokens">Missing-value tokens</label>
+          <input id="allelic-missing-tokens" class="form-control" [ngModel]="allelicMissingTokensText"
+            (ngModelChange)="onAllelicMissingTokensChange($event)" placeholder="blank, -, NA, N/A, NULL, ?">
+          @if (allelicImportPreview; as preview) {
+            <div class="allelic-config-preview">
+              <span><strong>{{ preview.locusCount }}</strong> loci</span>
+              <span><strong>{{ (preview.missingCellFraction * 100).toFixed(1) }}%</strong> missing</span>
+              <span><strong>{{ preview.uniqueProfileCount }}</strong> preliminary profiles</span>
+            </div>
+            @if (preview.missingIdCount || preview.duplicateIds.length) {
+              <div class="alert alert-danger py-2 mt-3 mb-0" role="alert">
+                @if (preview.missingIdCount) { <div>{{ preview.missingIdCount }} row(s) have no sample ID.</div> }
+                @if (preview.duplicateIds.length) { <div>Duplicate sample IDs: {{ preview.duplicateIds.join(', ') }}</div> }
+              </div>
+            }
+          }
+        </section>
+      }
+
+      @if (allelicConfigurationStep === 2) {
+        <section class="allelic-config-panel" data-testid="allelic-config-distance-step">
+          <div class="allelic-config-heading"><div><h3>Define genetic distance</h3><p>Only loci called in both profiles are compared.</p></div></div>
+          <label for="allelic-distance-method">Distance</label>
+          <select id="allelic-distance-method" class="form-control" [(ngModel)]="allelicDistanceMethod">
+            <option value="mismatch-count">Mismatch count among comparable loci</option>
+            <option value="normalized-mismatch">Mismatches divided by comparable loci</option>
+          </select>
+          <label for="allelic-minimum-overlap" class="mt-3">Minimum comparable loci</label>
+          <div class="allelic-overlap-control">
+            <input id="allelic-minimum-overlap" type="range" min="0" max="100" step="5"
+              [(ngModel)]="allelicMinimumComparablePercent">
+            <output>{{ allelicMinimumComparablePercent }}%</output>
+          </div>
+          <div class="allelic-science-note"><i class="pi pi-info-circle" aria-hidden="true"></i>
+            Pairs below this overlap are excluded. Zero-overlap pairs are never treated as distance zero.</div>
+        </section>
+      }
+
+      @if (allelicConfigurationStep === 3 && allelicImportPreview; as preview) {
+        <section class="allelic-config-panel" data-testid="allelic-config-profiles-step">
+          <div class="allelic-config-heading"><div><h3>Collapse identical profiles</h3><p>Reduce visual complexity without losing the original sample records.</p></div></div>
+          <div class="allelic-collapse-card">
+            <i class="pi pi-check-circle" aria-hidden="true"></i>
+            <div><strong>Strict identical-profile collapse</strong><p>Every selected allele and the complete missingness pattern must match.</p></div>
+          </div>
+          <div class="allelic-config-preview allelic-config-preview--large">
+            <span><strong>{{ preview.sampleCount.toLocaleString() }}</strong> original samples</span>
+            <span aria-hidden="true">→</span>
+            <span><strong>{{ preview.uniqueProfileCount.toLocaleString() }}</strong> rendered profiles</span>
+          </div>
+          <p class="allelic-config-footnote">Selection and exports retain the ordered member sample IDs for every collapsed profile.</p>
+        </section>
+      }
+
+      @if (allelicConfigurationStep === 4 && allelicImportPreview; as preview) {
+        <section class="allelic-config-panel" data-testid="allelic-config-review-step">
+          <div class="allelic-config-heading"><div><h3>Ready to build Allelic MST</h3><p>Review the reproducible analysis contract before launch.</p></div></div>
+          <dl class="allelic-review-grid">
+            <div><dt>Samples</dt><dd>{{ preview.sampleCount.toLocaleString() }}</dd></div>
+            <div><dt>Unique profiles</dt><dd>{{ preview.uniqueProfileCount.toLocaleString() }}</dd></div>
+            <div><dt>Loci</dt><dd>{{ preview.locusCount.toLocaleString() }}</dd></div>
+            <div><dt>Missing cells</dt><dd>{{ (preview.missingCellFraction * 100).toFixed(1) }}%</dd></div>
+          </dl>
+          <div class="allelic-method-summary">
+            <p><strong>Method:</strong> {{ allelicDistanceMethod === 'mismatch-count' ? 'mismatch count among comparable loci' : 'mismatches divided by comparable loci' }}</p>
+            <p><strong>Minimum overlap:</strong> {{ allelicMinimumComparablePercent }}% of selected loci</p>
+            <p><strong>No-overlap pairs:</strong> excluded</p>
+            <p><strong>Collapse:</strong> exact alleles and identical missingness pattern</p>
+            <p data-testid="allelic-workload-estimate"><strong>Estimated comparisons:</strong>
+              {{ allelicEstimatedPairCount.toLocaleString() }} profile pairs</p>
+          </div>
+          <div class="allelic-science-note" role="status"><i class="pi pi-clock" aria-hidden="true"></i>
+            {{ allelicWorkloadSummary }}</div>
+          <div class="allelic-science-note allelic-science-note--warning"><i class="pi pi-exclamation-triangle" aria-hidden="true"></i>
+            An allelic edge does not by itself imply direct transmission, ancestry, or outbreak membership.</div>
+        </section>
+      }
+
+      <div class="allelic-config-actions">
+        <button type="button" class="btn btn-light" (click)="closeAllelicConfiguration()">Cancel</button>
+        <span></span>
+        <button type="button" class="btn btn-outline-primary" [disabled]="allelicConfigurationStep === 1"
+          (click)="previousAllelicConfigurationStep()">Back</button>
+        @if (allelicConfigurationStep < 4) {
+          <button type="button" class="btn btn-primary" [disabled]="!allelicConfigurationCanContinue"
+            (click)="nextAllelicConfigurationStep()">Continue</button>
+        } @else {
+          <button type="button" class="btn btn-primary" data-testid="save-allelic-tree-configuration"
+            [disabled]="!allelicConfigurationCanContinue" (click)="saveAllelicConfiguration()">Use configuration</button>
+        }
+      </div>
+    </p-dialog>
+
     <p-dialog id="file-settings-pane" data-testid="files-settings-dialog" [(visible)]="displayFileSettings" header="File Settings">
       <div class="form-group row">
         <div class="col-6">

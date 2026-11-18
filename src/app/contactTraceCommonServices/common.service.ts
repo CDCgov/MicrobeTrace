@@ -146,6 +146,7 @@ export class CommonService extends AppComponentBase implements OnInit {
     private readonly restorableDashboardViews = new Set<string>([
         '2D Network',
         'Transmission Chain Explorer',
+        'Allelic Tree',
         'Map',
         'Table',
         'Network Statistics',
@@ -500,6 +501,7 @@ export class CommonService extends AppComponentBase implements OnInit {
             'alignView-spanWidth': 10,
             'alignView-spanHeight': 16,
             'alignView-topDisplay': 'barplot',
+            'allelic-tree-layout': 'rectangular',
             'ambiguity-resolution-strategy': 'AVERAGE',
             'ambiguity-threshold': 0.015,
             'background-color': '#ffffff',
@@ -706,6 +708,10 @@ export class CommonService extends AppComponentBase implements OnInit {
      */   
     sessionSkeleton = () => {
         return {
+            analysis: {
+                allelicTree: null,
+                allelicTreeViewState: null
+            },
             data: this.dataSkeleton(),
             files: [],
             layout: {
@@ -803,6 +809,7 @@ export class CommonService extends AppComponentBase implements OnInit {
             mapData: {},
             matrix: {},
             messageTimeout: null,
+            allelicTreeCancel: null as null | (() => void),
             analysis: {
                 version: 0,
                 storedDistanceCache: {},
@@ -3089,6 +3096,11 @@ export class CommonService extends AppComponentBase implements OnInit {
         console.log('this.temp: ', this.temp);
         this.temp.matrix = [];
         this.session.files = oldSession.files;
+        this.session.analysis = Object.assign(
+            {},
+            this.sessionSkeleton().analysis,
+            oldSession.analysis || {}
+        );
         this.session.state = Object.assign({},
             this.sessionSkeleton().state,
             oldSession.state || {}
