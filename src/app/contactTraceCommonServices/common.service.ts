@@ -16,7 +16,27 @@ import { GraphData } from '@app/visualizationComponents/TwoDComponent/data';
 import { CommonStoreService } from './common-store.services';
 import { LayoutConfig } from 'golden-layout';
 import { REFERENCE, HBX2, WATERMARK } from '@app/constants/longStrings.constants';
-import { ColorMappingService, NodeFillStyle, getMixedNodeColorSegments, normalizeNodeStyleCategoryValue } from './color-mapping.service';
+import {
+    ColorMappingService,
+    getMixedNodeColorSegments,
+    NodeFillStyle,
+    normalizeNodeStyleCategoryValue
+} from './color-mapping.service';
+import {
+    buildContinuousGradientCss,
+    ColorScaleMode,
+    ContinuousColorStop,
+    createDefaultVariableColorScaleConfig,
+    createVariableColorScaleState,
+    inspectContinuousValues,
+    normalizeVariableColorScaleConfig,
+    normalizeVariableColorScaleState,
+    parseContinuousNumber,
+    ResolvedVariableColorScale,
+    VariableColorScaleConfig,
+    VariableColorScaleState,
+    VariableColorTarget
+} from './variable-color-scale';
 import { WorkerComputeService } from './worker-compute.service';
 import {
     buildStoredDistanceEdgeCache,
@@ -28,10 +48,17 @@ import {
     type ThresholdSweepSummary
 } from './threshold-analysis';
 import * as tn93 from 'tn93';
+import { normalizeHIVTraceNetwork } from './hivtrace-import';
 
 interface SequencePairwiseLinkGuardrails {
     warningThreshold: number;
     hardLimit: number;
+}
+
+export interface AppliedVariableColorAssignments {
+    mode: 'categorical' | 'continuous';
+    assignments: Record<string, string>;
+    stops?: ContinuousColorStop[];
 }
 
 interface SequencePairwiseLinkGuardrailResult {
@@ -118,6 +145,7 @@ export class CommonService extends AppComponentBase implements OnInit {
 
     private readonly restorableDashboardViews = new Set<string>([
         '2D Network',
+        'Transmission Chain Explorer',
         'Map',
         'Table',
         'Network Statistics',
@@ -131,6 +159,21 @@ export class CommonService extends AppComponentBase implements OnInit {
         'Bubble',
         'Sankey',
         'Waterfall'
+    ]);
+
+    private readonly missingTimelineDateTokens = new Set([
+        '',
+        '0',
+        '0.0',
+        'na',
+        'n/a',
+        'nan',
+        'none',
+        'null',
+        'undefined',
+        'unknown',
+        'not available',
+        'invalid date'
     ]);
 
     private readonly legacyViewNameMap: { [key: string]: string } = {
@@ -531,7 +574,7 @@ export class CommonService extends AppComponentBase implements OnInit {
             'map-auto-expand-selected': true,
             'map-collapsing-on': true,
             'map-counties-show': false,
-            'map-countries-show': false,
+            'map-countries-show': true,
             'map-field-lat': 'None',
             'map-field-lon': 'None',
             'map-field-tract': 'None',
@@ -558,12 +601,11 @@ export class CommonService extends AppComponentBase implements OnInit {
             "mst-computed": false,
             'network-friction': 0.4,
             'network-gravity': 0.05,
-            'network-layout': 'force-directed',
             'network-link-strength': 0.124,
             'network-node-collapse-enabled': false,
             'network-node-collapse-threshold': 0,
+            'network-layout': 'force-directed',
             'network-edge-detail-mode': 'overview',
-            'network-geographic-overlay': false,
             'node-charge': 200,
             'node-border-width' : 2.0,
             'node-color': '#1f77b4',
@@ -715,6 +757,7 @@ export class CommonService extends AppComponentBase implements OnInit {
                 nodeAlphas: [1],
                 nodeColors: this.thirtyColorPalette,
                 nodeColorAssignments: {},
+                linkColorAssignments: {},
                 nodeColorsTable: {},
                 nodeColorsTableHistory: {},
                 nodeColorsTableKeys: {},
@@ -742,6 +785,7 @@ export class CommonService extends AppComponentBase implements OnInit {
                 polygonAlphas: [0.5],
                 polygonColors: this.polygonPalette,
                 polygonValueNames: {},
+                variableColorScales: createVariableColorScaleState(),
                 overwrite: {},
                 widgets: this.defaultWidgets()
             },
@@ -774,9 +818,11 @@ export class CommonService extends AppComponentBase implements OnInit {
                 nodeMixedColorInvalidWeightCount: 0,
                 nodeAlphaMap: () => 1,
                 nodeColorMap: () => this.session.style.widgets['node-color'],
+                nodeColorScale: null as ResolvedVariableColorScale | null,
                 nodeSymbolMap: () => this.session.style.widgets['node-symbol'],
                 polygonAlphaMap: () => 0.5,
-                polygonColorMap: () => this.session.style.widgets['polygon-color']
+                polygonColorMap: () => this.session.style.widgets['polygon-color'],
+                linkColorScale: null as ResolvedVariableColorScale | null
             },
             trees: {}
         };
@@ -794,26 +840,136 @@ export class CommonService extends AppComponentBase implements OnInit {
         return Math.min(1, Math.max(0, numericValue));
     }
 
+    public ensureVariableColorScaleState(
+        style: any = this.session?.style,
+        preserveLegacySelections = false
+    ): VariableColorScaleState {
+        if (!style || typeof style !== 'object') {
+            return createVariableColorScaleState();
+        }
+
+        const existingState = style.variableColorScales;
+        const hasVersionedState = existingState
+            && typeof existingState === 'object'
+            && !Array.isArray(existingState)
+            && existingState.version === 1;
+        const normalizedState = normalizeVariableColorScaleState(existingState);
+
+        if (!hasVersionedState && preserveLegacySelections) {
+            const nodeField = style.widgets?.['node-color-variable'];
+            const linkField = style.widgets?.['link-color-variable'];
+            if (nodeField && nodeField !== 'None' && !normalizedState.node[nodeField]) {
+                normalizedState.node[nodeField] = createDefaultVariableColorScaleConfig('categorical');
+            }
+            if (linkField && linkField !== 'None' && !normalizedState.link[linkField]) {
+                normalizedState.link[linkField] = createDefaultVariableColorScaleConfig('categorical');
+            }
+        }
+
+        style.variableColorScales = normalizedState;
+        return normalizedState;
+    }
+
+    /**
+     * Returns a detached, normalized style-file payload. Legacy styles did not
+     * record a color-scale mode, so active legacy selections are pinned to
+     * categorical before export rather than changing behavior on the next load.
+     */
+    public createStyleFilePayload(): any {
+        const style = _.cloneDeep(this.session?.style || {});
+        this.ensureVariableColorAssignmentState('node', style);
+        this.ensureVariableColorAssignmentState('link', style);
+        this.ensureVariableColorScaleState(style, true);
+        return style;
+    }
+
+    public serializeStyleFile(): string {
+        return JSON.stringify(this.createStyleFilePayload());
+    }
+
+    public getVariableColorScaleConfig(
+        target: VariableColorTarget,
+        field: string,
+        create = true
+    ): VariableColorScaleConfig {
+        const state = this.ensureVariableColorScaleState();
+        const existingConfig = state[target]?.[field];
+        if (existingConfig || !create) {
+            return normalizeVariableColorScaleConfig(existingConfig);
+        }
+
+        const config = createDefaultVariableColorScaleConfig();
+        state[target][field] = config;
+        return config;
+    }
+
+    public setVariableColorScaleConfig(
+        target: VariableColorTarget,
+        field: string,
+        config: VariableColorScaleConfig
+    ): VariableColorScaleConfig {
+        const state = this.ensureVariableColorScaleState();
+        const normalizedConfig = normalizeVariableColorScaleConfig(config);
+        state[target][field] = normalizedConfig;
+        return normalizedConfig;
+    }
+
+    public setVariableColorScaleMode(
+        target: VariableColorTarget,
+        field: string,
+        mode: ColorScaleMode
+    ): VariableColorScaleConfig {
+        const currentConfig = this.getVariableColorScaleConfig(target, field);
+        return this.setVariableColorScaleConfig(target, field, { ...currentConfig, mode });
+    }
+
+    public resolveVariableColorScale(
+        target: VariableColorTarget,
+        field: string
+    ): ResolvedVariableColorScale {
+        const items = target === 'node'
+            ? this.session?.data?.nodes || []
+            : this.session?.data?.links || [];
+        return this.colorMappingService.resolveVariableColorScale(
+            items,
+            field,
+            this.getVariableColorScaleConfig(target, field)
+        );
+    }
+
+    public buildVariableColorGradient(target: VariableColorTarget, field: string): string {
+        return buildContinuousGradientCss(this.resolveVariableColorScale(target, field));
+    }
+
     public normalizeNodeStyleCategoryValue(value: any): string {
         return normalizeNodeStyleCategoryValue(value);
     }
 
-    private ensureNodeColorAssignmentState(style: any = this.session?.style): Record<string, Record<string, string>> {
+    private ensureVariableColorAssignmentState(
+        target: VariableColorTarget,
+        style: any = this.session?.style
+    ): Record<string, Record<string, string>> {
         if (!style || typeof style !== 'object') {
             return {};
         }
 
-        if (!style.nodeColorAssignments || typeof style.nodeColorAssignments !== 'object' || Array.isArray(style.nodeColorAssignments)) {
-            style.nodeColorAssignments = {};
+        const stateKey = target === 'node' ? 'nodeColorAssignments' : 'linkColorAssignments';
+        if (!style[stateKey] || typeof style[stateKey] !== 'object' || Array.isArray(style[stateKey])) {
+            style[stateKey] = {};
         }
 
-        return style.nodeColorAssignments as Record<string, Record<string, string>>;
+        return style[stateKey] as Record<string, Record<string, string>>;
     }
 
-    public applyNodeColorAssignments(field: string, assignments: Record<string, string>): Record<string, string> {
+    public applyVariableColorAssignments(
+        target: VariableColorTarget,
+        field: string,
+        assignments: Record<string, string>,
+        mode: 'categorical' | 'continuous'
+    ): AppliedVariableColorAssignments {
         const selectedField = String(field ?? '').trim();
         if (!selectedField || selectedField === 'None') {
-            throw new Error('Select a node color variable before applying color assignments.');
+            throw new Error(`Select a ${target} color variable before applying color assignments.`);
         }
 
         const incomingEntries = Object.entries(assignments || {});
@@ -824,7 +980,62 @@ export class CommonService extends AppComponentBase implements OnInit {
             throw new Error(`Invalid color assignment for value "${invalidEntry[0]}".`);
         }
 
-        const assignmentState = this.ensureNodeColorAssignmentState();
+        if (mode === 'continuous') {
+            const items = target === 'node'
+                ? this.session?.data?.nodes || []
+                : this.session?.data?.links || [];
+            const summary = inspectContinuousValues(items, selectedField);
+            if (!summary.canUseContinuous) {
+                throw new Error(`The ${target} field "${selectedField}" does not contain numeric values for a continuous color ramp.`);
+            }
+
+            const colorsByStop = new Map<number, string>();
+            incomingEntries.forEach(([value, color]) => {
+                const parsedValue = parseContinuousNumber(value);
+                if (parsedValue.kind !== 'number') {
+                    throw new Error(`Continuous color-stop value "${value}" is not a finite number.`);
+                }
+
+                const normalizedColor = String(color).toLowerCase();
+                const existingColor = colorsByStop.get(parsedValue.value);
+                if (existingColor && existingColor !== normalizedColor) {
+                    throw new Error(`Continuous color-stop value "${value}" is assigned both ${existingColor} and ${normalizedColor}.`);
+                }
+                colorsByStop.set(parsedValue.value, normalizedColor);
+            });
+
+            const stops = Array.from(colorsByStop.entries())
+                .map(([value, color]) => ({ value, color }))
+                .sort((left, right) => left.value - right.value);
+            if (stops.length < 2 || stops[0].value === stops[stops.length - 1].value) {
+                throw new Error('A continuous color ramp requires at least two distinct numeric stops.');
+            }
+
+            const currentConfig = this.getVariableColorScaleConfig(target, selectedField);
+            this.setVariableColorScaleConfig(target, selectedField, {
+                ...currentConfig,
+                mode: 'continuous',
+                domain: {
+                    kind: 'custom',
+                    min: stops[0].value,
+                    max: stops[stops.length - 1].value
+                },
+                stops
+            });
+            if (target === 'node') {
+                this.createNodeColorMap();
+            } else {
+                this.createLinkColorMap();
+            }
+
+            return {
+                mode,
+                assignments: Object.fromEntries(stops.map(stop => [String(stop.value), stop.color])),
+                stops
+            };
+        }
+
+        const assignmentState = this.ensureVariableColorAssignmentState(target);
         const mergedAssignments = Object.create(null) as Record<string, string>;
         const existingAssignments = assignmentState[selectedField];
 
@@ -841,8 +1052,29 @@ export class CommonService extends AppComponentBase implements OnInit {
         });
 
         assignmentState[selectedField] = mergedAssignments;
-        this.createNodeColorMap();
-        return mergedAssignments;
+        this.setVariableColorScaleMode(target, selectedField, 'categorical');
+        if (target === 'node') {
+            this.createNodeColorMap();
+        } else {
+            this.createLinkColorMap();
+        }
+        return { mode, assignments: mergedAssignments };
+    }
+
+    public applyNodeColorAssignments(
+        field: string,
+        assignments: Record<string, string>,
+        mode: 'categorical' | 'continuous' = 'categorical'
+    ): Record<string, string> {
+        return this.applyVariableColorAssignments('node', field, assignments, mode).assignments;
+    }
+
+    public applyLinkColorAssignments(
+        field: string,
+        assignments: Record<string, string>,
+        mode: 'categorical' | 'continuous' = 'categorical'
+    ): Record<string, string> {
+        return this.applyVariableColorAssignments('link', field, assignments, mode).assignments;
     }
 
     public getNodeFillStyle(node: any): NodeFillStyle {
@@ -861,8 +1093,9 @@ export class CommonService extends AppComponentBase implements OnInit {
         const normalizedValue = this.normalizeNodeStyleCategoryValue(value);
         const colorHistory = this.session.style.nodeColorsTableHistory?.[variable];
         const historicalColor = colorHistory?.[normalizedValue];
+        const useContinuousScale = this.temp.style.nodeColorScale?.mode === 'continuous';
         const mixedColorsEnabled = widgets['node-mixed-colors-enabled'] === true;
-        if (mixedColorsEnabled) {
+        if (!useContinuousScale && mixedColorsEnabled) {
             const segments = getMixedNodeColorSegments(
                 value,
                 category => colorHistory?.[String(category)] || this.temp.style.nodeColorMap?.(category),
@@ -893,7 +1126,7 @@ export class CommonService extends AppComponentBase implements OnInit {
         let color = fallbackColor;
         let alpha = 1;
 
-        if (typeof historicalColor === 'string' && historicalColor) {
+        if (!useContinuousScale && typeof historicalColor === 'string' && historicalColor) {
             // Timeline color tables only contain currently visible categories. Keep
             // hidden/newly visible nodes on their persisted category color instead
             // of letting d3 assign a temporary color for a missing scale-domain key.
@@ -1314,9 +1547,14 @@ export class CommonService extends AppComponentBase implements OnInit {
             return false;
         }
 
+        if (typeof value === 'number' && value === 0) {
+            return false;
+        }
+
         if (typeof value === 'string') {
             const trimmed = value.trim();
-            if (trimmed === '' || trimmed.toLowerCase() === 'null') {
+            const normalized = trimmed.toLowerCase();
+            if (this.missingTimelineDateTokens.has(normalized)) {
                 return false;
             }
         }
@@ -2135,6 +2373,38 @@ export class CommonService extends AppComponentBase implements OnInit {
         return [];
     }
 
+    /**
+     * Returns the value that should drive link coloring in the current view.
+     * A stored genetic distance is not visually applicable when the link is
+     * currently shown only because of a non-distance (for example,
+     * epidemiological) origin. Importers also use distance 0 as a placeholder
+     * for links that have no genetic distance at all, so those links must use
+     * the missing-value color rather than the bottom of a continuous ramp.
+     */
+    getLinkColorValue(link: any, field: string): any {
+        const value = link?.[field];
+        if (String(field).toLowerCase() !== 'distance') {
+            return value;
+        }
+
+        if (link?.hasDistance !== true) {
+            return null;
+        }
+
+        const distanceOrigins = this.getLinkDistanceOrigins(link);
+        if (distanceOrigins.length === 0) {
+            // Preserve legacy distance links that predate explicit origin metadata.
+            return value;
+        }
+
+        const visibleOrigins = this.normalizeLinkOrigins(link?.origin);
+        const hasVisibleDistanceOrigin = visibleOrigins.some(origin =>
+            this.isDistanceBackedOrigin(origin, distanceOrigins)
+        );
+
+        return hasVisibleDistanceOrigin ? value : null;
+    }
+
     syncLinkDistanceOrigins(link: any): void {
         const distanceOrigins = this.getLinkDistanceOrigins(link);
 
@@ -2599,8 +2869,10 @@ export class CommonService extends AppComponentBase implements OnInit {
         const nodes = microbeData.nodes.map((node) => ({
           ...node, // Spread existing properties
           id: node._id, // Ensure the id property is set correctly
-          group: node.cluster,
-          color: this.getColorByIndex(node.index), // Add or override the color property
+          group: node.isCollapsedAggregate ? node.group : node.cluster,
+          color: node.color ?? (Number.isInteger(node.index) && node.index >= 0
+            ? this.getColorByIndex(node.index)
+            : this.session.style.widgets['node-color']), // Add or override the color property
           label: (this.session.style.widgets['node-label-variable'] === 'None') ? '' : node.label, // Ensure label is defined
             nodeSize: node.nodeSize ?? 20, // Default node size
             borderWidth: node.borderWidth ?? this.session.style.widgets['node-border-width'] ?? 1 // Default border width
@@ -2823,7 +3095,9 @@ export class CommonService extends AppComponentBase implements OnInit {
         );
         this.ensureNetworkSubsetFilterState();
         this.session.style = oldSession.style;
-        this.ensureNodeColorAssignmentState(this.session.style);
+        this.ensureVariableColorAssignmentState('node', this.session.style);
+        this.ensureVariableColorAssignmentState('link', this.session.style);
+        this.ensureVariableColorScaleState(this.session.style, true);
 
         if (oldSession.meta?.rendererViewState) {
             (this.session.meta as any).rendererViewState = oldSession.meta.rendererViewState;
@@ -2993,7 +3267,9 @@ export class CommonService extends AppComponentBase implements OnInit {
         const legacyLinkOpacityOverride = !hasExplicitLinkOpacityOverride
             && Number.isFinite(legacyLinkOpacityValue)
             && legacyLinkOpacityValue !== 0;
-        this.ensureNodeColorAssignmentState(style);
+        this.ensureVariableColorAssignmentState('node', style);
+        this.ensureVariableColorAssignmentState('link', style);
+        this.ensureVariableColorScaleState(style, true);
         this.session.style = style;
         this.session.style.widgets = Object.assign({},
             this.defaultWidgets(),
@@ -3070,33 +3346,43 @@ export class CommonService extends AppComponentBase implements OnInit {
       console.log("Running applyHIVTrace");
         this.resetData();
         this.session.meta.startTime = Date.now();
-        hivtrace["trace_results"]["Nodes"].forEach(node => {
-          let newNode = {
-            _id: node.id,
-            origin: "HIVTRACE Import",
-          }
-          if (Object.prototype.hasOwnProperty.call(node, "patient_attributes")){ 
-            console.log("had patient_attributes");
-            newNode = JSON.parse(JSON.stringify(node.patient_attributes));
-            Object.keys(
-                hivtrace["trace_results"]["Nodes"][0]["patient_attributes"]
-            ).forEach(key => {
-                if (!this.session.data.nodeFields.includes(key))
-                    this.session.data.nodeFields.push(key);
-            });
-          }
+        const normalized = normalizeHIVTraceNetwork(hivtrace);
+        normalized.nodes.forEach(node => {
+          const patientAttributes = node.patient_attributes
+            && typeof node.patient_attributes === 'object'
+            && !Array.isArray(node.patient_attributes)
+              ? JSON.parse(JSON.stringify(node.patient_attributes))
+              : {};
+          const nodeMetadata = Object.keys(node).reduce((metadata, key) => {
+            if (key !== 'id' && key !== 'patient_attributes') {
+              metadata[key] = node[key];
+            }
+            return metadata;
+          }, {});
+          const newNode = Object.assign({}, nodeMetadata, patientAttributes, {
+            _id: '' + node.id,
+            origin: ["HIVTRACE Import"]
+          });
+
+          Object.keys(newNode).forEach(key => {
+            if (key !== 'id' && key !== '_id' && key !== 'origin'
+                && !this.session.data.nodeFields.includes(key)) {
+              this.session.data.nodeFields.push(key);
+            }
+          });
           this.addNode(newNode, false);
         });
         this.processData();
-        let n = hivtrace["trace_results"]["Edges"].length;
+        let n = normalized.edges.length;
         let metric = this.session.style.widgets['default-distance-metric'];
         for (let i = 0; i < n; i++) {
-            const link = hivtrace["trace_results"]["Edges"][i];
+            const link = normalized.edges[i];
             const newLink = {
                 source: "" + link.sequences[0],
                 target: "" + link.sequences[1],
                 origin: ["HIVTRACE Import"],
-                visible: true
+                visible: true,
+                directed: Boolean(link.directed)
             };
             newLink[metric] = parseFloat(link.length);
             newLink["distance"] = newLink[metric];
@@ -3589,6 +3875,8 @@ align(params): Promise<any> {
     } else {
       this.session.warnings.push(warning);
     }
+
+    this.store.triggerWarningsChanged();
   }
 
   // Compute links using a fresh links worker
@@ -4312,6 +4600,49 @@ align(params): Promise<any> {
         return out;
     };
 
+    private getTopologyItemId(item: any): string {
+        if (item && typeof item === 'object') {
+            return String(item._id ?? item.id ?? '');
+        }
+
+        return String(item ?? '');
+    }
+
+    getVisibleTopologySummary(filterLinksByVisibleNodes: boolean = this.session.style.widgets["timeline-date-field"] !== 'None') {
+        const nodes = this.getVisibleNodes();
+        let links = this.getVisibleLinks();
+
+        if (filterLinksByVisibleNodes) {
+            const visibleNodeIds = new Set(nodes.map(node => this.getTopologyItemId(node)));
+            links = links.filter(link =>
+                visibleNodeIds.has(this.getTopologyItemId(link.source)) &&
+                visibleNodeIds.has(this.getTopologyItemId(link.target))
+            );
+        }
+
+        const metric = this.session.style.widgets["link-sort-variable"];
+        const summary = buildVisibleClusterSummary(
+            nodes,
+            links.map(link => ({
+                ...link,
+                source: this.getTopologyItemId(link.source),
+                target: this.getTopologyItemId(link.target),
+                visible: true,
+            })),
+            metric
+        );
+
+        return {
+            nodes,
+            links,
+            nodeCount: nodes.length,
+            selectedNodeCount: nodes.filter(node => node.selected).length,
+            linkCount: links.length,
+            clusterCount: summary.clusterCount,
+            singletonCount: summary.singletonCount,
+        };
+    }
+
     /**
      * updates the network statistics table with number of visible nodes, visible links, clusters, and selected links
      * @returns undefined
@@ -4353,7 +4684,7 @@ align(params): Promise<any> {
             clusterCount = timelineSummary.clusterCount;
             singletons = timelineSummary.singletonCount;
         }
-        $("#numberOfSelectedNodes").text(vnodes.filter(d => d.selected).length.toLocaleString());
+        $("#numberOfSelectedNodes").text(vnodes.filter(node => node.selected).length.toLocaleString());
         $("#numberOfNodes").text(vnodes.length.toLocaleString());
         $("#numberOfVisibleLinks").text(linkCount.toLocaleString());
         $("#numberOfSingletonNodes").text(singletons.toLocaleString());
@@ -4385,6 +4716,13 @@ align(params): Promise<any> {
         // 1) Gather the parameters from session & temp
         const nodeColorVariable = this.session.style.widgets['node-color-variable'];
         const nodes = this.session.data.nodes;
+
+        if (!nodeColorVariable || nodeColorVariable === 'None') {
+            this.temp.style.nodeColorMap = () => this.session.style.widgets['node-color'];
+            this.temp.style.nodeAlphaMap = () => 1;
+            this.temp.style.nodeColorScale = null;
+            return {};
+        }
         
         // The arrays and tables you use to store color config
         //const nodeColors = this.session.style.nodeColors;                 // e.g. [ "#1f77b4", ... ]
@@ -4394,8 +4732,9 @@ align(params): Promise<any> {
         const nodeColorsTable = this.session.style.nodeColorsTable;       // e.g. { varName: [ ... ] }
         const nodeColorsTableKeys = this.session.style.nodeColorsTableKeys;
         const nodeColorsTableHistory = this.session.style.nodeColorsTableHistory;
+        const nodeColorAssignments = this.ensureVariableColorAssignmentState('node')[nodeColorVariable] || {};
+        const variableColorScaleConfig = this.getVariableColorScaleConfig('node', nodeColorVariable);
         const mixedColorsEnabled = !!this.session.style.widgets['node-mixed-colors-enabled'];
-        const nodeColorAssignments = this.ensureNodeColorAssignmentState()[nodeColorVariable] || {};
     
         // 2) Call your new colorMappingService
         const result = this.colorMappingService.createNodeColorMap(
@@ -4408,12 +4747,14 @@ align(params): Promise<any> {
         nodeColorsTableHistory,
         nodeColorAssignments,
         this.debugMode,
+        variableColorScaleConfig,
         mixedColorsEnabled
         );
     
         // 3) Store the results back into session & temp
         this.temp.style.nodeColorMap = result.colorMap;
         this.temp.style.nodeAlphaMap = result.alphaMap;
+        this.temp.style.nodeColorScale = result.resolvedScale;
         this.temp.style.nodeMixedColorInvalidWeightCount = result.invalidMixedWeightCount;
         
         // And also store the updated arrays/tables
@@ -4441,13 +4782,24 @@ align(params): Promise<any> {
         if (linkColorVariable == "None") {
             this.temp.style.linkColorMap = () => this.session.style.widgets["link-color"];
             this.temp.style.linkAlphaMap = () => Number(this.session.style.linkAlphas?.[0] ?? 1);
+            this.temp.style.linkColorScale = null;
             return [];
         }
 
         const links = this.getVisibleLinksForCurrentTimeline();
+        const colorLinks = this.getLinksWithEffectiveColorValue(links, linkColorVariable);
+        const colorDomainLinks = this.getLinksWithEffectiveColorValue(this.session.data.links, linkColorVariable);
+        const variableColorScaleConfig = this.getVariableColorScaleConfig('link', linkColorVariable);
+        const resolvedScale = this.colorMappingService.resolveVariableColorScale(
+            colorDomainLinks,
+            linkColorVariable,
+            variableColorScaleConfig
+        );
       
         let linkColors;
-        if( this.session.style.linkColorsTable && this.session.style.linkColorsTable[linkColorVariable]) {
+        if (resolvedScale.mode === 'continuous') {
+            linkColors = this.session.style.linkColors || d3.schemePaired;
+        } else if( this.session.style.linkColorsTable && this.session.style.linkColorsTable[linkColorVariable]) {
             linkColors =  this.session.style.linkColorsTable[linkColorVariable];
         } else if (linkColorVariable == 'source' || linkColorVariable == 'target') {
             this.session.style.linkColorsTable = {};
@@ -4469,23 +4821,28 @@ align(params): Promise<any> {
         const linkColorsTable = this.session.style.linkColorsTable;
         const linkColorsTableKeys = this.session.style.linkColorsTableKeys;
         const linkColorsTableHistory = this.session.style.linkColorsTableHistory;
+        const linkColorAssignments = this.ensureVariableColorAssignmentState('link')[linkColorVariable] || {};
         
         // 2) Delegate to colorMappingService
         const result = this.colorMappingService.createLinkColorMap(
-          links,
+          colorLinks,
           linkColorVariable,
           linkColors,
           linkAlphas,
           linkColorsTable,
           linkColorsTableKeys,
           linkColorsTableHistory,
-          this.debugMode
+          this.debugMode,
+          variableColorScaleConfig,
+          colorDomainLinks,
+          linkColorAssignments
         );
 
       
         // 3) Store updated scales back into session & temp
         this.temp.style.linkColorMap = result.colorMap;
         this.temp.style.linkAlphaMap = result.alphaMap;
+        this.temp.style.linkColorScale = result.resolvedScale;
         
         // store the updated arrays
         this.session.style.linkColors       = result.updatedLinkColors;
@@ -4501,6 +4858,17 @@ align(params): Promise<any> {
 
         return result.aggregates;
       }
+
+    private getLinksWithEffectiveColorValue(links: any[], field: string): any[] {
+        if (String(field).toLowerCase() !== 'distance') {
+            return links;
+        }
+
+        return links.map(link => ({
+            ...link,
+            [field]: this.getLinkColorValue(link, field)
+        }));
+    }
     
     /**
 	 * updates the functions that set the color and transparency of the polygons [commonService.temp.style.polygonColorMap() and commonService.temp.style.polygonAlphaMap()]
