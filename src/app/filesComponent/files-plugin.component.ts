@@ -32,6 +32,9 @@ import { GraphMLService } from '@app/contactTraceCommonServices/graphml.service'
 import { clampNegativeBranchLengthsToZero } from '@app/workers/phylogenetic-tree-utils';
 import { findRecommendedThresholdIndex } from '@app/contactTraceCommonServices/threshold-analysis';
 import { FEATURE_FLAGS } from '@app/feature-flags';
+import { DEFAULT_ALLELIC_MISSING_TOKENS } from '@app/features/tree-analytics/analysis/allelic-analysis';
+import { AllelicTreeComputeService } from '@app/features/tree-analytics/services/allelic-tree-compute.service';
+import { AllelicTreeSessionService } from '@app/features/tree-analytics/services/allelic-tree-session.service';
 
 interface FileTableOption {
   label: string;
@@ -54,6 +57,25 @@ interface AddToTableOptions {
   predictFields?: boolean;
 }
 
+interface AllelicFileConfiguration {
+  version: 1;
+  sampleIdColumn: string;
+  locusColumns: string[];
+  missingTokens: string[];
+  distanceMethod: 'mismatch-count' | 'normalized-mismatch';
+  minimumComparableFraction: number;
+}
+
+interface AllelicImportPreview {
+  sampleCount: number;
+  locusCount: number;
+  uniqueProfileCount: number;
+  missingCellCount: number;
+  missingCellFraction: number;
+  missingIdCount: number;
+  duplicateIds: string[];
+}
+
 
 @Component({
     selector: 'FilesComponent',
@@ -68,6 +90,7 @@ export class FilesComponent extends BaseComponentDirective implements OnInit {
   @Output() LoadDefaultVisualizationEvent = new EventEmitter();
 
   readonly smartLaunchEnabled = FEATURE_FLAGS.smartLaunch;
+  readonly allelicTreeEnabled = FEATURE_FLAGS.allelicTree;
 
   auspiceUrlVal: any;
 
@@ -78,6 +101,7 @@ export class FilesComponent extends BaseComponentDirective implements OnInit {
   SelectedDefaultViewVariable: string = "2D Network";
   readonly DefaultViewOptions: string[] = [
     '2D Network',
+    'Allelic Tree',
     'Transmission Chain Explorer',
     'Epi Curve',
     'Sankey',
@@ -135,6 +159,15 @@ export class FilesComponent extends BaseComponentDirective implements OnInit {
   displayFileSettings: boolean = false;
   displaySequenceSettings: boolean = false;
   displayloadingInformationModal: boolean = false;
+  displayAllelicTreeSettings: boolean = false;
+  allelicConfigurationStep = 1;
+  allelicConfigurationRow: FileTableRow | null = null;
+  allelicSampleIdColumn = '';
+  allelicLocusColumns: string[] = [];
+  allelicMissingTokensText = DEFAULT_ALLELIC_MISSING_TOKENS.join(', ');
+  allelicDistanceMethod: 'mismatch-count' | 'normalized-mismatch' = 'mismatch-count';
+  allelicMinimumComparablePercent = 80;
+  allelicImportPreview: AllelicImportPreview | null = null;
   handoffError: string | null = null;
   private smartLaunchRequested: boolean = false;
 
@@ -145,6 +178,7 @@ export class FilesComponent extends BaseComponentDirective implements OnInit {
   readonly fileTableFormatOptions: FileTableOption[] = [
     { label: 'Link', value: 'link' },
     { label: 'Node', value: 'node' },
+    ...(FEATURE_FLAGS.allelicTree ? [{ label: 'Allele profile', value: 'allele' }] : []),
     { label: 'Matrix', value: 'matrix' },
     { label: 'FASTA', value: 'fasta' },
     { label: 'Newick', value: 'newick' },
@@ -184,7 +218,9 @@ export class FilesComponent extends BaseComponentDirective implements OnInit {
     private embedHandoffService: EmbedHandoffService,
     private ngZone: NgZone,
     private workerComputeService: WorkerComputeService,
-    private graphMLService: GraphMLService
+    private graphMLService: GraphMLService,
+    private allelicTreeComputeService: AllelicTreeComputeService,
+    private allelicTreeSessionService: AllelicTreeSessionService
     ) {
 
     super(elRef.nativeElement);
@@ -403,6 +439,9 @@ export class FilesComponent extends BaseComponentDirective implements OnInit {
       this.matchFileTableHeaders(row, detectedFormat);
     }
     this.applyFileTableRowMetadata(row);
+    if (detectedFormat === 'allele') {
+      this.setDefaultView('Allelic Tree');
+    }
     this.setLaunchButtonsDisabled(false, true);
 
     return row;
@@ -443,6 +482,17 @@ export class FilesComponent extends BaseComponentDirective implements OnInit {
   }
 
   private matchFileTableHeaders(row: FileTableRow, type: string): void {
+    if (type === 'allele') {
+      const preferredFields = ['sample_id', 'Sample ID', 'SampleID', 'isolate_id', 'Isolate ID', 'isolate', 'strain', 'accession', '_id', 'id', 'ID'];
+      const selected = row.file?.field1;
+      row.field1 = selected && this.commonService.includes(row.headers, selected)
+        ? selected
+        : preferredFields.find(field => this.commonService.includes(row.headers, field)) || row.headers[0] || 'None';
+      row.field2 = 'None';
+      row.field3 = 'None';
+      return;
+    }
+
     if (type === 'geojson') {
       const preferredFields = ['_id', 'id', 'ID', 'Id', 'node_id', 'nodeId', 'Node ID', 'NodeID', 'Sample ID', 'SampleID', 'sample_id', 'name', 'Name'];
       const selected = row.file?.field1;
@@ -506,7 +556,9 @@ export class FilesComponent extends BaseComponentDirective implements OnInit {
 
   getFileTableFieldLabel(row: FileTableRow, fieldNumber: number): string {
     if (fieldNumber === 1) {
-      return row.format === 'node' || row.format === 'geojson' ? 'ID' : 'Source';
+      return row.format === 'allele'
+        ? 'Sample ID'
+        : row.format === 'node' || row.format === 'geojson' ? 'ID' : 'Source';
     }
 
     if (fieldNumber === 2) {
@@ -531,23 +583,125 @@ export class FilesComponent extends BaseComponentDirective implements OnInit {
   isFileTableFieldVisible(row: FileTableRow, fieldNumber: number): boolean {
     return row.format === 'link' ||
       (row.format === 'node' && fieldNumber < 3) ||
+      (row.format === 'allele' && fieldNumber === 1) ||
       (row.format === 'geojson' && fieldNumber === 1);
   }
 
   onFileTableFormatChange(row: FileTableRow, format: string): void {
     row.format = format;
 
-    if (format === 'node' || format === 'link' || format === 'geojson') {
+    if (format === 'node' || format === 'link' || format === 'geojson' || format === 'allele') {
       this.matchFileTableHeaders(row, format);
     }
 
     this.applyFileTableRowMetadata(row);
+    if (format === 'allele') {
+      this.setDefaultView('Allelic Tree');
+    }
     this.setLaunchButtonsDisabled(false, true);
   }
 
   onFileTableFieldChange(row: FileTableRow, fieldNumber: number, value: any): void {
     this.assignFileTableField(row, fieldNumber, value);
     this.applyFileTableRowMetadata(row);
+  }
+
+  getAllelicProfileSummary(row: FileTableRow): string {
+    const configuration = this.getAllelicFileConfiguration(row.file, row);
+    const method = configuration.distanceMethod === 'normalized-mismatch' ? 'normalized mismatch' : 'mismatch count';
+    return `${configuration.locusColumns.length.toLocaleString()} loci · ${method} · ${Math.round(configuration.minimumComparableFraction * 100)}% minimum overlap`;
+  }
+
+  openAllelicConfiguration(row: FileTableRow): void {
+    const configuration = this.getAllelicFileConfiguration(row.file, row);
+    this.allelicConfigurationRow = row;
+    this.allelicConfigurationStep = 1;
+    this.allelicSampleIdColumn = configuration.sampleIdColumn;
+    this.allelicLocusColumns = [...configuration.locusColumns];
+    this.allelicMissingTokensText = configuration.missingTokens.join(', ');
+    this.allelicDistanceMethod = configuration.distanceMethod;
+    this.allelicMinimumComparablePercent = Math.round(configuration.minimumComparableFraction * 100);
+    this.refreshAllelicImportPreview();
+    this.displayAllelicTreeSettings = true;
+  }
+
+  closeAllelicConfiguration(): void {
+    this.displayAllelicTreeSettings = false;
+    this.allelicConfigurationRow = null;
+  }
+
+  onAllelicSampleIdChange(value: string): void {
+    const previous = this.allelicSampleIdColumn;
+    this.allelicSampleIdColumn = value;
+    this.allelicLocusColumns = this.allelicLocusColumns.filter(column => column !== value);
+    if (previous && previous !== value && this.allelicConfigurationRow?.headers.includes(previous)) {
+      this.allelicLocusColumns = [...this.allelicLocusColumns, previous]
+        .filter((column, index, columns) => columns.indexOf(column) === index);
+    }
+    this.refreshAllelicImportPreview();
+  }
+
+  onAllelicLocusToggle(column: string, checked: boolean): void {
+    this.allelicLocusColumns = checked
+      ? [...this.allelicLocusColumns, column].filter((value, index, values) => values.indexOf(value) === index)
+      : this.allelicLocusColumns.filter(value => value !== column);
+    this.refreshAllelicImportPreview();
+  }
+
+  onAllelicMissingTokensChange(value: string): void {
+    this.allelicMissingTokensText = value;
+    this.refreshAllelicImportPreview();
+  }
+
+  isAllelicLocusSelected(column: string): boolean {
+    return this.allelicLocusColumns.includes(column);
+  }
+
+  get allelicConfigurationCanContinue(): boolean {
+    return Boolean(
+      this.allelicSampleIdColumn
+      && this.allelicLocusColumns.length
+      && this.allelicImportPreview
+      && this.allelicImportPreview.missingIdCount === 0
+      && this.allelicImportPreview.duplicateIds.length === 0
+    );
+  }
+
+  get allelicEstimatedPairCount(): number {
+    const profiles = this.allelicImportPreview?.uniqueProfileCount ?? 0;
+    return profiles > 1 ? profiles * (profiles - 1) / 2 : 0;
+  }
+
+  get allelicWorkloadSummary(): string {
+    const pairCount = this.allelicEstimatedPairCount;
+    if (pairCount >= 2_000_000) {
+      return 'Large browser workload. Keep this tab open; calculation may take several minutes and can be cancelled.';
+    }
+    if (pairCount >= 250_000) {
+      return 'Moderate browser workload. Calculation runs in a background worker and can be cancelled.';
+    }
+    return 'Interactive browser workload. Calculation runs in a background worker.';
+  }
+
+  previousAllelicConfigurationStep(): void {
+    this.allelicConfigurationStep = Math.max(1, this.allelicConfigurationStep - 1);
+  }
+
+  nextAllelicConfigurationStep(): void {
+    if (!this.allelicConfigurationCanContinue) return;
+    this.allelicConfigurationStep = Math.min(4, this.allelicConfigurationStep + 1);
+  }
+
+  saveAllelicConfiguration(): void {
+    const row = this.allelicConfigurationRow;
+    if (!row || !this.allelicConfigurationCanContinue) return;
+    const configuration = this.buildAllelicFileConfiguration();
+    row.field1 = configuration.sampleIdColumn;
+    row.file.allelicTreeConfiguration = configuration;
+    this.applyFileTableRowMetadata(row);
+    this.setDefaultView('Allelic Tree');
+    this.closeAllelicConfiguration();
+    this.refreshTemplateState();
   }
 
   resetFileInput(event: Event): void {
@@ -1481,19 +1635,31 @@ export class FilesComponent extends BaseComponentDirective implements OnInit {
       this.SelectedAmbiguityResolutionStrategyVariable ??
       this.commonService.session.style.widgets["ambiguity-resolution-strategy"]
     );
-    const viewOnLaunch = this.normalizeDefaultView(
+    const configuredViewOnLaunch = this.normalizeDefaultView(
       $('#default-view').val() ??
       this.SelectedDefaultViewVariable ??
       this.commonService.session.style.widgets["default-view"]
     );
+    const isAllelicTreeLaunch = this.commonService.session.files.some(file => file.format === 'allele');
+    const viewOnLaunch = isAllelicTreeLaunch
+      ? 'Allelic Tree'
+      : configuredViewOnLaunch;
 
     if (options.resetSettings) {
       this.resetSettingsForLaunch();
     }
 
+    // The allelic workspace owns its metadata legend and styling controls, so
+    // the general network key tables would only consume canvas space at launch.
+    // Users can still open/dock those tables later from another compatible view.
+    if (isAllelicTreeLaunch) {
+      this.commonService.visuals?.microbeTrace?.resetKeyTablesForNewDataset?.('Hide');
+    }
+
 
     console.log('launch click');
     this.commonService.resetData();
+    this.allelicTreeSessionService.setAnalysis(null);
     this.commonService.session.meta.smartLaunchRecommendation = null;
     this.commonService.session.network.launched = true;
     this.refreshTemplateState();
@@ -1540,6 +1706,123 @@ export class FilesComponent extends BaseComponentDirective implements OnInit {
    * Processes all files in following order (auspice, newick, matrix, link, node, fasta).
    * Adds/Updates nodes and links. After processing all files, calls processData.
    */
+  private getAllelicProfileText(file: any): string {
+    const extension = String(file?.extension ?? file?.name?.split('.').pop() ?? '').toLowerCase();
+    if (extension === 'xls' || extension === 'xlsx') {
+      const workbook = XLSX.read(file.contents, { type: 'array', cellDates: false, raw: true });
+      return XLSX.utils.sheet_to_csv(workbook.Sheets[workbook.SheetNames[0]]);
+    }
+    if (extension === 'json') {
+      const data = typeof file.contents === 'string' ? JSON.parse(file.contents) : file.contents;
+      return Papa.unparse(Array.isArray(data) ? data : [data]);
+    }
+    if (typeof file.contents !== 'string') {
+      throw new Error('Allele profiles must be provided as CSV, TSV, Excel, or tabular JSON data.');
+    }
+    return file.contents;
+  }
+
+  private parseAllelicMissingTokens(value: string): string[] {
+    const tokens = value.split(',').map(token => token.trim());
+    if (value.trim().startsWith(',')) tokens.unshift('');
+    const normalized = tokens.map(token => token.toLocaleUpperCase());
+    if (!normalized.includes('')) tokens.unshift('');
+    return tokens.filter((token, index, values) => values.indexOf(token) === index);
+  }
+
+  private getAllelicFileConfiguration(file: any, row?: FileTableRow): AllelicFileConfiguration {
+    const saved = file?.allelicTreeConfiguration as Partial<AllelicFileConfiguration> | undefined;
+    const headers = row?.headers ?? this.fileTableRows.find(candidate => candidate.file === file)?.headers ?? [];
+    const sampleIdColumn = String(saved?.sampleIdColumn || file?.field1 || headers[0] || '');
+    const locusColumns = (saved?.locusColumns?.length
+      ? saved.locusColumns
+      : headers.filter(header => header !== sampleIdColumn))
+      .filter(column => column && column !== sampleIdColumn && (!headers.length || headers.includes(column)));
+    const minimumComparableFraction = Number(saved?.minimumComparableFraction);
+    return {
+      version: 1,
+      sampleIdColumn,
+      locusColumns,
+      missingTokens: saved?.missingTokens?.length ? [...saved.missingTokens] : [...DEFAULT_ALLELIC_MISSING_TOKENS],
+      distanceMethod: saved?.distanceMethod === 'normalized-mismatch' ? 'normalized-mismatch' : 'mismatch-count',
+      minimumComparableFraction: Number.isFinite(minimumComparableFraction)
+        ? Math.max(0, Math.min(1, minimumComparableFraction))
+        : 0.8,
+    };
+  }
+
+  private buildAllelicFileConfiguration(): AllelicFileConfiguration {
+    return {
+      version: 1,
+      sampleIdColumn: this.allelicSampleIdColumn,
+      locusColumns: [...this.allelicLocusColumns],
+      missingTokens: this.parseAllelicMissingTokens(this.allelicMissingTokensText),
+      distanceMethod: this.allelicDistanceMethod,
+      minimumComparableFraction: Math.max(0, Math.min(100, Number(this.allelicMinimumComparablePercent) || 0)) / 100,
+    };
+  }
+
+  get allelicAvailableLocusColumns(): string[] {
+    return (this.allelicConfigurationRow?.headers ?? []).filter(header => header !== this.allelicSampleIdColumn);
+  }
+
+  refreshAllelicImportPreview(): void {
+    const row = this.allelicConfigurationRow;
+    if (!row) {
+      this.allelicImportPreview = null;
+      return;
+    }
+    const parsed = Papa.parse<Record<string, unknown>>(this.getAllelicProfileText(row.file), {
+      header: true,
+      skipEmptyLines: 'greedy',
+    });
+    const missingTokens = new Set(this.parseAllelicMissingTokens(this.allelicMissingTokensText)
+      .map(token => token.toLocaleLowerCase()));
+    const seenIds = new Set<string>();
+    const duplicateIds = new Set<string>();
+    const profileKeys = new Set<string>();
+    let missingIdCount = 0;
+    let missingCellCount = 0;
+    parsed.data.forEach(record => {
+      const sampleId = String(record?.[this.allelicSampleIdColumn] ?? '').trim();
+      if (!sampleId) missingIdCount++;
+      else if (seenIds.has(sampleId)) duplicateIds.add(sampleId);
+      else seenIds.add(sampleId);
+      const profile = this.allelicLocusColumns.map(column => {
+        const value = String(record?.[column] ?? '').trim();
+        if (missingTokens.has(value.toLocaleLowerCase())) {
+          missingCellCount++;
+          return null;
+        }
+        return value;
+      });
+      profileKeys.add(JSON.stringify(profile));
+    });
+    const totalCells = parsed.data.length * this.allelicLocusColumns.length;
+    this.allelicImportPreview = {
+      sampleCount: parsed.data.length,
+      locusCount: this.allelicLocusColumns.length,
+      uniqueProfileCount: profileKeys.size,
+      missingCellCount,
+      missingCellFraction: totalCells > 0 ? missingCellCount / totalCells : 0,
+      missingIdCount,
+      duplicateIds: Array.from(duplicateIds).sort(),
+    };
+  }
+
+  private getAllelicLocusColumns(file: any): string[] {
+    const saved = file?.allelicTreeConfiguration as AllelicFileConfiguration | undefined;
+    if (saved?.locusColumns?.length) {
+      return saved.locusColumns.filter(column => column !== file.field1);
+    }
+    const row = this.fileTableRows.find(candidate => candidate.file === file || candidate.fileName === file.name);
+    if (row?.headers?.length) {
+      return row.headers.filter(header => header && header !== file.field1);
+    }
+    const parsed = Papa.parse(this.getAllelicProfileText(file), { header: true, preview: 1 });
+    return (parsed.meta.fields ?? []).map(header => String(header).trim()).filter(header => header && header !== file.field1);
+  }
+
   creatLaunchSequences(loadGeneration: number = this.commonService.getDataLoadGeneration()) {
     const isCurrentLoad = () => this.commonService.isCurrentDataLoad(loadGeneration);
     if (!isCurrentLoad()) {
@@ -1559,7 +1842,7 @@ export class FilesComponent extends BaseComponentDirective implements OnInit {
 
     // GeoJSON location files are merged in processData() after node-producing inputs
     // have populated session.data.nodes.
-    const hierarchy = ['geojson', 'auspice', 'newick', 'matrix', 'network', 'graphml', 'link', 'node', 'fasta'];
+    const hierarchy = ['geojson', 'auspice', 'newick', 'matrix', 'network', 'graphml', 'link', 'node', 'fasta', 'allele'];
     this.commonService.session.files.sort((a, b) => hierarchy.indexOf(a.format) - hierarchy.indexOf(b.format));
 
 
@@ -1968,6 +2251,85 @@ export class FilesComponent extends BaseComponentDirective implements OnInit {
               }
             });
           }
+      } else if (file.format === 'allele') {
+
+        this.showMessage(`Validating loci in ${file.name}...`);
+        const configuration = this.getAllelicFileConfiguration(file);
+        const locusColumns = this.getAllelicLocusColumns(file);
+        const build = this.allelicTreeComputeService.build(
+          this.getAllelicProfileText(file),
+          {
+            sourceFileName: file.name,
+            sampleIdColumn: file.field1,
+            locusColumns,
+            missingTokens: configuration.missingTokens,
+            distancePolicy: {
+              method: configuration.distanceMethod,
+              minimumComparableFraction: configuration.minimumComparableFraction,
+              noOverlap: 'exclude',
+            },
+          },
+          progress => {
+            if (isCurrentLoad()) this.showMessage(`${progress.message}...`);
+          },
+        );
+        const cancelBuild = (): void => build.cancel();
+        this.commonService.temp.allelicTreeCancel = cancelBuild;
+
+        build.result.then(analysis => {
+          if (!isCurrentLoad()) return;
+          this.allelicTreeSessionService.setAnalysis(analysis);
+          let newNodes = 0;
+          analysis.samples.forEach(sample => {
+            const node: Record<string, any> = {
+              _id: this.commonService.filterXSS(sample.sampleId),
+              origin,
+              allelic_profile_id: analysis.sampleToProfileId[sample.sampleId],
+              allelic_called_loci: sample.calledLoci,
+              allelic_missing_loci: sample.missingLoci,
+            };
+            analysis.locusIds.forEach((locus, locusIndex) => {
+              node[this.commonService.filterXSS(locus)] = sample.alleles[locusIndex] ?? '';
+            });
+            Object.entries(sample.metadata).forEach(([key, value]) => {
+              node[this.commonService.filterXSS(key)] = this.commonService.filterXSS(value);
+            });
+            Object.keys(node).forEach(field => {
+              if (!this.commonService.includes(this.commonService.session.data.nodeFields, field)) {
+                this.commonService.session.data.nodeFields.push(field);
+              }
+            });
+            newNodes += this.commonService.addNode(node, check);
+          });
+          this.showMessage(` - Built Allelic MST with ${analysis.qc.profileCount.toLocaleString()} profiles, ${analysis.edges.length.toLocaleString()} branches, and ${analysis.componentCount.toLocaleString()} component${analysis.componentCount === 1 ? '' : 's'}.`);
+          analysis.qc.warnings.forEach(warning => this.showMessage(` - ${warning}`));
+          this.commonService.recordPerformanceTiming('ingestion', 'buildAllelicTree', start, {
+            file: file.name,
+            samples: analysis.qc.sampleCount,
+            loci: analysis.qc.locusCount,
+            profiles: analysis.qc.profileCount,
+            branches: analysis.edges.length,
+            components: analysis.componentCount,
+            newNodes,
+          });
+          if (fileNum === nFiles) this.processData(loadGeneration);
+        }).catch((error: any) => {
+          if (!isCurrentLoad()) return;
+          const message = String(error?.message || error);
+          if (message.toLocaleLowerCase().includes('cancelled')) {
+            this.showMessage(' - Allelic MST calculation cancelled. You can adjust the configuration and launch again.');
+          } else {
+            console.error('Allelic tree worker error:', error);
+            this.showMessage(` - Error building Allelic MST: ${message}`);
+          }
+          this.commonService.session.network.isFullyLoaded = false;
+          this.setLaunchButtonsDisabled(false, true);
+        }).finally(() => {
+          if (this.commonService.temp.allelicTreeCancel === cancelBuild) {
+            this.commonService.temp.allelicTreeCancel = null;
+          }
+        });
+
       } else if (file.format === 'node') {
 
         this.showMessage(`Parsing ${file.name} as Node List...`);
@@ -2846,7 +3208,7 @@ export class FilesComponent extends BaseComponentDirective implements OnInit {
     if (explicitFormat === 'network' || explicitFormat === 'graphml') {
       return 'network';
     }
-    const knownFormats = ['link', 'node', 'matrix', 'fasta', 'newick', 'auspice', 'geojson'];
+    const knownFormats = ['link', 'node', 'allele', 'matrix', 'fasta', 'newick', 'auspice', 'geojson'];
     if (knownFormats.includes(explicitFormat)) {
       return explicitFormat;
     }
@@ -2877,6 +3239,12 @@ export class FilesComponent extends BaseComponentDirective implements OnInit {
 
     if (hasLinkHeaders) {
       return 'link';
+    }
+
+    if (this.allelicTreeEnabled
+      && normalizedHeaders.length >= 4
+      && fileNameIncludes(['allele', 'allelic', 'mlst', 'wgmlst', 'cgmlst', 'profile'])) {
+      return 'allele';
     }
 
     if (fileNameIncludes(['link', 'links', 'linklist', 'edge', 'edges', 'edgelist', 'contacttracing', 'contacttrace'])) {
@@ -3019,6 +3387,9 @@ export class FilesComponent extends BaseComponentDirective implements OnInit {
         if (detectedFormat === 'node') {
           this.loadNodes(file.name, data, true);
         }
+        if (detectedFormat === 'allele') {
+          this.loadAllelicNodeIds(file, data);
+        }
         if (detectedFormat === 'link') {
           this.loadEdges(file.name, data, true);
         }
@@ -3041,6 +3412,9 @@ export class FilesComponent extends BaseComponentDirective implements OnInit {
 
           if (detectedFormat === 'node') {
             this.loadNodes(file.name, output, false);
+          }
+          if (detectedFormat === 'allele') {
+            this.loadAllelicNodeIds(file, output.data);
           }
           if (detectedFormat === 'link') {
             this.loadEdges(file.name, output, false);
@@ -3127,6 +3501,16 @@ export class FilesComponent extends BaseComponentDirective implements OnInit {
           });
       }
     }
+  }
+
+  private loadAllelicNodeIds(file: any, rows: any[]): void {
+    const sampleIdColumn = file.field1;
+    const ids = (rows ?? [])
+      .map(row => String(row?.[sampleIdColumn] ?? '').trim())
+      .filter(Boolean);
+    const current = this.nodeIds.find(entry => entry.fileName === file.name);
+    if (current) current.ids = ids;
+    else this.nodeIds.push({ fileName: file.name, ids });
   }
 
   /**

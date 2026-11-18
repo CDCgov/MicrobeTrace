@@ -1,0 +1,403 @@
+@if (analysis) {
+  <section class="allelic-tree-workspace" data-testid="allelic-tree-workspace">
+    <header class="allelic-tree-toolbar" aria-label="Allelic tree controls">
+      <div class="allelic-tree-toolbar__identity">
+        <strong>Allelic MST</strong>
+        <span>{{ analysis.provenance.sourceFileName }}</span>
+      </div>
+
+      <form class="allelic-tree-search" (submit)="$event.preventDefault(); search()">
+        <label class="sr-only" for="allelic-tree-search">Search samples or profiles</label>
+        <input id="allelic-tree-search" data-testid="allelic-tree-search" type="search"
+          [(ngModel)]="searchText" name="allelicTreeSearch" placeholder="Search samples or profiles">
+        <button type="submit" class="btn btn-sm btn-outline-primary">Search</button>
+      </form>
+
+      <div class="allelic-tree-toolbar__actions">
+        <button type="button" class="btn btn-sm btn-light" (click)="openCenter()">Fit</button>
+        <button type="button" class="btn btn-sm btn-light" data-testid="allelic-tree-style-button"
+          [class.active]="stylePanelOpen" [attr.aria-expanded]="stylePanelOpen"
+          (click)="toggleStylePanel()" title="Color, size, and label the tree">Style tree</button>
+        <button type="button" class="btn btn-sm btn-light" data-testid="allelic-tree-filter-data"
+          (click)="openSettings()" title="Filter samples by metadata or the active timeline">Filter data</button>
+        <button type="button" class="btn btn-sm btn-light" [disabled]="!isFocusActive" (click)="restoreFullTree()">Full tree</button>
+        <button type="button" class="btn btn-sm btn-light" [disabled]="!selectedProfile" (click)="focusSelectedBranch()">Focus branch</button>
+        <button type="button" class="btn btn-sm btn-light" data-testid="focus-selected-samples"
+          [disabled]="selectedProfileCount < 2" (click)="focusSelectedSamples()"
+          title="Show the smallest subtree connecting the selected samples">Connect selected</button>
+        <label class="allelic-tree-layout-control">
+          <span>Layout</span>
+          <select data-testid="allelic-tree-layout" [ngModel]="layoutKind" (ngModelChange)="onLayoutChange($event)">
+            <option value="rectangular">Rectangular</option>
+            <option value="radial">Radial</option>
+          </select>
+        </label>
+        <details class="allelic-tree-export-menu">
+          <summary class="btn btn-sm btn-primary">Export</summary>
+          <div class="allelic-tree-export-menu__panel">
+            <button type="button" (click)="exportPng()" [disabled]="exportBusy">PNG image</button>
+            <button type="button" (click)="exportSvg()" [disabled]="exportBusy">SVG image</button>
+            <button type="button" (click)="exportEdges()">Edge CSV</button>
+            <button type="button" (click)="exportMembership()">Membership CSV</button>
+            <button type="button" (click)="exportQc()">QC CSV</button>
+            <button type="button" (click)="exportAnalysis()">Analysis JSON</button>
+          </div>
+        </details>
+      </div>
+    </header>
+
+    <div class="allelic-tree-method-strip" role="status">
+      <span>{{ analysis.qc.sampleCount.toLocaleString() }} samples</span>
+      <span>{{ analysis.qc.profileCount.toLocaleString() }} profiles</span>
+      <span>{{ analysis.qc.locusCount.toLocaleString() }} loci</span>
+      <span>{{ (analysis.qc.missingCellFraction * 100).toFixed(1) }}% missing</span>
+      <span>{{ analysis.distancePolicy.method === 'mismatch-count' ? 'Mismatch count' : 'Normalized mismatch' }}</span>
+      <span>Minimum overlap {{ ((analysis.distancePolicy.minimumComparableFraction || 0) * 100).toFixed(0) }}%</span>
+      <span title="Changes orientation only; it does not infer ancestry or transmission direction.">Display root {{ displayRootSummary }}</span>
+    </div>
+
+    <div class="allelic-tree-context">
+      @if (filterPanelOpen) {
+        <form class="allelic-tree-quick-filter" data-testid="allelic-tree-quick-filter"
+          (submit)="$event.preventDefault(); applyQuickFilter()">
+          <div class="allelic-tree-quick-filter__intro">
+            <strong>Filter samples</strong>
+            <span>Profiles remain visible when at least one member matches.</span>
+          </div>
+          <label>
+            <span>Field</span>
+            <select [(ngModel)]="quickFilterField" name="allelicQuickFilterField"
+              data-testid="allelic-tree-filter-field">
+              <option value="None">Choose metadata…</option>
+              @for (field of quickFilterFields; track field) {
+                <option [value]="field">{{ formatMetadataField(field) }}</option>
+              }
+            </select>
+          </label>
+          <label>
+            <span>Match</span>
+            <select [(ngModel)]="quickFilterOperator" name="allelicQuickFilterOperator"
+              data-testid="allelic-tree-filter-operator">
+              <option value="equals">Equals</option>
+              <option value="notEquals">Does not equal</option>
+              <option value="contains">Contains</option>
+              <option value="startsWith">Starts with</option>
+              <option value="endsWith">Ends with</option>
+            </select>
+          </label>
+          <label class="allelic-tree-quick-filter__value">
+            <span>Value</span>
+            <input type="text" [(ngModel)]="quickFilterValue" name="allelicQuickFilterValue"
+              list="allelic-tree-filter-values" placeholder="Choose or type a value"
+              data-testid="allelic-tree-filter-value">
+            <datalist id="allelic-tree-filter-values">
+              @for (value of quickFilterValueOptions; track value) { <option [value]="value"></option> }
+            </datalist>
+          </label>
+          <div class="allelic-tree-quick-filter__actions">
+            <button type="button" (click)="closeQuickFilter()">Cancel</button>
+            @if (activeFilterChips.length) {
+              <button type="button" (click)="clearTreeFilters()">Clear all</button>
+            }
+            <button type="submit" class="primary" data-testid="allelic-tree-filter-apply"
+              [disabled]="quickFilterField === 'None' || !quickFilterValue.trim()">Apply</button>
+          </div>
+        </form>
+      }
+
+      @if (analysis.qc.warnings.length) {
+        <div class="allelic-tree-warning" role="note" data-testid="allelic-tree-warning">
+          <i class="pi pi-exclamation-triangle" aria-hidden="true"></i>
+          <span>{{ analysis.qc.warnings[0] }}</span>
+        </div>
+      }
+
+      @if (activeFilterChips.length) {
+        <div class="allelic-tree-filter-bar" aria-label="Active data filters" data-testid="allelic-tree-filter-bar">
+          <span class="allelic-tree-filter-bar__label">Filtered view</span>
+          @for (filter of activeFilterChips; track filter.key) {
+            <span class="allelic-tree-filter-chip">
+              {{ filter.label }}
+              <button type="button" (click)="clearFilterChip(filter.key)" [attr.aria-label]="'Clear ' + filter.label">×</button>
+            </span>
+          }
+          <span class="allelic-tree-filter-bar__count">{{ filteredOutSampleCount.toLocaleString() }} samples hidden</span>
+          <button type="button" class="allelic-tree-filter-bar__clear" (click)="clearTreeFilters()">Clear tree filters</button>
+        </div>
+      }
+
+      @if (isFocusActive) {
+        <nav class="allelic-tree-breadcrumb" aria-label="Tree focus" data-testid="allelic-tree-focus-context">
+          <button type="button" (click)="restoreFullTree()">Full tree</button>
+          <span aria-hidden="true">/</span>
+          @if (focusKind === 'selection') {
+            <span>Connecting subtree for {{ selectedProfileCount.toLocaleString() }} selected profiles</span>
+          } @else {
+            <span>Branch {{ focusedProfileId }}</span>
+          }
+          <span class="allelic-tree-focus-mode" role="group" aria-label="Outside focus display">
+            <button type="button" [class.active]="focusMode === 'dim'" (click)="setFocusMode('dim')">Dim outside</button>
+            <button type="button" [class.active]="focusMode === 'hide'" (click)="setFocusMode('hide')">Hide outside</button>
+          </span>
+          <button type="button" class="allelic-tree-breadcrumb__exit" (click)="restoreFullTree()">Exit focus</button>
+        </nav>
+      }
+    </div>
+
+    <div class="allelic-tree-content" [class.allelic-tree-content--style-open]="stylePanelOpen">
+      @if (stylePanelOpen) {
+        <aside class="allelic-tree-style-panel" data-testid="allelic-tree-style-panel" aria-label="Tree appearance">
+          <header class="allelic-tree-style-panel__header">
+            <div>
+              <strong>Style tree</strong>
+              <span>Map sample metadata onto the tree</span>
+            </div>
+            <button type="button" (click)="closeStylePanel()" aria-label="Close tree style panel">×</button>
+          </header>
+
+          <section>
+            <h2>Nodes</h2>
+            <label class="allelic-tree-style-field">
+              <span>Color by</span>
+              <select data-testid="allelic-tree-color-field" [ngModel]="metadataColorField"
+                (ngModelChange)="onMetadataColorFieldChange($event)">
+                <option value="None">Profile quality</option>
+                @for (field of availableMetadataFields; track field) {
+                  <option [value]="field">{{ formatMetadataField(field) }}</option>
+                }
+              </select>
+              @if (metadataColorField === 'None') {
+                <small>Completeness is the percentage of selected loci with allele calls.</small>
+              } @else {
+                <small>Collapsed profiles use the colors of their member samples.</small>
+              }
+            </label>
+
+            <label class="allelic-tree-style-toggle">
+              <span>
+                <strong>Pie segments</strong>
+                <small>Show mixed values inside a profile</small>
+              </span>
+              <input type="checkbox" data-testid="allelic-tree-show-pies" [(ngModel)]="showPieCharts"
+                (change)="onTreeStyleChange()" [disabled]="metadataColorField === 'None'">
+            </label>
+            <label class="allelic-tree-style-toggle" [class.disabled]="metadataColorField === 'None'">
+              <span>
+                <strong>Legend</strong>
+                <small>Keep the metadata key on the canvas</small>
+              </span>
+              <input type="checkbox" data-testid="allelic-tree-show-legend" [(ngModel)]="showLegend"
+                (change)="onTreeStyleChange()">
+            </label>
+            <label class="allelic-tree-style-toggle">
+              <span>
+                <strong>Profile labels</strong>
+                <small>Show the profile ID at each node</small>
+              </span>
+              <input type="checkbox" data-testid="allelic-tree-show-node-labels" [(ngModel)]="showNodeLabels"
+                (change)="onTreeStyleChange()">
+            </label>
+
+            <label class="allelic-tree-style-field allelic-tree-style-field--range">
+              <span>Node size <output>{{ nodeSizeScale.toFixed(1) }}×</output></span>
+              <input type="range" min="0.6" max="2" step="0.1" data-testid="allelic-tree-node-size"
+                [(ngModel)]="nodeSizeScale" (change)="onTreeStyleChange()">
+            </label>
+          </section>
+
+          <section>
+            <h2>Branches</h2>
+            <label class="allelic-tree-style-toggle">
+              <span>
+                <strong>Distance labels</strong>
+                <small>Show allele differences on branches</small>
+              </span>
+              <input type="checkbox" data-testid="allelic-tree-show-branch-labels" [(ngModel)]="showBranchLabels"
+                (change)="onTreeStyleChange()">
+            </label>
+            <div class="allelic-tree-root-control" data-testid="allelic-tree-root-control">
+              <span>Display root</span>
+              <strong>{{ displayRootSummary }}</strong>
+              <small>Changes orientation only; it does not infer ancestry or transmission direction.</small>
+              <button type="button" data-testid="allelic-tree-reset-root"
+                [disabled]="!hasCustomDisplayRoot" (click)="resetDisplayRoots()">Reset deterministic root</button>
+            </div>
+          </section>
+
+          <p class="allelic-tree-style-panel__hint">Tip: choose a metadata field, then click a legend value to select its samples.</p>
+        </aside>
+      }
+
+      <div class="allelic-tree-canvas-wrap">
+        <div #sigmaHost class="allelic-tree-canvas" data-testid="allelic-tree-canvas" tabindex="0"
+          role="application" aria-label="Allelic minimum spanning tree"
+          (focus)="onRendererKeyboardFocus()" (keydown)="onRendererKeydown($event)"
+          (pointerdown)="onRendererPointerInteraction()" (click)="onRendererPointerInteraction()"
+          aria-describedby="allelic-tree-keyboard-help allelic-tree-live-status"></div>
+        @if (showLegend && legendItems.length) {
+          <aside class="allelic-tree-legend" data-testid="allelic-tree-legend"
+            [attr.aria-label]="colorLegendTitle + ' legend'">
+            <header>
+              <strong>{{ colorLegendTitle }}</strong>
+              <span>{{ legendItems.length }} values</span>
+            </header>
+            <div class="allelic-tree-legend__items">
+              @for (item of legendItems; track item.value) {
+                <button type="button" [class.active]="isLegendItemSelected(item)"
+                  [disabled]="item.sampleCount === 0"
+                  [attr.aria-pressed]="isLegendItemSelected(item)"
+                  [attr.data-testid]="'allelic-tree-legend-' + item.value"
+                  (click)="selectLegendValue(item, $event)"
+                  [title]="'Select ' + item.sampleCount + ' samples in ' + item.value">
+                  <i [style.background-color]="item.color" aria-hidden="true"></i>
+                  <span>{{ item.value }}</span>
+                  <small>{{ item.sampleCount }} · {{ item.profileCount }} profiles</small>
+                </button>
+              }
+            </div>
+            <footer>Click to select · Ctrl/Cmd-click to combine</footer>
+          </aside>
+        }
+        <aside class="allelic-tree-metrics" data-testid="allelic-tree-statistics"
+          aria-label="Allelic tree statistics">
+          <table>
+            <tbody>
+              <tr><td>{{ analysis.qc.sampleCount.toLocaleString() }}</td><th scope="row">Samples</th></tr>
+              <tr><td>{{ visibleProfileCount.toLocaleString() }}</td><th scope="row">Visible profiles</th></tr>
+              <tr><td>{{ visibleEdgeCount.toLocaleString() }}</td><th scope="row">Branches</th></tr>
+              <tr><td>{{ analysis.componentCount.toLocaleString() }}</td><th scope="row">Components</th></tr>
+              <tr><td>{{ selectedSampleCount.toLocaleString() }}</td><th scope="row">Selected samples</th></tr>
+              @if (filteredOutSampleCount) {
+                <tr><td>{{ filteredOutSampleCount.toLocaleString() }}</td><th scope="row">Samples filtered out</th></tr>
+              }
+            </tbody>
+          </table>
+          @if (searchMessage) { <p class="allelic-tree-metrics__message">{{ searchMessage }}</p> }
+        </aside>
+        <p id="allelic-tree-keyboard-help" class="sr-only">Use arrow keys, Home, or End to move through profiles. Press Enter or Space to toggle selection. Press Escape to clear selection.</p>
+        <p id="allelic-tree-live-status" class="sr-only" aria-live="polite" aria-atomic="true">{{ rendererLiveStatus }}</p>
+      </div>
+
+      <aside class="allelic-tree-inspector" aria-label="Selected profile details">
+        @if (inspectorProfile; as profile) {
+          @if (selectedProfileCount > 1) {
+            <section class="allelic-tree-multi-selection" data-testid="allelic-tree-multi-selection">
+              <div class="allelic-tree-multi-selection__summary">
+                <div>
+                  <strong>{{ selectedProfileCount.toLocaleString() }} profiles selected</strong>
+                  <span>{{ selectedSampleCount.toLocaleString() }} samples selected</span>
+                </div>
+                <button type="button" class="allelic-tree-multi-selection__connect"
+                  (click)="focusSelectedSamples()">Connect selected</button>
+              </div>
+              <div class="allelic-tree-selected-profiles" data-testid="allelic-tree-selected-profiles"
+                role="list" aria-label="Selected profiles">
+                @for (selected of selectedProfiles; track selected.profileId) {
+                  <button type="button" role="listitem" class="allelic-tree-selected-profile"
+                    [class.active]="selected.profileId === profile.profileId"
+                    [attr.aria-current]="selected.profileId === profile.profileId ? 'true' : null"
+                    (click)="inspectSelectedProfile(selected.profileId)">
+                    <span>{{ selected.profileId }}</span>
+                    <small>{{ selected.memberSampleIds.length.toLocaleString() }} samples</small>
+                  </button>
+                }
+              </div>
+              <button type="button" class="allelic-tree-multi-selection__all"
+                (click)="selectAllSelectedProfileMembers()">Select all members</button>
+            </section>
+          }
+          <div class="allelic-tree-inspector__heading">
+            <div>
+              <span>{{ selectedProfile ? 'Selection' : 'Profile preview' }}</span>
+              <h2>{{ profile.profileId }}</h2>
+            </div>
+            <span class="allelic-tree-member-badge">{{ profile.memberSampleIds.length }}</span>
+          </div>
+          <dl class="allelic-tree-profile-metrics">
+            <div><dt>Member samples</dt><dd>{{ profile.memberSampleIds.length.toLocaleString() }}</dd></div>
+            <div><dt>Called loci</dt><dd>{{ profile.calledLoci.toLocaleString() }}</dd></div>
+            <div><dt>Missing loci</dt><dd>{{ profile.missingLoci.toLocaleString() }}</dd></div>
+          </dl>
+          <div class="allelic-tree-section-heading">
+            <h3>Members</h3>
+            <span>{{ visibleInspectorMembers.length }} shown</span>
+          </div>
+          <div class="allelic-tree-member-controls">
+            <label>
+              <span class="sr-only">Filter profile members</span>
+              <input type="search" [(ngModel)]="memberSearchText" placeholder="Filter members"
+                data-testid="allelic-tree-member-search">
+            </label>
+            <span>
+              <button type="button" (click)="selectAllInspectorMembers()">Select all</button>
+              <button type="button" (click)="clearInspectorMembers()">Clear</button>
+            </span>
+          </div>
+          <ul class="allelic-tree-member-list" data-testid="allelic-tree-member-list">
+            @for (sampleId of visibleInspectorMembers; track sampleId) {
+              <li>
+                <label>
+                  <input type="checkbox" [checked]="isMemberSelected(sampleId)"
+                    (change)="toggleMemberSelection(sampleId, $any($event.target).checked)"
+                    [attr.data-testid]="'allelic-member-' + sampleId">
+                  <span>{{ sampleId }}</span>
+                </label>
+              </li>
+            } @empty {
+              <li class="allelic-tree-member-list__empty">No matching members</li>
+            }
+          </ul>
+          @if (inspectorMetadataSummaries.length) {
+            <h3>Member metadata</h3>
+            <dl class="allelic-tree-metadata" data-testid="allelic-tree-metadata">
+              @for (summary of inspectorMetadataSummaries; track summary.field) {
+                <div>
+                  <dt>{{ formatMetadataField(summary.field) }}</dt>
+                  <dd>
+                    @if (summary.unanimousValue) {
+                      <strong>{{ summary.unanimousValue }}</strong>
+                      <span>all {{ summary.memberCount.toLocaleString() }}</span>
+                    } @else {
+                      <span class="allelic-tree-metadata__values">
+                        @for (item of summary.values | slice:0:4; track item.value) {
+                          <span>{{ item.value }} <strong>{{ item.count.toLocaleString() }}</strong></span>
+                        }
+                        @if (summary.missingCount) {
+                          <span>Missing <strong>{{ summary.missingCount.toLocaleString() }}</strong></span>
+                        }
+                      </span>
+                    }
+                  </dd>
+                </div>
+              }
+            </dl>
+          }
+          @if (selectedProfile) {
+            <div class="allelic-tree-inspector-actions">
+              <button type="button" class="btn btn-sm btn-outline-primary" data-testid="allelic-tree-set-root"
+                [disabled]="selectedIsDisplayRoot" (click)="setSelectedAsDisplayRoot()"
+                title="Changes orientation only; the MST edges and distances stay unchanged">
+                {{ selectedIsDisplayRoot ? 'Current display root' : 'Use as display root' }}
+              </button>
+              <button type="button" class="btn btn-sm btn-outline-primary" (click)="openMembersInTable()">Open members in Table</button>
+            </div>
+          }
+        } @else {
+          <div class="allelic-tree-inspector__empty">
+            <i class="pi pi-sitemap" aria-hidden="true"></i>
+            <h2>Select a profile</h2>
+            <p>Inspect member samples, called loci, and missingness without changing the analysis.</p>
+          </div>
+        }
+      </aside>
+    </div>
+
+  </section>
+} @else {
+  <section class="allelic-tree-empty" data-testid="allelic-tree-empty">
+    <i class="pi pi-sitemap" aria-hidden="true"></i>
+    <h1>Build an allelic tree</h1>
+    <p>Add a CSV or TSV allele profile, choose <strong>Allele profile</strong> as its format, and launch the analysis.</p>
+    <button type="button" class="btn btn-primary" (click)="openFiles()">Open Files</button>
+  </section>
+}

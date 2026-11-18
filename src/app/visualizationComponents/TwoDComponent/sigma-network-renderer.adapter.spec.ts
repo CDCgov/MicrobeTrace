@@ -1,6 +1,7 @@
 import {
   applySigmaIconCanvasTransform,
   assignSigmaOverviewPositions,
+  buildOrthogonalEdgePolyline,
   clipSigmaEdgeSegment,
   selectSigmaLayoutBackbone,
   SigmaNetworkRendererAdapter,
@@ -55,6 +56,33 @@ describe('Sigma network renderer adapter', () => {
       source: { x: 14, y: 0 },
       target: { x: 76, y: 0 },
     });
+  });
+
+  it('builds centered right-angle routes clipped to both nodes', () => {
+    expect(buildOrthogonalEdgePolyline(
+      { x: 10, y: 20 },
+      { x: 110, y: 80 },
+      8,
+      12,
+      2,
+    )).toEqual([
+      { x: 19, y: 20 },
+      { x: 58, y: 20 },
+      { x: 58, y: 80 },
+      { x: 97, y: 80 },
+    ]);
+    expect(buildOrthogonalEdgePolyline(
+      { x: 110, y: 80 },
+      { x: 10, y: 20 },
+      12,
+      8,
+      2,
+    )).toEqual([
+      { x: 97, y: 80 },
+      { x: 58, y: 80 },
+      { x: 58, y: 20 },
+      { x: 19, y: 20 },
+    ]);
   });
 
   it('keeps small graph layouts exact while returning safe link copies', () => {
