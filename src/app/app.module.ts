@@ -51,6 +51,7 @@ import { PhylogeneticComponent } from './visualizationComponents/PhylogeneticCom
 import { TimelineComponent } from './visualizationComponents/TimelineComponent/timeline-component.component';
 import { TwoDComponent } from './visualizationComponents/TwoDComponent/twoD-plugin.component';
 import { TransmissionChainExplorerComponent } from './visualizationComponents/TransmissionChainExplorerComponent/transmission-chain-explorer.component';
+import { ThresholdSensitivityPanelComponent } from './visualizationComponents/TwoDComponent/threshold-sensitivity-panel.component';
 import { TableComponent } from './visualizationComponents/TableComponent/table-plugin-component';
 import { NetworkStatisticsComponent } from './visualizationComponents/NetworkStatisticsComponent/network-statistics-plugin.component';
 import { MapComponent } from './visualizationComponents/MapComponent/map-plugin.component';
@@ -117,6 +118,7 @@ export class TestedComponent {
         FilesComponent,
         TwoDComponent,
         TransmissionChainExplorerComponent,
+        ThresholdSensitivityPanelComponent,
         TableComponent,
         NetworkStatisticsComponent,
         GoldenLayoutHostComponent,

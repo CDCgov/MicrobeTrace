@@ -7,6 +7,23 @@ import {
 } from './sigma-network-renderer.adapter';
 
 describe('Sigma network renderer adapter', () => {
+  it('shrinks hull margins with the graph when zooming out to a large network', () => {
+    const adapter = new SigmaNetworkRendererAdapter(document.createElement('div'), '#ff2d55');
+    let scale = 1;
+    (adapter as any).renderer = {
+      graphToViewport: (point: any) => ({ x: point.x * scale, y: point.y * scale }),
+      scaleSize: (size: number) => size * scale,
+      getGraphToViewportRatio: () => scale,
+    };
+    adapter.getDisplayGraph().addNode('node', { size: 10 } as any);
+    const hull = { center: { x: 0, y: 0 }, points: [{ x: 0, y: 0 }], nodeIds: ['node'] };
+    const normal = (adapter as any).viewportHullPolygon(hull)[0].x;
+    scale = 0.05;
+    const overview = (adapter as any).viewportHullPolygon(hull)[0].x;
+    expect(overview).toBeLessThan(normal * 0.1);
+    expect(overview).toBeGreaterThan(10 * scale);
+  });
+
   it('flips custom SVG paths upright while centering them on the Sigma canvas', () => {
     const context = {
       translate: jasmine.createSpy('translate'),
@@ -222,6 +239,49 @@ describe('Sigma network renderer adapter', () => {
       skipIndexation: true,
       schedule: false,
     });
+  });
+
+  it('updates sensitivity emphasis without rebuilding either Graphology graph', () => {
+    const adapter = new SigmaNetworkRendererAdapter(document.createElement('div'), '#ff2d55');
+    const residentGraph = adapter.getGraph();
+    const displayGraph = adapter.getDisplayGraph();
+    const refresh = jasmine.createSpy('refresh');
+    (adapter as any).renderer = { refresh };
+
+    adapter.setThresholdSensitivityOverlay({
+      baselineThreshold: 1,
+      previewThreshold: 2,
+      edges: [{ id: 'a-b', sourceId: 'a', targetId: 'b', kind: 'removed', structural: true }],
+      changedNodeIds: ['a', 'b'],
+      mergeNodeIds: [],
+      splitNodeIds: ['a', 'b'],
+    });
+
+    expect(adapter.getGraph()).toBe(residentGraph);
+    expect(adapter.getDisplayGraph()).toBe(displayGraph);
+    expect((adapter as any).thresholdSensitivityRemovedEdgeIds).toEqual(new Set(['a-b']));
+    expect(refresh).toHaveBeenCalledTimes(1);
+
+    adapter.setThresholdSensitivityOverlay({
+      baselineThreshold: 1,
+      previewThreshold: 0,
+      edges: [{
+        id: 'a-b',
+        sourceId: 'a',
+        targetId: 'b',
+        kind: 'removed',
+        structural: true,
+        preserveContext: true,
+      }],
+      changedNodeIds: ['a', 'b'],
+      mergeNodeIds: [],
+      splitNodeIds: ['a', 'b'],
+    });
+    expect((adapter as any).thresholdSensitivityRemovedEdgeIds.size).toBe(0);
+
+    adapter.setThresholdSensitivityOverlay(null);
+    expect((adapter as any).thresholdSensitivityRemovedEdgeIds.size).toBe(0);
+    expect(refresh).toHaveBeenCalledTimes(3);
   });
 
   it('only projects a hovered neighborhood when neighbor highlighting is enabled', () => {

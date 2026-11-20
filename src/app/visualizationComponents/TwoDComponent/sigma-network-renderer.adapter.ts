@@ -186,6 +186,29 @@ export interface SigmaPocRenderSummary {
   edgeStride: number;
 }
 
+export interface NetworkThresholdSensitivityOverlayEdge {
+  id: string;
+  sourceId: string;
+  targetId: string;
+  kind: 'added' | 'removed';
+  structural: boolean;
+  preserveContext?: boolean;
+}
+
+export const THRESHOLD_SENSITIVITY_ADDED_COLOR = '#087f5b';
+export const THRESHOLD_SENSITIVITY_REMOVED_COLOR = '#c92a2a';
+export const THRESHOLD_SENSITIVITY_CHANGED_COLOR = '#b45309';
+
+export interface NetworkThresholdSensitivityOverlay {
+  baselineThreshold: number;
+  previewThreshold: number;
+  edges: NetworkThresholdSensitivityOverlayEdge[];
+  changedNodeIds: string[];
+  mergeNodeIds: string[];
+  splitNodeIds: string[];
+  truncated?: boolean;
+}
+
 export interface SigmaPocCallbacks {
   onNodeSelectionChange?: (
     selectedNodeIds: ReadonlySet<string>,
@@ -625,6 +648,7 @@ export class SigmaNetworkRendererAdapter {
   private renderer: Sigma<SigmaNodeAttributes, SigmaEdgeAttributes> | null = null;
   private groupLayer: HTMLCanvasElement | null = null;
   private edgeOverlayLayer: HTMLCanvasElement | null = null;
+  private thresholdSensitivityLayer: HTMLCanvasElement | null = null;
   private edgeLabelLayer: HTMLCanvasElement | null = null;
   private featureLayer: HTMLCanvasElement | null = null;
   private selectionLayer: HTMLCanvasElement | null = null;
@@ -662,6 +686,8 @@ export class SigmaNetworkRendererAdapter {
   private hoveredEdgeId: string | null = null;
   private iconPathCache = new Map<string, Path2D>();
   private nodeImageCache = new Map<string, HTMLImageElement>();
+  private thresholdSensitivityOverlay: NetworkThresholdSensitivityOverlay | null = null;
+  private thresholdSensitivityRemovedEdgeIds = new Set<string>();
 
   private readonly handleWebglContextLost = (event: Event): void => {
     event.preventDefault();
@@ -833,13 +859,16 @@ export class SigmaNetworkRendererAdapter {
     this.renderer.refresh();
     this.drawGroupHulls();
     this.drawEdgeOverlays();
+    this.drawThresholdSensitivityOverlay();
     this.drawNodeFeatures();
     this.drawEdgeLabels();
     this.emitSummary();
   }
 
   setSelectedColor(color: string): void {
-    this.selectedColor = color || '#ff2d55';
+    const selectedColor = color || '#ff2d55';
+    if (this.selectedColor === selectedColor) return;
+    this.selectedColor = selectedColor;
     this.renderer?.refresh();
   }
 
@@ -872,6 +901,7 @@ export class SigmaNetworkRendererAdapter {
     });
     this.drawGroupHulls();
     this.drawEdgeOverlays();
+    this.drawThresholdSensitivityOverlay();
     this.drawNodeFeatures();
     this.drawEdgeLabels();
     this.drawSelectionBox();
@@ -879,16 +909,29 @@ export class SigmaNetworkRendererAdapter {
   }
 
   setNodeDraggingEnabled(enabled: boolean): void {
+    if (this.nodeDraggingEnabled === enabled) return;
     this.nodeDraggingEnabled = enabled;
     this.renderer?.setSetting('enableNodeDrag', enabled);
   }
 
   setNeighborHighlighting(enabled: boolean): void {
+    if (this.highlightNeighbors === Boolean(enabled)) return;
     const changed = this.highlightNeighbors !== Boolean(enabled);
     this.highlightNeighbors = Boolean(enabled);
     this.rebuildActiveNeighborhood();
     if (changed && this.renderer && this.rebuildDisplayGraph()) return;
     this.renderer?.refresh();
+  }
+
+  setThresholdSensitivityOverlay(overlay: NetworkThresholdSensitivityOverlay | null): void {
+    this.thresholdSensitivityOverlay = overlay;
+    this.thresholdSensitivityRemovedEdgeIds = new Set(
+      overlay?.edges
+        .filter(edge => edge.kind === 'removed' && !edge.preserveContext)
+        .map(edge => edge.id) || [],
+    );
+    this.renderer?.refresh();
+    this.drawThresholdSensitivityOverlay();
   }
 
   getGraph(): Graph<SigmaNodeAttributes, SigmaEdgeAttributes> {
@@ -1004,6 +1047,7 @@ export class SigmaNetworkRendererAdapter {
     this.renderer = null;
     this.groupLayer = null;
     this.edgeOverlayLayer = null;
+    this.thresholdSensitivityLayer = null;
     this.edgeLabelLayer = null;
     this.featureLayer = null;
     this.selectionLayer = null;
@@ -1016,6 +1060,7 @@ export class SigmaNetworkRendererAdapter {
       this.renderer.refresh();
       this.drawGroupHulls();
       this.drawEdgeOverlays();
+      this.drawThresholdSensitivityOverlay();
       this.drawNodeFeatures();
       this.drawEdgeLabels();
       return this.hasActiveWebglContext();
@@ -1055,6 +1100,7 @@ export class SigmaNetworkRendererAdapter {
     this.renderer = null;
     this.groupLayer = null;
     this.edgeOverlayLayer = null;
+    this.thresholdSensitivityLayer = null;
     this.edgeLabelLayer = null;
     this.featureLayer = null;
     this.selectionLayer = null;
@@ -1098,15 +1144,16 @@ export class SigmaNetworkRendererAdapter {
       settings: {
         autoRescaleContent: 'nodes' as const,
         enableNodeDrag: this.nodeDraggingEnabled,
-        getDraggedNodes: draggedNode => [draggedNode],
         // Sigma v4's drag manager retains the graph supplied at construction.
-        // Edge LOD swaps the display graph, so the adapter applies pointer
-        // deltas to the current graph instead of letting that stale reference
-        // write node positions.
+        // Graph refreshes can introduce collapsed IDs absent from that graph.
+        // Keep Sigma's pointer session, but let the adapter handle node state
+        // and positions using the current graph and the event's primary node.
+        getDraggedNodes: () => [],
         dragPositionToAttributes: () => ({}),
         enableEdgeEvents: true,
         hideEdgesOnMove: false,
         hideLabelsOnMove: true,
+        zoomToSizeRatioFunction: (ratio: number) => ratio,
         labelDensity: 0.55,
         labelGridCellSize: 140,
         labelRenderedSizeThreshold: 6,
@@ -1167,11 +1214,14 @@ export class SigmaNetworkRendererAdapter {
           this.selectedNodeIds.has(String(attributes.sourceId)) ||
           this.selectedNodeIds.has(String(attributes.targetId))
         );
+        const removedBySensitivity = this.thresholdSensitivityRemovedEdgeIds.has(String(attributes.raw.id));
         return {
           ...displayData,
           visibility: 'visible',
           color: incidentToHover || incidentToSelection ? this.selectedColor : String(attributes.color),
-          opacity: incidentToHover || incidentToSelection ? 0.9 : Number(attributes.opacity),
+          opacity: removedBySensitivity
+            ? 0.04
+            : incidentToHover || incidentToSelection ? 0.9 : Number(attributes.opacity),
           size: Number(attributes.size) * (incidentToHover || incidentToSelection || state.isHovered ? 1.75 : 1),
           head: attributes.head,
           tail: attributes.tail,
@@ -1221,8 +1271,15 @@ export class SigmaNetworkRendererAdapter {
     this.edgeOverlayLayer.dataset.testid = 'network-edge-overlay';
     this.edgeOverlayLayer.dataset.renderer = 'sigma';
     this.edgeOverlayLayer.setAttribute('aria-hidden', 'true');
-    this.edgeLabelLayer = this.renderer.createCanvas('microbetrace-edge-labels', {
+    this.thresholdSensitivityLayer = this.renderer.createCanvas('microbetrace-threshold-sensitivity', {
       afterLayer: 'microbetrace-edge-overlays',
+      style: { pointerEvents: 'none' },
+    });
+    this.thresholdSensitivityLayer.dataset.testid = 'network-threshold-sensitivity-overlay';
+    this.thresholdSensitivityLayer.dataset.renderer = 'sigma';
+    this.thresholdSensitivityLayer.setAttribute('aria-hidden', 'true');
+    this.edgeLabelLayer = this.renderer.createCanvas('microbetrace-edge-labels', {
+      afterLayer: 'microbetrace-threshold-sensitivity',
       style: { pointerEvents: 'none' },
     });
     this.edgeLabelLayer.dataset.testid = 'network-edge-label-overlay';
@@ -1248,6 +1305,7 @@ export class SigmaNetworkRendererAdapter {
     this.renderer.on('afterRender', () => {
       this.drawGroupHulls();
       this.drawEdgeOverlays();
+      this.drawThresholdSensitivityOverlay();
       this.drawNodeFeatures();
       this.drawEdgeLabels();
     });
@@ -1294,15 +1352,20 @@ export class SigmaNetworkRendererAdapter {
       this.callbacks.onNodeContextMenu?.(node, event);
     });
     this.renderer.on('nodeDragStart', payload => {
-      this.startNodeDrag(payload.allDraggedNodes, payload.event);
+      const nodeIds = payload.allDraggedNodes.length ? payload.allDraggedNodes : [payload.node];
+      this.startNodeDrag(nodeIds, payload.event);
+      this.renderer?.setNodesState(nodeIds, { isDragged: true });
     });
     this.renderer.on('nodeDrag', payload => {
-      this.applyNodeDrag(payload.allDraggedNodes, payload.event);
-      this.syncDraggedNodePositions(payload.allDraggedNodes, false);
+      const nodeIds = payload.allDraggedNodes.length ? payload.allDraggedNodes : [payload.node];
+      this.applyNodeDrag(nodeIds, payload.event);
+      this.syncDraggedNodePositions(nodeIds, false);
     });
     this.renderer.on('nodeDragEnd', payload => {
-      this.applyNodeDrag(payload.allDraggedNodes, payload.event);
-      this.syncDraggedNodePositions(payload.allDraggedNodes, true);
+      const nodeIds = payload.allDraggedNodes.length ? payload.allDraggedNodes : [payload.node];
+      this.applyNodeDrag(nodeIds, payload.event);
+      this.syncDraggedNodePositions(nodeIds, true);
+      this.renderer?.setNodesState(nodeIds, { isDragged: false });
       this.nodeDragStartPointer = null;
       this.nodeDragStartPositions.clear();
       this.rebuildGroupHulls();
@@ -1504,7 +1567,8 @@ export class SigmaNetworkRendererAdapter {
         Number(this.displayGraph.getNodeAttribute(nodeId, 'size')),
       ));
     }, 0);
-    const padding = Math.max(14, largestNodeRadius + 8);
+    // Keep the margin in graph space so overview hulls do not swallow nearby clusters.
+    const padding = largestNodeRadius + Math.min(8, 8 * this.renderer.getGraphToViewportRatio());
 
     if (viewportPoints.length === 1) {
       const point = viewportPoints[0];
@@ -2257,6 +2321,82 @@ export class SigmaNetworkRendererAdapter {
     context.restore();
   }
 
+  private drawThresholdSensitivityOverlay(): void {
+    if (!this.renderer || !this.thresholdSensitivityLayer) return;
+    const prepared = this.prepareOverlayCanvas(this.thresholdSensitivityLayer);
+    if (!prepared) return;
+    const { context, width, height } = prepared;
+    const overlay = this.thresholdSensitivityOverlay;
+    this.thresholdSensitivityLayer.dataset.active = String(Boolean(overlay));
+    this.thresholdSensitivityLayer.dataset.changedEdgeCount = String(overlay?.edges.length || 0);
+    this.thresholdSensitivityLayer.dataset.changedNodeCount = String(overlay?.changedNodeIds.length || 0);
+    this.thresholdSensitivityLayer.dataset.truncated = String(Boolean(overlay?.truncated));
+    if (!overlay) return;
+
+    const drawEdge = (edge: NetworkThresholdSensitivityOverlayEdge) => {
+      if (!this.graph.hasNode(edge.sourceId) || !this.graph.hasNode(edge.targetId)) return;
+      const source = this.graph.getNodeAttributes(edge.sourceId);
+      const target = this.graph.getNodeAttributes(edge.targetId);
+      const sourcePoint = this.renderer!.graphToViewport({ x: Number(source.x), y: Number(source.y) });
+      const targetPoint = this.renderer!.graphToViewport({ x: Number(target.x), y: Number(target.y) });
+      if (
+        (sourcePoint.x < 0 && targetPoint.x < 0) ||
+        (sourcePoint.x > width && targetPoint.x > width) ||
+        (sourcePoint.y < 0 && targetPoint.y < 0) ||
+        (sourcePoint.y > height && targetPoint.y > height)
+      ) return;
+      const clipped = clipSigmaEdgeSegment(
+        {
+          ...sourcePoint,
+          radius: this.getOverlayNodeRadius(edge.sourceId, source),
+          shape: source.shape,
+        },
+        {
+          ...targetPoint,
+          radius: this.getOverlayNodeRadius(edge.targetId, target),
+          shape: target.shape,
+        },
+      );
+      if (!clipped) return;
+      context.save();
+      context.strokeStyle = edge.kind === 'added'
+        ? THRESHOLD_SENSITIVITY_ADDED_COLOR
+        : THRESHOLD_SENSITIVITY_REMOVED_COLOR;
+      context.globalAlpha = edge.structural ? 0.96 : 0.72;
+      context.lineWidth = edge.structural ? 3.5 : 2;
+      context.lineCap = 'round';
+      context.setLineDash(edge.kind === 'removed' ? [8, 6] : []);
+      context.beginPath();
+      context.moveTo(clipped.source.x, clipped.source.y);
+      context.lineTo(clipped.target.x, clipped.target.y);
+      context.stroke();
+      context.restore();
+    };
+    overlay.edges.forEach(drawEdge);
+
+    const mergeNodes = new Set(overlay.mergeNodeIds);
+    const splitNodes = new Set(overlay.splitNodeIds);
+    overlay.changedNodeIds.forEach(nodeId => {
+      if (!this.graph.hasNode(nodeId)) return;
+      const node = this.graph.getNodeAttributes(nodeId);
+      const point = this.renderer!.graphToViewport({ x: Number(node.x), y: Number(node.y) });
+      const radius = this.getOverlayNodeRadius(nodeId, node) + 5;
+      context.save();
+      context.beginPath();
+      context.arc(point.x, point.y, radius, 0, Math.PI * 2);
+      const isMerge = mergeNodes.has(nodeId);
+      const isSplit = splitNodes.has(nodeId);
+      context.strokeStyle = isMerge
+        ? THRESHOLD_SENSITIVITY_ADDED_COLOR
+        : isSplit ? THRESHOLD_SENSITIVITY_REMOVED_COLOR : THRESHOLD_SENSITIVITY_CHANGED_COLOR;
+      context.globalAlpha = 0.88;
+      context.lineWidth = isMerge || isSplit ? 3 : 2.5;
+      context.setLineDash(isMerge ? [] : isSplit ? [7, 4] : [2, 3]);
+      context.stroke();
+      context.restore();
+    });
+  }
+
   private getOverlayNodeRadius(nodeId: string, attributes: SigmaNodeAttributes): number {
     if (!this.renderer) return 0;
     // Read the post-reducer display size so clipping stays aligned with the
@@ -2350,10 +2490,11 @@ export class SigmaNetworkRendererAdapter {
       for (let index = 1; index < expanded.length; index++) context.lineTo(expanded[index].x, expanded[index].y);
       context.closePath();
       const groupOpacity = Math.max(0, Math.min(1, Number(group.opacity)));
-      context.globalAlpha = groupOpacity * 0.18;
+      // The color table already supplies the fill alpha; do not dim it again.
+      context.globalAlpha = groupOpacity;
       context.fillStyle = group.color;
       context.fill();
-      context.globalAlpha = groupOpacity * 0.65;
+      context.globalAlpha = 1;
       context.strokeStyle = group.color;
       context.lineWidth = 1.5;
       context.stroke();
