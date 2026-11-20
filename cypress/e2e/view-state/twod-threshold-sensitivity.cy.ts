@@ -62,6 +62,22 @@ TWO_D_RENDERER_CASES.forEach(({ label, mode }) => {
         .and('contain.text', 'baseline')
         .and('contain.text', 'preview')
         .and('not.contain.text', '→');
+      cy.get('[data-testid="threshold-sensitivity-panel"]').then($panel => {
+        const panelRect = $panel[0].getBoundingClientRect();
+        const footerRect = $panel.find('footer')[0].getBoundingClientRect();
+        expect(panelRect.top, 'panel top stays in the viewport').to.be.at.least(0);
+        expect(panelRect.bottom, 'panel bottom stays in the viewport').to.be.at.most(Cypress.config('viewportHeight'));
+        expect(footerRect.bottom, 'panel actions stay visible').to.be.at.most(Cypress.config('viewportHeight'));
+      });
+      cy.get('[data-testid="threshold-sensitivity-apply"]').then($button => {
+        const button = $button[0];
+        const buttonRect = button.getBoundingClientRect();
+        const topElement = button.ownerDocument.elementFromPoint(
+          buttonRect.left + buttonRect.width / 2,
+          buttonRect.top + buttonRect.height / 2,
+        );
+        expect(button.contains(topElement), 'Apply threshold is not covered by network chrome').to.equal(true);
+      });
       cy.get('[data-testid="threshold-sensitivity-transitions"]').then($changes => {
         cy.get('[data-testid="threshold-sensitivity-range"]').then($range => {
           expect($changes.index(), 'changes appear before stability range').to.be.lessThan($range.index());

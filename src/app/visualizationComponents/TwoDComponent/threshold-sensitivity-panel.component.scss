@@ -1,23 +1,39 @@
 :host {
   position: absolute;
   top: 12px;
+  bottom: 12px;
   right: 12px;
   z-index: 20;
+  display: flex;
+  align-items: flex-start;
   width: min(350px, calc(100% - 24px));
-  max-height: calc(100% - 24px);
+  pointer-events: none;
 }
 
 .threshold-sensitivity-panel {
   display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
   gap: 14px;
-  max-height: inherit;
-  overflow: auto;
+  width: 100%;
+  max-height: 100%;
+  overflow: hidden;
   padding: 15px;
   border: 1px solid #cbd5e1;
   border-radius: 12px;
   background: rgba(255, 255, 255, 0.98);
   box-shadow: 0 12px 32px rgba(15, 23, 42, 0.2);
   color: #1e293b;
+  pointer-events: auto;
+}
+
+.threshold-sensitivity-panel__body {
+  display: grid;
+  gap: 14px;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-right: 4px;
+  scrollbar-gutter: stable;
 }
 
 .threshold-sensitivity-panel__header,
@@ -103,5 +119,12 @@ input[type='range'] { width: 100%; accent-color: #2563eb; }
 .threshold-sensitivity-panel__warning { padding: 8px; border-radius: 6px; background: #fff7ed; color: #9a3412; font-size: 11px; }
 
 @media (max-width: 680px) {
-  :host { top: auto; bottom: 8px; right: 8px; width: calc(100% - 16px); max-height: 58%; }
+  :host {
+    top: auto;
+    bottom: 8px;
+    right: 8px;
+    align-items: flex-end;
+    width: calc(100% - 16px);
+    height: 58%;
+  }
 }

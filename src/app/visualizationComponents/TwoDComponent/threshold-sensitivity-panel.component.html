@@ -9,6 +9,7 @@
       data-testid="threshold-sensitivity-close" (click)="closePanel.emit()">×</button>
   </header>
 
+  <div class="threshold-sensitivity-panel__body">
   <section class="threshold-sensitivity-panel__thresholds" aria-label="Threshold controls">
     <div class="threshold-sensitivity-panel__value-row">
       <span>Baseline <strong>{{ formatThreshold(baselineThreshold) }}</strong></span>
@@ -109,6 +110,7 @@
       The report is complete; the network overlay shows the first 5,000 changed links for responsiveness.
     </p>
   }
+  </div>
 
   <footer>
     <button type="button" class="btn btn-sm btn-outline-secondary" data-testid="threshold-sensitivity-cancel"
