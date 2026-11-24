@@ -23,7 +23,7 @@
 
 @if (viewActive) {
   <p-dialog id="epiCurve-settings-pane" [(visible)]="ShowEpiSettingsPane" header="Epi Curve Settings"
-    [style]="{width: '640px', height:'560px'}" appendTo="body">
+    [style]="{width: '640px'}" appendTo="body">
     <tabset class="tab-container tabbable-line">
       <tab heading="{{'Graph' | localize}}" [active]="true" customClass="m-tabs__item">
         <div class="tab-pane fade show active" id="table-node-settings" role="tabpanel" aria-labelledby="nodes-tab">
@@ -68,7 +68,7 @@
                   @if (widgets['epiCurve-stackColorBy'] == 'None') {
                     <div class="col-2" style="padding: 0px 15px 0px 10px" title="Select a color for this date field.">
                       <input type="color" id="epi-color-select" class="form-control" style="padding: 5px 8px;"
-                        [(ngModel)]="widgets['epiCurve-colors'][0]" (change)="onNodeColorChanged()">
+                        [ngModel]="widgets['epiCurve-colors'][0]" (change)="widgets['epiCurve-colors'][0] = $any($event.target).value; onNodeColorChanged()">
                     </div>
                   }
                 </div>
@@ -336,6 +336,16 @@
               </div>
             </div>
             @if (widgets['epiCurve-stackColorBy'] != 'None' && (selectedGraphType=='Single Date Field' || isOverlayStackEligible())) {
+              @if (isContinuousNodeColorStack()) {
+                <div class="form-group row" title="Choose the number of equal-width groups used for the continuous node color ramp.">
+                  <div class="col-4"><label for="epi-continuous-bin-count">Color Bins</label></div>
+                  <div class="col-8">
+                    <input id="epi-continuous-bin-count" type="number" class="form-control" min="2" max="12" step="1"
+                      [(ngModel)]="widgets['epiCurve-continuousBinCount']" (change)="onContinuousBinCountChange()">
+                  </div>
+                </div>
+                <div class="small text-muted mb-2">Bins use the global color scale domain and remain fixed as the timeline changes.</div>
+              } @else {
               <div class="form-group row" title="Select the order for stacked color groups.">
                 <div class="col-4">
                   <label>Stack Order</label>
@@ -362,6 +372,7 @@
                   </p-order-list>
                 </div>
               </div>
+              }
             }
           </section>
         } @else {

@@ -3,11 +3,18 @@
 import { getProfile } from '../datasets/profile';
 import {
   assertAfterLaunchCounts,
+  assertMapReady,
+  assertMapRenderedCounts,
   assertMetricCount,
+  expandAccordionTabByHeader,
   goTo2DNetworkView,
+  goToMapView,
   goToTableView,
   launchProfileToTwoD,
+  openMapSettingsDialog,
   openGlobalFilteringTab,
+  selectMapField,
+  setMapNodeCollapsing,
 } from '../../../support/journey-helpers';
 import {
   assertTableDatasetMatchesSession,
@@ -42,6 +49,7 @@ const assertDatalistExcludes = (selector: string, value: string): void => {
 
 const applyNodeSubset = (field: string, operator: string, value: string, excludedValue: string): void => {
   openGlobalFilteringTab();
+  expandAccordionTabByHeader('#network-subset-filtering', 'Subset Nodes');
   cy.get('#network-subset-node-field').select(field);
   cy.get('#network-subset-node-operator').select(operator);
   assertDatalistIncludes('#network-subset-node-value-options', value);
@@ -57,6 +65,7 @@ const applyNodeSubset = (field: string, operator: string, value: string, exclude
 
 const applyLinkSubset = (field: string, operator: string, value: string, excludedValue: string): void => {
   openGlobalFilteringTab();
+  expandAccordionTabByHeader('#network-subset-filtering', 'Subset Links');
   cy.get('#network-subset-link-field').select(field);
   cy.get('#network-subset-link-operator').select(operator);
   assertDatalistIncludes('#network-subset-link-value-options', value);
@@ -95,6 +104,14 @@ describe('Journey Flow - Network subset filtering', () => {
         .to.deep.equal(['A', 'C']);
     });
 
+    openGlobalFilteringTab();
+    cy.get('#network-subset-node-value').should('have.value', 'Healthcare');
+    cy.get('#network-subset-node-field').select('Node type');
+    cy.get('#network-subset-node-value').should('have.value', '');
+    assertDatalistIncludes('#network-subset-node-value-options', 'Person');
+    assertDatalistIncludes('#network-subset-node-value-options', 'Place');
+    closeGlobalSettings();
+
     goToTableView();
     assertTableDatasetMatchesSession('Node');
     selectTableDataset('Link');
@@ -120,5 +137,43 @@ describe('Journey Flow - Network subset filtering', () => {
     cy.get('[data-testid="network-subset-filter-clear"]').click({ force: true });
     cy.get('[data-testid="network-subset-filter-notice"]').should('not.exist');
     assertAfterLaunchCounts(profile);
+  });
+
+  it('keeps the toolbar accessible and refreshes an existing Map tab after the subset changes', () => {
+    cy.viewport(904, 650);
+    launchProfileToTwoD(profile);
+
+    applyNodeSubset('Profession', 'equals', 'Healthcare', 'Florida');
+    goToMapView();
+    openMapSettingsDialog();
+    selectMapField('map-field-zipcode', 'Zipcode', 'map-field-zipcode', 'Zip_code');
+    setMapNodeCollapsing('Off');
+    cy.closeSettingsPane('Geospatial Settings');
+    assertMapRenderedCounts({ nodes: 2, links: 1 });
+
+    cy.get('.lm_tab[title="2D Network"]', { timeout: 15000 }).click({ force: true });
+    cy.get('#cy', { timeout: 15000 }).should('be.visible');
+    cy.window().should((win) => {
+      expect(win.scrollY, 'document scroll after returning to 2D').to.equal(0);
+    });
+    cy.get('[data-testid="app-global-settings-button"]')
+      .should('be.visible')
+      .and('not.be.disabled');
+
+    clearSubset();
+    applyNodeSubset('Profession', 'equals', 'Education', 'Florida');
+
+    cy.get('.lm_tab[title="Map"]', { timeout: 15000 }).click({ force: true });
+    assertMapReady();
+    assertMapRenderedCounts({ nodes: 2, links: 1 });
+    cy.window().should((win: any) => {
+      const renderedNodeIds = win.commonService.visuals.gisMap.layers.featureGroup
+        .getLayers()
+        .map((layer: any) => String(layer.data?._id || ''))
+        .sort();
+
+      expect(renderedNodeIds, 'Map nodes after changing the subset').to.deep.equal(['B', 'D']);
+      expect(win.scrollY, 'document scroll after returning to Map').to.equal(0);
+    });
   });
 });

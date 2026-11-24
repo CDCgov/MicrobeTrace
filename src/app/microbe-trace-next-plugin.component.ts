@@ -1,5 +1,6 @@
 ﻿import { ChangeDetectionStrategy, Component, OnInit, Injector, ViewChild, ViewChildren, AfterViewInit, ComponentRef, ViewContainerRef, QueryList, ElementRef, Output, EventEmitter, ChangeDetectorRef, OnDestroy, ViewEncapsulation, Renderer2 } from '@angular/core';
 import { CommonService } from './contactTraceCommonServices/common.service';
+import { HostListener } from '@angular/core';
 import * as d3 from 'd3';
 import { AppComponentBase } from '@shared/common/app-component-base';
 import { SelectItem, TreeNode, ConfirmationService } from 'primeng/api';
@@ -20,13 +21,16 @@ import { CommonStoreService } from './contactTraceCommonServices/common-store.se
 import { ExportService, ExportOptions } from './contactTraceCommonServices/export.service';
 import { GraphMLService } from './contactTraceCommonServices/graphml.service';
 import { sanitizeExportRows } from './contactTraceCommonServices/export-sanitization';
+import { formatMixedNodeColorDisplayName, getMixedNodeColorLegendEntries } from './contactTraceCommonServices/color-mapping.service';
 import * as XLSX from 'xlsx';
 import { buildDate, commitHash, version as appVersion } from "src/environments/version";
 import { EmbedHandoffService } from './embed/embed-handoff.service';
+import { LocalSessionLinkService } from './local-session-link.service';
 import { KeyTablesComponent } from './visualizationComponents/KeyTablesComponent/key-tables.component';
 import { KEY_TABLE_NAMES, KeyTableName, KeyTablesController } from './visualizationComponents/KeyTablesComponent/key-tables.controller';
 import { NetworkStatisticsComponent } from './visualizationComponents/NetworkStatisticsComponent/network-statistics-plugin.component';
 import type { ThresholdSweepSummary } from './contactTraceCommonServices/threshold-analysis';
+import { FEATURE_FLAGS } from './feature-flags';
 import {
     computeComponentStructureMetrics,
     scoreComponentStructureMetrics,
@@ -37,18 +41,22 @@ import {
     StyleKeyTableAlphaRequest,
     StyleKeyTableColorChange,
     StyleKeyTableColumnNameChange,
+    StyleKeyTableDuoSegment,
     StyleKeyTableRow,
     StyleKeyTableRowNameChange,
+    StyleKeyTableSegmentAlphaChange,
     StyleKeyTableShapeChange,
     StyleKeyTableShapePanelRequest,
     StyleKeyTableSortColumn
 } from './visualizationComponents/KeyTablesComponent/style-key-table.component';
+import { hideColorTransparencyPicker, showColorTransparencyPicker } from './visualizationComponents/KeyTablesComponent/color-transparency-picker';
 import {
     ColorAssignmentService,
     NodeColorAssignmentParseError,
     ParsedNodeColorAssignments
 } from './contactTraceCommonServices/color-assignment.service';
 import {
+    aggregateNodeShapeCategories,
     NODE_SHAPE_GROUPS,
     NODE_SYMBOL_OPTIONS,
     NodeShapeGroupKey,
@@ -56,11 +64,31 @@ import {
     resolveNodeShapeKey
 } from '@app/contactTraceCommonServices/node-shapes';
 import {
+    buildNodeShapeTreeLeaf,
+    NODE_SHAPE_TREE_SELECT_PASS_THROUGH,
+    NodeShapeTreeOption
+} from '@app/contactTraceCommonServices/node-shape-picker';
+import {
+    createGlobalSettingsDialogRequest,
     DialogRectSnapshot,
     GlobalSettingsDialogRequest,
+    GlobalSettingsStylingTarget,
     NormalizedGlobalSettingsDialogRequest
 } from './helperClasses/globalSettingsDialogRequest';
+import {
+    ColorScaleMode,
+    createDefaultVariableColorScaleConfig,
+    createVariableColorScaleState,
+    ResolvedVariableColorScale,
+    VariableColorScaleConfig,
+    VariableColorTarget
+} from './contactTraceCommonServices/variable-color-scale';
+import { validateStyleFileSchema } from './contactTraceCommonServices/style-file.schema';
 import { AnalyticsService } from './contactTraceCommonServices/analytics.service';
+import { encodeCanvasOffMainThread } from './visualizationComponents/TwoDComponent/canvas-export-encoder';
+import { RELEASE_NOTES } from './updates/release-notes';
+
+const UPDATES_LAST_VIEWED_VERSION_KEY = 'microbetrace_updates_last_viewed_version';
 
 type ThresholdSweepSnapshot = ComponentStructureMetrics & {
     threshold: number;
@@ -101,9 +129,15 @@ type DialogPlacementCandidate = {
     overlapArea: number;
 };
 
-type NodeColorAssignmentStatus = {
+type ColorAssignmentStatus = {
     kind: 'success' | 'error' | 'info';
     message: string;
+};
+
+type StyleFileStatus = {
+    kind: 'success' | 'warning' | 'error';
+    message: string;
+    details: string[];
 };
 
 interface NodeShapeOptionGroup {
@@ -130,20 +164,13 @@ function groupNodeShapeOptions(options: NodeShapeOption[]): NodeShapeOptionGroup
         .filter(group => group.items.length > 0);
 }
 
-function buildNodeShapeTreeOptions(groups: NodeShapeOptionGroup[], defaultExpandedGroup: NodeShapeGroupKey): TreeNode<NodeShapeOption>[] {
+function buildNodeShapeTreeOptions(groups: NodeShapeOptionGroup[], defaultExpandedGroup: NodeShapeGroupKey): TreeNode<NodeShapeTreeOption>[] {
     return groups.map(group => ({
         key: group.key,
         label: group.label,
         selectable: false,
         expanded: group.key === defaultExpandedGroup,
-        children: group.items.map(option => ({
-            key: option.key,
-            label: `${option.value}${option.name}`,
-            type: 'shape',
-            data: option,
-            leaf: true,
-            selectable: true
-        }))
+        children: group.items.map(buildNodeShapeTreeLeaf)
     }));
 }
 
@@ -159,6 +186,11 @@ function buildNodeShapeTreeOptions(groups: NodeShapeOptionGroup[], defaultExpand
 })
 
 export class MicrobeTraceNextHomeComponent extends AppComponentBase implements AfterViewInit, OnInit, OnDestroy {
+
+    readonly componentStructureThresholdRecommendationEnabled = FEATURE_FLAGS.componentStructureThresholdRecommendation;
+
+    colorTransparencyPercent = 100;
+    readonly shapeTreeSelectPassThrough = NODE_SHAPE_TREE_SELECT_PASS_THROUGH;
 
 
     // recommit original code
@@ -228,6 +260,9 @@ export class MicrobeTraceNextHomeComponent extends AppComponentBase implements A
     activeTabIndex: any;
     displayHelp: boolean = false;
     displayAbout: boolean = false;
+    displayUpdates: boolean = false;
+    showUpdatesNotification: boolean = false;
+    private viewedUpdatesVersion: string | null = null;
     displayStashDialog: boolean = false;
     displayUrlDialog: boolean = false;
     displayMTDialog: boolean = false;
@@ -248,9 +283,15 @@ export class MicrobeTraceNextHomeComponent extends AppComponentBase implements A
     saveByCluster: boolean = false;
     saveFileTypeOptions = [
         { label: 'session', value: 'session'},
+        { label: 'Local link', value: 'local-link'},
         { label: 'style', value: 'style'}
     ];
     selectedSaveFileType: string = 'session';
+    localSessionLinkUrl: string | null = null;
+    localSessionLinkError: string | null = null;
+    localSessionLinkCopied = false;
+    localSessionLinkSaving = false;
+    localSessionLinkLoadError: string | null = null;
 
     searchField: string = '';
     searchText: string = '';
@@ -332,6 +373,7 @@ export class MicrobeTraceNextHomeComponent extends AppComponentBase implements A
     ];
     thresholdSweepMetricLabel: string = '';
     thresholdSweepSampleCount: number = 0;
+    thresholdScoreRecommendationNote: string = '';
     thresholdStabilityExpanded: boolean = false;
     thresholdScoreExplanationExpanded: boolean = false;
     thresholdStableRangesExpanded: boolean = false;
@@ -354,11 +396,11 @@ export class MicrobeTraceNextHomeComponent extends AppComponentBase implements A
     SelectedStatisticsTypesVariable: string = 'Show';
 
     SelectedColorNodesByVariable: string = 'None';
+    SelectedNodeMixedColorsEnabledVariable: boolean = false;
     SelectedNodeSymbolVariable: string = 'None';
     SelectedNodeColorVariable: string = '#1f77b4';
     SelectedLinkColorVariable: string = '#1f77b4';
     SelectedColorLinksByVariable: string = 'origin';
-
     SelectedTimelineVariable: string = 'None';
     timelineSpeedOptions: number[] = [50, 100, 200, 300, 400, 500, 600, 700, 800, 900, 1000];
     timelineSpeed: number = 200;
@@ -389,7 +431,11 @@ export class MicrobeTraceNextHomeComponent extends AppComponentBase implements A
     SelectedColorVariable: string = '#ff8300';
     SelectedBackgroundColorVariable: string = '#ffffff';
     SelectedApplyStyleVariable: string = '';
-    nodeColorAssignmentStatus: NodeColorAssignmentStatus | null = null;
+    nodeColorAssignmentStatus: ColorAssignmentStatus | null = null;
+    linkColorAssignmentStatus: ColorAssignmentStatus | null = null;
+    styleFileStatus: StyleFileStatus | null = null;
+    stylingAccordionPanels: string[] = [];
+    filteringSubsetAccordionPanels: string[] = [];
 
 
     activeTabNdx = null;
@@ -486,9 +532,10 @@ export class MicrobeTraceNextHomeComponent extends AppComponentBase implements A
         private cdref: ChangeDetectorRef,
         private el: ElementRef, 
         private store: CommonStoreService,
-        private exportService: ExportService,
+        public exportService: ExportService,
         private graphMLService: GraphMLService,
         private embedHandoffService: EmbedHandoffService,
+        private localSessionLinkService: LocalSessionLinkService,
         private colorAssignmentService: ColorAssignmentService,
         private analyticsService: AnalyticsService
     ) {
@@ -530,6 +577,7 @@ export class MicrobeTraceNextHomeComponent extends AppComponentBase implements A
 
         // Check if user has accepted the license:
         this.check_eula_acceptance();
+        void this.checkUpdatesNotification();
 
         this.auspiceUrlVal = this.commonService.getURL();
         if(this.commonService.debugMode) {
@@ -545,6 +593,18 @@ export class MicrobeTraceNextHomeComponent extends AppComponentBase implements A
 
         this.exportService.exportSVG$.subscribe((info) => {
             this.performExportSVG(info.element, info.mainSVGString, info.exportNodeTable, info.exportLinkTable, info.exportNodeShapeTable);
+        });
+
+        this.exportService.rendererRasterExport$.subscribe((info) => {
+            this.performRendererRasterExport(
+                info.canvas,
+                info.width,
+                info.height,
+                info.element,
+                info.exportNodeTable,
+                info.exportLinkTable,
+                info.exportNodeShapeTable
+            );
         });
 
          // Add debounce subscription
@@ -689,6 +749,7 @@ export class MicrobeTraceNextHomeComponent extends AppComponentBase implements A
         this.SelectedStatisticsTypesVariable = this.commonService.GlobalSettingsModel.SelectedStatisticsTypesVariable;
 
         this.SelectedColorNodesByVariable = this.commonService.GlobalSettingsModel.SelectedColorNodesByVariable;
+        this.SelectedNodeMixedColorsEnabledVariable = this.commonService.session.style.widgets['node-mixed-colors-enabled'] === true;
         this.SelectedNodeSymbolVariable = this.commonService.GlobalSettingsModel.SelectedNodeSymbolVariable ?? this.commonService.session.style.widgets['node-symbol-variable'];
         this.SelectedNodeColorVariable = this.commonService.session.style.widgets['node-color'];
         this.SelectedColorLinksByVariable = this.commonService.GlobalSettingsModel.SelectedColorLinksByVariable;
@@ -1001,8 +1062,16 @@ export class MicrobeTraceNextHomeComponent extends AppComponentBase implements A
     private waitForDashboardRestoreSync(expectedComponentCount: number, orderedLabels: string[], activeLabel?: string, attempt: number = 0): void {
         const openEntries = this.getOpenDashboardEntries();
 
-        if (expectedComponentCount === 0 || openEntries.length >= expectedComponentCount || attempt >= 20) {
+        const componentsReady = expectedComponentCount === 0 || openEntries.length >= expectedComponentCount;
+        // Styling initialization can queue docking/focus callbacks. Finish it
+        // before restoring the saved active pane or exposing the final dashboard.
+        if ((componentsReady && this.store.settingsLoadedValue) || attempt >= 20) {
             this.syncHomepageTabsFromDashboardLayout(orderedLabels, activeLabel);
+            // loadLayout bypasses addComponent's launch-completion callback.
+            // Mark the restored session ready only after its views are attached.
+            this.commonService.session.tabLoaded = true;
+            this.commonService.session.network.isFullyLoaded = true;
+            this.clearLoadingInformationModal();
             this.publishLoadNewData();
             this.cdref.detectChanges();
             this.applyingPendingDashboardRestore = false;
@@ -1015,22 +1084,15 @@ export class MicrobeTraceNextHomeComponent extends AppComponentBase implements A
         }, 50);
     }
 
-    private schedulePendingDashboardRestore(attempt: number = 0): void {
-        if (!this.commonService.pendingDashboardRestore?.dashboardLayout?.root) {
+    private schedulePendingDashboardRestore(): void {
+        if (!this.commonService.pendingDashboardRestore?.dashboardLayout?.root
+            || !this._goldenLayoutHostComponent?.goldenLayout) {
             return;
         }
 
-        const twoDInstance = this.commonService.visuals.twoD?.cy || (window as any).cytoscapeInstance;
-        const twoDReady = !!twoDInstance && !(
-            typeof twoDInstance.destroyed === 'function' &&
-            twoDInstance.destroyed()
-        );
-        if (twoDReady || attempt >= 40) {
-            this.restorePendingDashboardSession();
-            return;
-        }
-
-        setTimeout(() => this.schedulePendingDashboardRestore(attempt + 1), 100);
+        // The saved layout creates its own views; it must not depend on a
+        // temporary 2D view being rendered first (the launch view may be a tree).
+        this.restorePendingDashboardSession();
     }
 
     private restorePendingDashboardSession(): void {
@@ -1055,6 +1117,13 @@ export class MicrobeTraceNextHomeComponent extends AppComponentBase implements A
         try {
             this.restoreDashboardKeyTablesState(pendingRestore, layoutToLoad);
             this._goldenLayoutHostComponent.goldenLayout.loadLayout(layoutToLoad);
+            // loadLayout bypasses addComponent's normal launch callback. Start
+            // saved-filter/styling initialization once the views are attached;
+            // marking data loaded prevents that update from launching a new view.
+            this.commonService.session.network.isFullyLoaded = true;
+            if (!this.store.settingsLoadedValue) {
+                this.loadFilterSettings();
+            }
         } catch (error) {
             console.error('Unable to restore the saved dashboard layout.', error);
             this.applyingPendingDashboardRestore = false;
@@ -1099,34 +1168,36 @@ export class MicrobeTraceNextHomeComponent extends AppComponentBase implements A
     /**
      * Performs the export of the visualization, including tables.
      */
-    private getGlobalTableElement(table: 'node-color' | 'link-color' | 'node-shape'): HTMLTableElement | undefined {
+    private getGlobalTableElement(table: 'node-color' | 'link-color' | 'node-shape'): HTMLElement | undefined {
+        const continuousTarget = table === 'node-color' ? 'node' : table === 'link-color' ? 'link' : null;
+        const useContinuousLegend = continuousTarget ? this.isContinuousColorScale(continuousTarget) : false;
         if (this.isKeyTableDocked(table)) {
             const dockedTableSelector = table === 'node-color'
-                ? '#key-tables-node-table'
+                ? useContinuousLegend ? '#key-tables-node-legend' : '#key-tables-node-table'
                 : table === 'link-color'
-                    ? '#key-tables-link-table'
+                    ? useContinuousLegend ? '#key-tables-link-legend' : '#key-tables-link-table'
                     : '#key-tables-node-shape-table';
-            const dockedTable = $(dockedTableSelector)[0] as HTMLTableElement | undefined;
+            const dockedTable = $(dockedTableSelector)[0] as HTMLElement | undefined;
             if (dockedTable) {
                 return dockedTable;
             }
         }
 
         const floatingTable = table === 'node-color'
-            ? document.querySelector('#node-color-table')
+            ? document.querySelector(useContinuousLegend ? '#node-color-legend' : '#node-color-table')
             : table === 'link-color'
-                ? document.querySelector('#link-color-table')
+                ? document.querySelector(useContinuousLegend ? '#link-color-legend' : '#link-color-table')
                 : document.querySelector('#node-shape-table');
 
-        return floatingTable as HTMLTableElement | undefined;
+        return floatingTable as HTMLElement | undefined;
     }
 
     private getGlobalTablesForExport(
         exportNodeTable: boolean = false,
         exportLinkTable: boolean = false,
         exportNodeShapeTable: boolean = false
-    ): HTMLTableElement[] {
-        const tablesToExport: HTMLTableElement[] = [];
+    ): HTMLElement[] {
+        const tablesToExport: HTMLElement[] = [];
 
         if (exportNodeTable
             && this.commonService.session.style.widgets['node-color-variable'] !== 'None'
@@ -1163,13 +1234,38 @@ export class MicrobeTraceNextHomeComponent extends AppComponentBase implements A
             ?? (document.querySelector('#polygon-color-table') as HTMLTableElement | undefined);
     }
 
+    private getRasterExportEncoding(options: ExportOptions): { filetype: string, mimeType: string, quality?: number } {
+        const filetype = String(options.filetype || 'png').toLowerCase();
+        if (filetype === 'png') {
+            return { filetype, mimeType: 'image/png' };
+        }
+        if (filetype === 'jpeg' || filetype === 'jpg') {
+            return { filetype, mimeType: 'image/jpeg', quality: Number(options.quality) || 0.92 };
+        }
+        if (filetype === 'webp') {
+            return { filetype, mimeType: 'image/webp', quality: Number(options.quality) || 0.92 };
+        }
+
+        throw new Error(`Unsupported file type: ${filetype}`);
+    }
+
+    private exportCanvasToBlob(canvas: HTMLCanvasElement, mimeType: string, quality?: number): Promise<Blob> {
+        return encodeCanvasOffMainThread(canvas, mimeType, quality);
+    }
+
     private async performExport(
         elementsForExport: HTMLElement[] = [this.visualWrapperRef.nativeElement],
         exportNodeTable: boolean = false,
         exportLinkTable: boolean = false,
         exportNodeShapeTable: boolean = false
     ): Promise<void> {
+        if (!this.exportService.getExportProgress().active) {
+            this.exportService.beginExport('Preparing image export', 5);
+        }
+        await this.exportService.waitForUiPaint();
+
         if (!elementsForExport[0] && !exportNodeTable && !exportLinkTable && !exportNodeShapeTable) {
+            this.exportService.failExport('Nothing is available to export');
             console.error('Visual wrapper container not found');
             return;
         }
@@ -1177,6 +1273,7 @@ export class MicrobeTraceNextHomeComponent extends AppComponentBase implements A
         try {
             // Retrieve export options from the service
             const options: ExportOptions = this.exportService.getExportOptions();
+            this.exportService.updateExportProgress('Preparing visible content', 12);
             const mapLibreCanvasSnapshots = elementsForExport.flatMap((element) =>
                 Array.from(element.querySelectorAll<HTMLCanvasElement>('canvas.maplibregl-canvas')).map((canvas) => ({
                     dataUrl: canvas.toDataURL('image/png'),
@@ -1246,28 +1343,40 @@ export class MicrobeTraceNextHomeComponent extends AppComponentBase implements A
                 }
             }
             // if pos == 0, exporting just tables and not a view
-            let pos = elementsForExport[0] instanceof HTMLDivElement ? 1 : 0;
+            let pos = elementsForExport[0] === this.visualWrapperRef.nativeElement ? 1 : 0;
             const globalTablesForExport = this.getGlobalTablesForExport(exportNodeTable, exportLinkTable, exportNodeShapeTable);
             elementsForExport.splice(pos, 0, ...globalTablesForExport);
             if (elementsForExport.length === 0) {
-                console.error('No export elements found');
-                return;
+                throw new Error('No export elements found');
             }
 
-            const canvasArray = await Promise.all(
-                elementsForExport.map((input) => { 
-                    // As of July 2025, a change in Chrome (and other browsers) slowed down this export dramatically (2+ mins for single image), a temp change is to
-                    // update html2canvas.js (line 5626) file in node_modules as described here: https://github.com/niklasvh/html2canvas/pull/3252/commits/37b75f50d2550acf7d90630acdc29d346282d0a4;
-                    // this is a temp fix, if unresolved (by html2canvas) consider switching to snapdom
-                    return html2canvas(input, settings);
-                })
-            );
+            const canvasArray: HTMLCanvasElement[] = [];
+            for (let index = 0; index < elementsForExport.length; index++) {
+                const progress = 20 + Math.round((index / elementsForExport.length) * 50);
+                this.exportService.updateExportProgress(
+                    elementsForExport.length === 1
+                        ? 'Rendering image'
+                        : `Rendering export section ${index + 1} of ${elementsForExport.length}`,
+                    progress
+                );
+                await this.exportService.waitForUiPaint();
+                const input = elementsForExport[index];
+                const bounds = input.getBoundingClientRect();
+                const renderSettings = input.querySelector('.continuous-ramp__gradient')
+                    ? {
+                        ...settings,
+                        width: Math.ceil(Math.max(bounds.width, input.scrollWidth)),
+                        height: Math.ceil(Math.max(bounds.height, input.scrollHeight))
+                    }
+                    : settings;
+                canvasArray.push(await html2canvas(input, renderSettings));
+            }
 
+            this.exportService.updateExportProgress('Composing final image', 75);
             const canvas = document.createElement('canvas');
             const context = canvas.getContext('2d');
             if (!context) {
-                console.error('Unable to create export canvas context.');
-                return;
+                throw new Error('Unable to create export canvas context.');
             }
 
             // Set the width and height of the combined canvas
@@ -1325,140 +1434,253 @@ export class MicrobeTraceNextHomeComponent extends AppComponentBase implements A
                 }
             }
 
-            const filetype = options.filetype.toLowerCase();
+            const { filetype, mimeType, quality } = this.getRasterExportEncoding(options);
             const filename = options.filename || 'network_export';
-            let mimeType = '';
-            let quality: number | undefined;
-    
-            if (filetype === 'png') {
-                mimeType = 'image/png';
-            } else if (filetype === 'jpeg' || filetype === 'jpg') {
-                mimeType = 'image/jpeg';
-                quality = options.quality || 0.92;
-            } else if (filetype === 'webp') {
-                mimeType = 'image/webp';
-                quality = options.quality || 0.92;
-            } else {
-                console.error('Unsupported file type:', filetype);
-                return;
-            }
 
-            const blob = await new Promise<Blob | null>((resolve) => {
-                canvas.toBlob((createdBlob) => resolve(createdBlob), mimeType, quality);
-            });
-            if (!blob) {
-                console.error('Unable to create export blob.');
-                return;
-            }
+            this.exportService.updateExportProgress('Encoding image file', 90);
+            const blob = await this.exportCanvasToBlob(canvas, mimeType, quality);
 
             this.saveGeneratedFile(blob, `${filename}.${filetype}`);
-    
+            this.exportService.completeExport();
             console.log('Export completed successfully.');
         } catch (error) {
+            this.exportService.failExport();
             console.error('Error during export:', error);
         }
     }
 
+    private async loadTableExportImage(svg: string, width: number, height: number): Promise<HTMLImageElement> {
+        const svgDocument = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">${svg}</svg>`;
+        const objectUrl = URL.createObjectURL(new Blob([svgDocument], { type: 'image/svg+xml;charset=utf-8' }));
+
+        try {
+            const image = new Image();
+            await new Promise<void>((resolve, reject) => {
+                image.onload = () => resolve();
+                image.onerror = () => reject(new Error('Unable to decode an export table.'));
+                image.src = objectUrl;
+            });
+            return image;
+        } finally {
+            URL.revokeObjectURL(objectUrl);
+        }
+    }
+
+    private async performRendererRasterExport(
+        networkCanvas: HTMLCanvasElement,
+        networkWidth: number,
+        networkHeight: number,
+        elementsForExport: HTMLElement[],
+        exportNodeTable: boolean = false,
+        exportLinkTable: boolean = false,
+        exportNodeShapeTable: boolean = false
+    ): Promise<void> {
+        if (!this.exportService.getExportProgress().active) {
+            this.exportService.beginExport('Preparing image export', 5);
+        }
+        await this.exportService.waitForUiPaint();
+
+        try {
+            const options = this.exportService.getExportOptions();
+            const tableElements = [
+                ...this.getGlobalTablesForExport(exportNodeTable, exportLinkTable, exportNodeShapeTable),
+                ...elementsForExport,
+            ];
+            const tableExports = tableElements.map(element => element instanceof HTMLTableElement
+                ? this.exportService.exportTableAsSVG(element, true)
+                : this.exportService.exportColorLegendAsSVG(element));
+            const tableImages: HTMLImageElement[] = [];
+
+            for (let index = 0; index < tableExports.length; index++) {
+                const table = tableExports[index];
+                this.exportService.updateExportProgress(
+                    `Preparing key table ${index + 1} of ${tableExports.length}`,
+                    55 + Math.round(((index + 1) / Math.max(1, tableExports.length)) * 15)
+                );
+                tableImages.push(await this.loadTableExportImage(table.svg, table.width, table.height));
+            }
+
+            let width = networkWidth + 5;
+            let height = networkHeight + 5;
+            let currentOffsetX = width;
+            let currentOffsetY = 5;
+            let currentColWidth = 0;
+            const tableOffsets: Array<[number, number]> = [];
+
+            tableExports.forEach((table, index) => {
+                if (index === 0) {
+                    width += table.width;
+                    height = Math.max(height, table.height);
+                    currentColWidth = table.width;
+                } else if (table.height > height) {
+                    width += table.width + 5;
+                    height = table.height + 5;
+                    currentOffsetX += currentColWidth;
+                    currentOffsetY = 5;
+                    currentColWidth = table.width;
+                } else if (currentOffsetY + table.height + 5 > height) {
+                    width += table.width + 5;
+                    currentOffsetX += currentColWidth;
+                    currentOffsetY = 5;
+                    currentColWidth = table.width;
+                } else if (table.width + 5 > currentColWidth) {
+                    width += table.width - currentColWidth + 5;
+                    currentColWidth = table.width + 5;
+                }
+
+                tableOffsets.push([currentOffsetX, currentOffsetY]);
+                currentOffsetY += table.height + 5;
+            });
+
+            const finalWidth = width + 5;
+            const finalHeight = height + 5;
+            const scale = Math.max(0.1, Number(options.scale) || 1);
+            const output = document.createElement('canvas');
+            output.width = Math.max(1, Math.round(finalWidth * scale));
+            output.height = Math.max(1, Math.round(finalHeight * scale));
+            const context = output.getContext('2d');
+            if (!context) {
+                throw new Error('Unable to create the renderer export canvas.');
+            }
+
+            this.exportService.updateExportProgress('Composing final image', 78);
+            context.setTransform(scale, 0, 0, scale, 0, 0);
+            context.fillStyle = '#ffffff';
+            context.fillRect(0, 0, finalWidth, finalHeight);
+            context.drawImage(networkCanvas, 0, 0, networkWidth, networkHeight);
+            tableImages.forEach((image, index) => {
+                const [x, y] = tableOffsets[index];
+                context.drawImage(image, x, y, tableExports[index].width, tableExports[index].height);
+            });
+
+            const { filetype, mimeType, quality } = this.getRasterExportEncoding(options);
+            this.exportService.updateExportProgress('Encoding image file', 90);
+            const blob = await this.exportCanvasToBlob(output, mimeType, quality);
+            this.saveGeneratedFile(blob, `${options.filename || 'network_export'}.${filetype}`);
+            this.exportService.completeExport();
+        } catch (error) {
+            this.exportService.failExport();
+            console.error('Error during renderer raster export:', error);
+        }
+    }
+
     private async performExportSVG(
-        elementsForExport: HTMLTableElement[],
+        elementsForExport: HTMLElement[],
         mainSVGString: string,
         exportNodeTable: boolean = false,
         exportLinkTable: boolean = false,
         exportNodeShapeTable: boolean = false
     ): Promise<void> {
-        console.log('Exporting SVG');
-        const hasMainVisual = mainSVGString !== '';
-        if (mainSVGString == '') {
-            mainSVGString = '<svg version="1.1" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"></svg>'
+        if (!this.exportService.getExportProgress().active) {
+            this.exportService.beginExport('Preparing image export', 5);
         }
+        await this.exportService.waitForUiPaint();
 
-        const globalTablesForExport = this.getGlobalTablesForExport(exportNodeTable, exportLinkTable, exportNodeShapeTable);
-        elementsForExport.unshift(...globalTablesForExport);
-        if (elementsForExport.length === 0 && !hasMainVisual) {
-            console.error('No table elements found for SVG export');
-            return;
-        }
+        try {
+            console.log('Exporting SVG');
+            this.exportService.updateExportProgress('Composing network and key tables', 55);
+            const hasMainVisual = mainSVGString !== '';
+            if (mainSVGString == '') {
+                mainSVGString = '<svg version="1.1" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"></svg>'
+            }
 
-        const options: ExportOptions = this.exportService.getExportOptions();
-        
-        const parser = new DOMParser();
-        const doc = parser.parseFromString(mainSVGString, 'image/svg+xml');
-        const svg1 = doc.documentElement;
-        
-        // i'll need some way to check when to add new col to export; but for now do this;            
-        let width = parseFloat(svg1.getAttribute('width'))+5 || 5;
-        let height = parseFloat(svg1.getAttribute('height'))+5 || 5; 
-        let tableSVGStrings = '';
-        let currentOffsetX = width;
-        let currentOffsetY = 5;
-        let currentColWidth = 0;
+            const globalTablesForExport = this.getGlobalTablesForExport(exportNodeTable, exportLinkTable, exportNodeShapeTable);
+            elementsForExport.unshift(...globalTablesForExport);
+            if (elementsForExport.length === 0 && !hasMainVisual) {
+                throw new Error('No table elements found for export');
+            }
 
-        elementsForExport.forEach((element, index) => {
-            let output = this.exportService.exportTableAsSVG(element, true);
-            
-            // exact logic from exporting a png
-            if (index == 0) {
-                width += output.width;
-                height = Math.max(height, output.height);
-                currentColWidth = output.width;
-            } else {
-                // if need to add a new column
-                if (output.height > height) {
-                    width += output.width+5;
-                    height = output.height +5;
-                    currentOffsetX += currentColWidth;
-                    currentOffsetY = 5;
+            const options: ExportOptions = this.exportService.getExportOptions();
+
+            const parser = new DOMParser();
+            const doc = parser.parseFromString(mainSVGString, 'image/svg+xml');
+            const svg1 = doc.documentElement;
+
+            // i'll need some way to check when to add new col to export; but for now do this;
+            let width = parseFloat(svg1.getAttribute('width'))+5 || 5;
+            let height = parseFloat(svg1.getAttribute('height'))+5 || 5;
+            let tableSVGStrings = '';
+            let currentOffsetX = width;
+            let currentOffsetY = 5;
+            let currentColWidth = 0;
+
+            elementsForExport.forEach((element, index) => {
+                const output = element instanceof HTMLTableElement
+                    ? this.exportService.exportTableAsSVG(element, true)
+                    : this.exportService.exportColorLegendAsSVG(element);
+
+                // exact logic from exporting a png
+                if (index == 0) {
+                    width += output.width;
+                    height = Math.max(height, output.height);
                     currentColWidth = output.width;
-                } else if (currentOffsetY+output.height + 5 > height) { // need to add a new column
-                    width += output.width+5;
-                    currentOffsetX += currentColWidth;
-                    currentOffsetY = 5;
-                    currentColWidth = output.width;
-                } else { // don't need to add a new column
-                    if (output.width+5 > currentColWidth) {
+                } else {
+                    // if need to add a new column
+                    if (output.height > height) {
+                        width += output.width+5;
+                        height = output.height +5;
+                        currentOffsetX += currentColWidth;
+                        currentOffsetY = 5;
+                        currentColWidth = output.width;
+                    } else if (currentOffsetY+output.height + 5 > height) { // need to add a new column
+                        width += output.width+5;
+                        currentOffsetX += currentColWidth;
+                        currentOffsetY = 5;
+                        currentColWidth = output.width;
+                    } else if (output.width+5 > currentColWidth) { // don't need to add a new column
                         width += (output.width - currentColWidth +5);
                         currentColWidth = output.width+5;
                     }
                 }
-            }
-            let updatedSVGString = output.svg.replace('<g>', `<g transform="translate(${currentOffsetX}, ${currentOffsetY})" fill="none">`);
-            tableSVGStrings += updatedSVGString;
+                tableSVGStrings += `<g transform="translate(${currentOffsetX}, ${currentOffsetY})" fill="none">${output.svg}</g>`;
 
-            currentOffsetY += output.height+5;
-        });
+                currentOffsetY += output.height+5;
+            });
 
-        svg1.style.width = `${width + 5}px`
-        svg1.style.height = `${height + 5 }px`
-        svg1.setAttribute('width', `${width+5}`);
-        svg1.setAttribute('height', `${height+5}`);
+            svg1.style.width = `${width + 5}px`
+            svg1.style.height = `${height + 5 }px`
+            svg1.setAttribute('width', `${width+5}`);
+            svg1.setAttribute('height', `${height+5}`);
+            svg1.setAttribute('viewBox', `0 0 ${width+5} ${height+5}`);
 
-        const rect = doc.createElementNS('http://www.w3.org/2000/svg', 'rect')
-        rect.setAttribute('x', '0')
-        rect.setAttribute('y', '0')
-        rect.setAttribute('width', `${width+5}`);
-        rect.setAttribute('height', `${height+5}`);
-        rect.setAttribute('fill', 'white');
-        svg1.insertBefore(rect, svg1.firstChild);
+            const rect = doc.createElementNS('http://www.w3.org/2000/svg', 'rect')
+            rect.setAttribute('x', '0')
+            rect.setAttribute('y', '0')
+            rect.setAttribute('width', `${width+5}`);
+            rect.setAttribute('height', `${height+5}`);
+            rect.setAttribute('fill', 'white');
+            svg1.insertBefore(rect, svg1.firstChild);
 
-        let mainSVG = String(svg1.outerHTML);
-        let combinedSvgString: string;
-        if (mainSVG.endsWith('/>')) {
-            combinedSvgString = mainSVG.replace('/>', '>' + tableSVGStrings + '</svg>')
-        } else {
-            const closingSvgIndex = mainSVG.lastIndexOf('</svg>');
-            if (closingSvgIndex >= 0) {
-                combinedSvgString =
-                    mainSVG.slice(0, closingSvgIndex)
-                    + tableSVGStrings
-                    + mainSVG.slice(closingSvgIndex);
+            let mainSVG = String(svg1.outerHTML);
+            let combinedSvgString: string;
+            if (mainSVG.endsWith('/>')) {
+                combinedSvgString = mainSVG.replace('/>', '>' + tableSVGStrings + '</svg>')
             } else {
-                combinedSvgString = mainSVG + tableSVGStrings;
+                const closingSvgIndex = mainSVG.lastIndexOf('</svg>');
+                if (closingSvgIndex >= 0) {
+                    combinedSvgString =
+                        mainSVG.slice(0, closingSvgIndex)
+                        + tableSVGStrings
+                        + mainSVG.slice(closingSvgIndex);
+                } else {
+                    combinedSvgString = mainSVG + tableSVGStrings;
+                }
             }
-        }
 
-        let blob = new Blob([combinedSvgString], { type: 'image/svg+xml;charset=utf-8' });
-        
-        this.saveGeneratedFile(blob, `${options.filename}.svg`);
+            const filetype = String(options.filetype || 'svg').toLowerCase();
+            if (filetype !== 'svg') {
+                throw new Error(`The SVG export pipeline cannot write ${filetype}.`);
+            }
+            this.exportService.updateExportProgress('Writing SVG file', 88);
+            await this.exportService.waitForUiPaint();
+
+            const blob = new Blob([combinedSvgString], { type: 'image/svg+xml;charset=utf-8' });
+            this.saveGeneratedFile(blob, `${options.filename || 'network_export'}.svg`);
+            this.exportService.completeExport();
+        } catch (error) {
+            this.exportService.failExport();
+            console.error('Error during SVG-based export:', error);
+        }
     }
 
     /**
@@ -1649,7 +1871,6 @@ export class MicrobeTraceNextHomeComponent extends AppComponentBase implements A
         this.onSearch();
     }
 
-
     /**
      * Convert Files list to normal array list
      * @param files (Files List)
@@ -1829,6 +2050,13 @@ export class MicrobeTraceNextHomeComponent extends AppComponentBase implements A
         this.publishUpdateVisualization();
     }
 
+    onSelectedColorChanged() {
+        this.commonService.GlobalSettingsModel.SelectedColorVariable = this.SelectedColorVariable;
+        this.commonService.session.style.widgets['selected-color'] = this.SelectedColorVariable;
+        this.commonService.session.style.widgets['selected-node-stroke-color'] = this.SelectedColorVariable;
+        this.publishUpdateVisualization();
+    }
+
 
     private _lastClusterMinimum: number = this.commonService.session.style.widgets["cluster-minimum-size"];
 
@@ -1930,12 +2158,16 @@ export class MicrobeTraceNextHomeComponent extends AppComponentBase implements A
     
     }
 
-    /**
-     * Parses and applies a node color-assignment file to the field selected in
-     * Color Nodes By. Parsing is atomic; state changes only after validation
-     * and any dataset-label mismatch confirmation succeeds.
-     */
+    /** Parses and applies a color-assignment file for nodes or links. */
     public onApplyNodeColorAssignments(event: Event): void {
+        this.onApplyColorAssignments('node', event);
+    }
+
+    public onApplyLinkColorAssignments(event: Event): void {
+        this.onApplyColorAssignments('link', event);
+    }
+
+    private onApplyColorAssignments(target: VariableColorTarget, event: Event): void {
         const input = event.target as HTMLInputElement;
         const file = input.files?.[0];
 
@@ -1945,25 +2177,25 @@ export class MicrobeTraceNextHomeComponent extends AppComponentBase implements A
 
         const reader = new FileReader();
         reader.onerror = () => {
-            this.setNodeColorAssignmentStatus('error', `Unable to read "${file.name}".`);
+            this.setColorAssignmentStatus(target, 'error', `Unable to read "${file.name}".`);
             input.value = '';
         };
         reader.onload = () => {
             try {
                 const contents = String(reader.result ?? '');
                 const descriptor = this.colorAssignmentService.inspect(contents);
-                const selectedField = this.resolveNodeColorAssignmentField(descriptor.declaredField);
+                const selectedField = this.resolveColorAssignmentField(target, descriptor.declaredField);
                 const parsed = this.colorAssignmentService.parse(
                     contents,
                     selectedField,
-                    this.commonService.session.data.nodes || []
+                    target === 'node' ? this.commonService.session.data.nodes || [] : []
                 );
-                this.applyParsedNodeColorAssignments(parsed, selectedField, file.name);
+                this.applyParsedColorAssignments(target, parsed, selectedField, file.name);
             } catch (error) {
                 const message = error instanceof NodeColorAssignmentParseError || error instanceof Error
                     ? error.message
                     : 'The color assignment file could not be parsed.';
-                this.setNodeColorAssignmentStatus('error', message);
+                this.setColorAssignmentStatus(target, 'error', message);
             } finally {
                 input.value = '';
             }
@@ -1971,18 +2203,21 @@ export class MicrobeTraceNextHomeComponent extends AppComponentBase implements A
         reader.readAsText(file, 'UTF-8');
     }
 
-    private resolveNodeColorAssignmentField(declaredField?: string): string {
+    private resolveColorAssignmentField(target: VariableColorTarget, declaredField?: string): string {
         const requestedField = String(declaredField ?? '').trim();
-        const currentField = String(this.SelectedColorNodesByVariable ?? '').trim();
+        const currentField = String(this.getSelectedColorField(target) ?? '').trim();
+        const targetLabel = target === 'node' ? 'node' : 'link';
 
         if (!requestedField) {
             if (currentField && currentField !== 'None') {
                 return currentField;
             }
-            throw new Error('The color assignment file does not declare a node field. Add DATASET_LABEL to an iTOL file or use the node field as the first table-column header.');
+            throw new Error(`The color assignment file does not declare a ${targetLabel} field. Add DATASET_LABEL to an iTOL node file or use the ${targetLabel} field as the first table-column header.`);
         }
 
-        const styleableFields = this.commonService.getStyleableNodeFields();
+        const styleableFields = target === 'node'
+            ? this.commonService.getStyleableNodeFields()
+            : (this.commonService.session.data.linkFields || []).filter(field => !!String(field ?? '').trim());
         const normalizeFieldName = (value: string): string => String(value ?? '')
             .trim()
             .toLocaleLowerCase()
@@ -1990,28 +2225,64 @@ export class MicrobeTraceNextHomeComponent extends AppComponentBase implements A
         const requestedKey = normalizeFieldName(requestedField);
         const idAliases = new Set(['id', 'isolate', 'isolateid', 'sample', 'sampleid', 'nodeid']);
         const matchedField = styleableFields.find(field => normalizeFieldName(field) === requestedKey)
-            ?? (idAliases.has(requestedKey)
+            ?? (target === 'node' && idAliases.has(requestedKey)
                 ? styleableFields.find(field => String(field).trim().toLocaleLowerCase() === '_id')
                 : undefined);
 
         if (!matchedField) {
-            throw new Error(`The color assignment field "${requestedField}" is not available as a node color variable in the current dataset.`);
+            throw new Error(`The color assignment field "${requestedField}" is not available as a ${targetLabel} color variable in the current dataset.`);
         }
 
         return matchedField;
     }
 
-    private applyParsedNodeColorAssignments(
+    private applyParsedColorAssignments(
+        target: VariableColorTarget,
         parsed: ParsedNodeColorAssignments,
         selectedField: string,
         fileName: string
     ): void {
         try {
-            this.commonService.applyNodeColorAssignments(selectedField, parsed.assignments);
+            const currentField = this.getSelectedColorField(target);
+            const activeMode = currentField === selectedField
+                ? this.commonService.resolveVariableColorScale(target, selectedField).mode
+                : 'categorical';
+            const applied = this.commonService.applyVariableColorAssignments(
+                target,
+                selectedField,
+                parsed.assignments,
+                parsed.mode ?? activeMode
+            );
+
+            if (currentField !== selectedField) {
+                if (target === 'node') {
+                    this.SelectedColorNodesByVariable = selectedField;
+                    this.onColorNodesByChanged();
+                } else {
+                    this.SelectedColorLinksByVariable = selectedField;
+                    this.onColorLinksByChanged();
+                }
+            } else {
+                this.refreshVariableColorTarget(target);
+            }
+
+            const targetLabel = target === 'node' ? 'Nodes' : 'Links';
+            if (applied.mode === 'continuous') {
+                const stops = applied.stops || [];
+                this.setColorAssignmentStatus(
+                    target,
+                    'success',
+                    `Applied ${stops.length} continuous color ramp stop${stops.length === 1 ? '' : 's'} from "${fileName}" and set Color ${targetLabel} By to ${selectedField} with a ${stops[0].value}–${stops[stops.length - 1].value} domain.`
+                );
+                return;
+            }
 
             const currentValues = new Set<string>();
-            this.commonService.session.data.nodes.forEach(node => {
-                const rawValue = node?.[selectedField];
+            const items = target === 'node'
+                ? this.commonService.session.data.nodes || []
+                : this.commonService.session.data.links || [];
+            items.forEach(item => {
+                const rawValue = item?.[selectedField];
                 currentValues.add(String(rawValue === null ? 'null' : rawValue).trim());
             });
             const importedValues = Object.keys(parsed.assignments);
@@ -2021,33 +2292,29 @@ export class MicrobeTraceNextHomeComponent extends AppComponentBase implements A
                 .length;
             const retainedForFutureCount = importedValues.length - matchedCount;
 
-            if (this.SelectedColorNodesByVariable !== selectedField) {
-                this.SelectedColorNodesByVariable = selectedField;
-                this.onColorNodesByChanged();
-            } else {
-                if (this.GlobalSettingsNodeColorDialogSettings?.isVisible) {
-                    this.generateNodeColorTable('#node-color-table');
-                }
-                this.refreshKeyTablesView();
-                this.publishUpdateNodeColors();
-            }
-            this.setNodeColorAssignmentStatus(
+            this.setColorAssignmentStatus(
+                target,
                 'success',
-                `Applied ${parsed.uniqueAssignmentCount} color assignment${parsed.uniqueAssignmentCount === 1 ? '' : 's'} from "${fileName}" and set Color Nodes By to ${selectedField}: ` +
+                `Applied ${parsed.uniqueAssignmentCount} color assignment${parsed.uniqueAssignmentCount === 1 ? '' : 's'} from "${fileName}" and set Color ${targetLabel} By to ${selectedField}: ` +
                 `${matchedCount} matched current value${matchedCount === 1 ? '' : 's'}, ` +
                 `${unmappedCurrentCount} current value${unmappedCurrentCount === 1 ? '' : 's'} kept existing colors, and ` +
                 `${retainedForFutureCount} retained for future data.`
             );
         } catch (error) {
-            this.setNodeColorAssignmentStatus(
+            this.setColorAssignmentStatus(
+                target,
                 'error',
                 error instanceof Error ? error.message : 'The color assignments could not be applied.'
             );
         }
     }
 
-    private setNodeColorAssignmentStatus(kind: NodeColorAssignmentStatus['kind'], message: string): void {
-        this.nodeColorAssignmentStatus = { kind, message };
+    private setColorAssignmentStatus(target: VariableColorTarget, kind: ColorAssignmentStatus['kind'], message: string): void {
+        if (target === 'node') {
+            this.nodeColorAssignmentStatus = { kind, message };
+        } else {
+            this.linkColorAssignmentStatus = { kind, message };
+        }
         this.cdref.markForCheck();
     }
 
@@ -2055,14 +2322,69 @@ export class MicrobeTraceNextHomeComponent extends AppComponentBase implements A
      * Reads the file and applies the style to MicrobeTrace session.style
      * 
      */
-    public onApplyStyle( file: any ){
-        $('.custom-file-label').text(this.SelectedApplyStyleVariable.substring(12))
-        const reader = new FileReader();
-        reader.onload = e => {
-            this.commonService.applyStyle(JSON.parse((e as any).target.result)); 
-            this.applyStyleFileSettings();
+    public onApplyStyle(event: Event): void {
+        const input = event.target as HTMLInputElement;
+        const file = input.files?.[0];
+        if (!file) {
+            return;
         }
-        reader.readAsText(file.target.files[0]);
+
+        this.styleFileStatus = null;
+        const reader = new FileReader();
+        reader.onerror = () => {
+            this.styleFileStatus = {
+                kind: 'error',
+                message: `Unable to read "${file.name}".`,
+                details: []
+            };
+            input.value = '';
+            this.SelectedApplyStyleVariable = '';
+            this.cdref.markForCheck();
+        };
+        reader.onload = e => {
+            try {
+                const style = JSON.parse(String((e as any).target.result ?? ''));
+                const validation = validateStyleFileSchema(style);
+                if (!validation.valid) {
+                    this.styleFileStatus = {
+                        kind: 'error',
+                        message: `Could not apply "${file.name}" because it is not a valid MicrobeTrace style file.`,
+                        details: validation.errors
+                    };
+                    return;
+                }
+
+                this.commonService.applyStyle(style);
+                this.applyStyleFileSettings();
+                this.styleFileStatus = validation.warnings.length
+                    ? {
+                        kind: 'warning',
+                        message: `Applied "${file.name}" with ${validation.warnings.length} normalization warning${validation.warnings.length === 1 ? '' : 's'}.`,
+                        details: validation.warnings
+                    }
+                    : {
+                        kind: 'success',
+                        message: `Applied "${file.name}".`,
+                        details: []
+                    };
+            } catch (error) {
+                const isSyntaxError = error instanceof SyntaxError;
+                this.styleFileStatus = {
+                    kind: 'error',
+                    message: isSyntaxError
+                        ? `Could not apply "${file.name}" because it is not valid JSON.`
+                        : `Could not apply "${file.name}".`,
+                    details: isSyntaxError
+                        ? [error.message]
+                        : [error instanceof Error ? error.message : 'An unexpected error occurred while applying the style.']
+                };
+            } finally {
+                input.value = '';
+                this.SelectedApplyStyleVariable = '';
+                this.cdref.markForCheck();
+            }
+        };
+        reader.readAsText(file, 'UTF-8');
 
     }
 
@@ -2078,12 +2400,13 @@ export class MicrobeTraceNextHomeComponent extends AppComponentBase implements A
         if (this.SelectedColorNodesByVariable != this.widgets['node-color-variable']){
             this.SelectedColorNodesByVariable = this.widgets['node-color-variable'];
             this.getGlobalSettingsData();
-            this.onColorNodesByChanged();
+            this.onColorNodesByChanged(true);
         }
+        this.SelectedNodeMixedColorsEnabledVariable = this.widgets['node-mixed-colors-enabled'] === true;
         
         if (this.SelectedColorLinksByVariable != this.widgets['link-color-variable']){
             this.SelectedColorLinksByVariable = this.widgets['link-color-variable'];
-            this.onColorLinksByChanged();
+            this.onColorLinksByChanged(true);
         }
 
         if (this.SelectedBackgroundColorVariable != this.widgets['background-color']){
@@ -2102,6 +2425,11 @@ export class MicrobeTraceNextHomeComponent extends AppComponentBase implements A
         }
 
         this.applySavedNodeShapeSettingsFromSession();
+        // Applying a different ramp to an already-selected field does not pass
+        // through either selection-change branch above. Publish once after the
+        // complete style is loaded so every open view refreshes in both cases.
+        this.publishUpdateNodeColors();
+        this.publishUpdateLinkColor();
     }
 
     onEpsilonValueChange() {
@@ -2195,8 +2523,7 @@ ${warnings.join('\n')}`,
             $('#filtering-epsilon-row').slideUp();
             this.commonService.session.style.widgets["link-show-nn"] = false;
             this.commonService.setLinkVisibility(true);
-            this.commonService.updateNetworkVisuals(true);
-            this.store.setLinkThreshold(this.SelectedLinkThresholdVariable-0.000001);
+            this.commonService.updateNetworkVisuals(false, true);
             this.commonService.onStatisticsChanged("Show");
         }
         else {
@@ -2218,8 +2545,7 @@ ${warnings.join('\n')}`,
                 //console log link that source is MZ798055 and target is MZ375596
                 console.log('link after computeMST: ', this.commonService.session.data.links.filter(link => link.source === "MZ798055" && link.target === "MZ375596"));
                 this.commonService.setLinkVisibility(true);
-                this.commonService.updateNetworkVisuals(true);
-                this.store.setLinkThreshold(this.SelectedLinkThresholdVariable + 0.000001);
+                this.commonService.updateNetworkVisuals(false, true);
 
                 console.log('onlink compute mst')
                 this.onLinkColorTableChanged();
@@ -2303,6 +2629,7 @@ ${warnings.join('\n')}`,
         if(!silent) this.publishUpdateNodeColors();
         
     }
+
 
     /**
      * calls updateNodeColors() for each view
@@ -2645,32 +2972,34 @@ ${warnings.join('\n')}`,
         }
 
         const style = this.commonService.session.style;
-        const values = [...(style.nodeSymbolsTableKeys[variable] ?? [])];
-        const previousKeys = [...values];
-        const aggregateMap = new Map<any, number>();
-        let visibleNodeCount = 0;
+        const rawPreviousKeys = [...(style.nodeSymbolsTableKeys[variable] ?? [])];
+        const rawPreviousSymbols = this.normalizeNodeShapeState(variable);
+        const previousKeys: string[] = [];
+        const previousSymbols: string[] = [];
 
-        for (const node of this.commonService.session.data.nodes) {
-            if (!node || typeof node !== 'object' || !node.visible) {
-                continue;
+        rawPreviousKeys.forEach((key, index) => {
+            const normalizedKey = this.commonService.normalizeNodeStyleCategoryValue(key);
+            if (this.findNodeShapeValueIndex(previousKeys, normalizedKey) !== -1) {
+                return;
             }
 
-            visibleNodeCount++;
+            previousKeys.push(normalizedKey);
+            previousSymbols.push(rawPreviousSymbols[index] ?? this.getDefaultNodeShape());
+        });
 
-            const groupValue = node[variable];
-            if (groupValue === undefined) {
-                continue;
-            }
+        const values = [...previousKeys];
+        const { counts: aggregateMap, visibleNodeCount } = aggregateNodeShapeCategories(
+            this.commonService.session.data.nodes,
+            variable
+        );
 
+        aggregateMap.forEach((_count, groupValue) => {
             if (this.findNodeShapeValueIndex(values, groupValue) === -1) {
                 values.push(groupValue);
             }
-
-            aggregateMap.set(groupValue, (aggregateMap.get(groupValue) ?? 0) + 1);
-        }
+        });
 
         const baseNodeShapes = this.getBaseNodeShapes();
-        const previousSymbols = this.normalizeNodeShapeState(variable);
 
         values.sort((a, b) => (aggregateMap.get(b) ?? 0) - (aggregateMap.get(a) ?? 0));
 
@@ -2915,12 +3244,15 @@ ${warnings.join('\n')}`,
         this.SelectedColorNodesByVariable = 'None';
         this.SelectedColorLinksByVariable = 'origin';
         this.SelectedNodeSymbolVariable = 'None';
+        this.SelectedNodeMixedColorsEnabledVariable = false;
 
         this.commonService.GlobalSettingsModel.SelectedColorNodesByVariable = 'None';
         this.commonService.GlobalSettingsModel.SelectedColorLinksByVariable = 'origin';
         this.commonService.GlobalSettingsModel.SelectedNodeSymbolVariable = 'None';
+        this.commonService.GlobalSettingsModel.SelectedNodeMixedColorsEnabledVariable = false;
 
         widgets['node-color-variable'] = 'None';
+        widgets['node-mixed-colors-enabled'] = false;
         widgets['link-color-variable'] = 'origin';
         widgets['node-symbol-variable'] = 'None';
 
@@ -2929,9 +3261,13 @@ ${warnings.join('\n')}`,
         this.commonService.session.style.nodeColorAssignments = {};
         this.commonService.session.style.linkColorsTable = {};
         this.commonService.session.style.linkColorsTableKeys = {};
+        this.commonService.session.style.variableColorScales = createVariableColorScaleState();
+        this.commonService.temp.style.nodeColorScale = null;
+        this.commonService.temp.style.linkColorScale = null;
         this.commonService.session.style.nodeSymbolsTable = {};
         this.commonService.session.style.nodeSymbolsTableKeys = {};
         this.nodeColorAssignmentStatus = null;
+        this.linkColorAssignmentStatus = null;
 
         KEY_TABLE_NAMES.forEach(table => {
             this.setKeyTableDisplayMode(table, 'Dock');
@@ -3006,13 +3342,17 @@ ${warnings.join('\n')}`,
 
 
     onColorLinksByChanged(silent: boolean = false) {
+        this.linkColorAssignmentStatus = null;
         this.commonService.GlobalSettingsModel.SelectedColorLinksByVariable = this.SelectedColorLinksByVariable;
         this.commonService.session.style.widgets['link-color-variable'] = this.SelectedColorLinksByVariable;
 
         if (this.SelectedColorLinksByVariable === 'None') {
           this.SelectedLinkColorVariable = this.commonService.session.style.widgets["link-color"] || this.SelectedLinkColorVariable;
           this.commonService.GlobalSettingsModel.SelectedLinkColorVariable = this.SelectedLinkColorVariable;
+          this.commonService.temp.style.linkColorScale = null;
           this.cdref.detectChanges();
+        } else {
+          this.commonService.createLinkColorMap();
         }
     
         this.onLinkColorTableChanged(silent);
@@ -3028,8 +3368,106 @@ ${warnings.join('\n')}`,
     
       }
 
+    getSelectedColorField(target: VariableColorTarget): string {
+        return target === 'node'
+            ? this.SelectedColorNodesByVariable
+            : this.SelectedColorLinksByVariable;
+    }
 
-    private getDuoLinkSwatchSegments(fallbackOrigins: string[] = []): Array<{ color: string; opacity: number }> {
+    getVariableColorConfig(target: VariableColorTarget): VariableColorScaleConfig {
+        const field = this.getSelectedColorField(target);
+        if (!field || field === 'None') {
+            return createDefaultVariableColorScaleConfig('categorical');
+        }
+        return this.commonService.getVariableColorScaleConfig(target, field);
+    }
+
+    getResolvedVariableColorScale(target: VariableColorTarget): ResolvedVariableColorScale | null {
+        const field = this.getSelectedColorField(target);
+        if (!field || field === 'None') {
+            return null;
+        }
+        const cachedScale = target === 'node'
+            ? this.commonService.temp.style.nodeColorScale
+            : this.commonService.temp.style.linkColorScale;
+        if (cachedScale?.field === field) {
+            return cachedScale;
+        }
+        return this.commonService.resolveVariableColorScale(target, field);
+    }
+
+    getColorScaleModeOptions(target: VariableColorTarget): Array<{ label: string; value: ColorScaleMode; disabled?: boolean }> {
+        const resolved = this.getResolvedVariableColorScale(target);
+        return [
+            { label: `Auto (${resolved?.summary.autoUsesContinuous ? 'Continuous' : 'Categorical'})`, value: 'auto' },
+            { label: 'Categorical', value: 'categorical' },
+            { label: 'Continuous', value: 'continuous', disabled: !resolved?.summary.canUseContinuous }
+        ];
+    }
+
+    isContinuousColorScale(target: VariableColorTarget): boolean {
+        return this.getResolvedVariableColorScale(target)?.mode === 'continuous';
+    }
+
+    getColorKeyTitle(target: VariableColorTarget): string {
+        const prefix = target === 'node' ? 'Node Color' : 'Link Color';
+        return `${prefix} ${this.isContinuousColorScale(target) ? 'Legend' : 'Table'}`;
+    }
+
+    getColorLegendLabel(target: VariableColorTarget): string {
+        const prefix = target === 'node' ? 'Node Color' : 'Link Color';
+        const field = this.getSelectedColorField(target);
+        const options = target === 'node' ? this.FieldList : this.ToolTipFieldList;
+        const fieldLabel = options.find(option => option.value === field)?.label
+            ?? this.commonService.titleize(field);
+        return `${prefix}: ${fieldLabel}`;
+    }
+
+    onVariableColorModeChanged(target: VariableColorTarget, mode: ColorScaleMode): void {
+        const field = this.getSelectedColorField(target);
+        if (!field || field === 'None') {
+            return;
+        }
+        this.commonService.setVariableColorScaleMode(target, field, mode);
+        this.refreshVariableColorTarget(target);
+    }
+
+    onVariableColorConfigChanged(target: VariableColorTarget, config: VariableColorScaleConfig): void {
+        const field = this.getSelectedColorField(target);
+        if (!field || field === 'None') {
+            return;
+        }
+        this.commonService.setVariableColorScaleConfig(target, field, config);
+        this.refreshVariableColorTarget(target);
+    }
+
+    private refreshVariableColorTarget(target: VariableColorTarget): void {
+        if (target === 'node') {
+            this.commonService.createNodeColorMap();
+            if (this.isContinuousColorScale('node')) {
+                this.nodeColorRows = [];
+                this.nodeColorDomain = [];
+            } else if (this.SelectedColorNodesByVariable !== 'None') {
+                this.generateNodeColorTable('');
+            }
+            this.publishUpdateNodeColors();
+        } else {
+            this.commonService.createLinkColorMap();
+            if (this.isContinuousColorScale('link')) {
+                this.linkColorRows = [];
+                this.linkColorDomain = [];
+            } else if (this.SelectedColorLinksByVariable !== 'None') {
+                this.generateNodeLinkTable('');
+            }
+            this.publishUpdateLinkColor();
+        }
+
+        this.refreshKeyTablesView();
+        this.cdref.markForCheck();
+    }
+
+
+    private getDuoLinkSwatchSegments(fallbackOrigins: string[] = []): StyleKeyTableDuoSegment[] {
         const visibleDuoLink = this.commonService.getVisibleLinksForCurrentTimeline().find((link: any) =>
             Array.isArray(link?.origin) && link.origin.length > 1,
         );
@@ -3053,6 +3491,8 @@ ${warnings.join('\n')}`,
         }
 
         return this.duoLinkOrigins.map(origin => ({
+            value: origin,
+            displayName: this.getStyleValueDisplayName(origin, 'origin', this.commonService.session.style.linkValueNames),
             color: origin ? this.commonService.temp.style.linkColorMap(origin) : '#f0f0f0',
             opacity: origin ? this.commonService.temp.style.linkAlphaMap(origin) : 1,
         }));
@@ -3071,6 +3511,12 @@ ${warnings.join('\n')}`,
         }
 
         const aggregates = this.commonService.createLinkColorMap();
+        if (this.commonService.temp.style.linkColorScale?.mode === 'continuous') {
+            this.linkColorRows = [];
+            this.linkColorDomain = [];
+            this.cdref.markForCheck();
+            return;
+        }
         const vlinks = this.commonService.getVisibleLinks();
         const aggregateValues = Object.keys(aggregates);
         this.linkColorDomain = aggregateValues;
@@ -3330,6 +3776,8 @@ ${warnings.join('\n')}`,
     }
 
     private applyTimelineVisibility(): void {
+        // Timeline-only changes notify the views that subscribe to visibility
+        // events. Explorer and other static views keep their current graph.
         this.commonService.setNodeVisibility(false);
         this.commonService.setLinkVisibility(false);
         this.commonService.updateStatistics();
@@ -3405,11 +3853,10 @@ ${warnings.join('\n')}`,
         let variable = e;  
         let loadingJsonFile = this.commonService.session.style.widgets["node-timeline-variable"] == variable;
         if (this.commonService.session.style.widgets["node-timeline-variable"] != 'None' && !loadingJsonFile) {
-            // change timeline variable when end time not reaching target time - redraw netwrok to start fresh
+            // Restore the selected range before changing timeline fields.
             if (moment(this.commonService.session.state.timeEnd).toDate() < moment(this.commonService.session.state.timeTarget).toDate()) {
                 this.commonService.session.state.timeEnd = this.commonService.session.state.timeTarget;
                 this.applyTimelineVisibility();
-                this.store.setNetworkUpdated(true);
             }
         }
         this.commonService.session.style.widgets["node-timeline-variable"] = variable;
@@ -3427,7 +3874,6 @@ ${warnings.join('\n')}`,
             // }
             this.commonService.session.network.timelineNodes = [];
             this.applyTimelineVisibility();
-            this.store.setNetworkUpdated(true);
             return;
         }
 
@@ -3800,6 +4246,25 @@ ${warnings.join('\n')}`,
         }
     }
 
+    private normalizeSelectValue(value: any, fallback: string = 'None'): string {
+        if (value && typeof value === 'object' && 'value' in value) {
+            return String(value.value ?? fallback);
+        }
+
+        if (value === undefined || value === null || value === '') {
+            return fallback;
+        }
+
+        return String(value);
+    }
+
+    public hasNodeColorVariableSelected(): boolean {
+        const selected = this.normalizeSelectValue(
+            this.SelectedColorNodesByVariable ?? this.commonService.session?.style?.widgets?.['node-color-variable']
+        );
+        return selected !== 'None';
+    }
+
     showLinkColorTable() {
         console.log('onLinkColorTableChanged - show');
         if (this.isKeyTableDocked('link-color')) {
@@ -3837,8 +4302,11 @@ ${warnings.join('\n')}`,
      * Called when SelectedColorNodesByVariable (keeps track of what variable to use to color nodes by) is changed.
      */
     onColorNodesByChanged(silent: boolean = false) {
+        this.SelectedColorNodesByVariable = this.normalizeSelectValue(this.SelectedColorNodesByVariable);
         this.nodeColorAssignmentStatus = null;
         this.commonService.GlobalSettingsModel.SelectedColorNodesByVariable = this.SelectedColorNodesByVariable;
+        this.commonService.GlobalSettingsModel.SelectedNodeMixedColorsEnabledVariable = this.SelectedNodeMixedColorsEnabledVariable;
+        this.commonService.session.style.widgets['node-mixed-colors-enabled'] = this.SelectedNodeMixedColorsEnabledVariable === true;
         if (this.SelectedColorNodesByVariable !== 'None' && this.getKeyTableDisplayMode('node-color') === 'Dock') {
             this.keyTablesController.setDocked('node-color', true);
             this.ensureKeyTablesViewOpen(false);
@@ -3893,6 +4361,7 @@ ${warnings.join('\n')}`,
 
             this.nodeColorRows = [];
             this.nodeColorDomain = [];
+            this.commonService.temp.style.nodeColorScale = null;
             this.applyKeyTableDisplayMode('node-color', silent);
             this.refreshKeyTablesView();
 
@@ -3901,6 +4370,24 @@ ${warnings.join('\n')}`,
             }
             this.exportTables['node-color'] = false;
         }
+    }
+
+    onNodeMixedColorsEnabledChanged(silent: boolean = false) {
+        this.commonService.GlobalSettingsModel.SelectedNodeMixedColorsEnabledVariable = this.SelectedNodeMixedColorsEnabledVariable === true;
+        this.commonService.session.style.widgets['node-mixed-colors-enabled'] = this.SelectedNodeMixedColorsEnabledVariable === true;
+
+        if (this.SelectedColorNodesByVariable === 'None') {
+            return;
+        }
+
+        this.onColorNodesByChanged(silent);
+    }
+
+    get nodeMixedColorInvalidWeightCount(): number {
+        if (!this.SelectedNodeMixedColorsEnabledVariable || this.SelectedColorNodesByVariable === 'None') {
+            return 0;
+        }
+        return Number(this.commonService.temp.style.nodeMixedColorInvalidWeightCount || 0);
     }
 
     generateNodeColorTable(tableId: string, isEditable: boolean = true) {
@@ -3914,13 +4401,22 @@ ${warnings.join('\n')}`,
         this.getNodeValueNameMap();
 
         const aggregates = this.commonService.createNodeColorMap();
+        if (this.commonService.temp.style.nodeColorScale?.mode === 'continuous') {
+            this.nodeColorRows = [];
+            this.nodeColorDomain = [];
+            this.cdref.markForCheck();
+            return;
+        }
         const vnodes = this.commonService.getVisibleNodes();
-        const aggregateValues = Object.keys(aggregates);
+        const aggregateValues = (
+            this.commonService.session.style.nodeColorsTableKeys?.[this.SelectedColorNodesByVariable]
+            || Object.keys(aggregates)
+        ).filter(value => Object.prototype.hasOwnProperty.call(aggregates, value));
         this.nodeColorDomain = aggregateValues;
 
-        this.nodeColorRows = aggregateValues
+        const componentRows: StyleKeyTableRow[] = aggregateValues
             .map((value, i) => ({ value, i }))
-            .filter(({ value }) => aggregates[value] >= 1)
+            .filter(({ value }) => Number(aggregates[value] ?? 0) > 0)
             .map(({ value, i }) => ({
                 rawValue: value,
                 trackKey: `node-color-${String(value)}`,
@@ -3932,6 +4428,51 @@ ${warnings.join('\n')}`,
                 index: i
             }));
 
+        const mixedRows: StyleKeyTableRow[] = this.SelectedNodeMixedColorsEnabledVariable
+            ? getMixedNodeColorLegendEntries(
+                vnodes,
+                this.SelectedColorNodesByVariable,
+                this.commonService.session.style.nodeColorsTableKeys?.[this.SelectedColorNodesByVariable] || []
+            )
+                .map(entry => {
+                    const fillStyle = this.commonService.getNodeFillStyle({
+                        [this.SelectedColorNodesByVariable]: entry.value
+                    });
+                    const componentDisplayNames = entry.components.map(component =>
+                        this.getNodeValueDisplayName(
+                            component,
+                            this.SelectedColorNodesByVariable
+                        )
+                    );
+                    const displayName = formatMixedNodeColorDisplayName(
+                        componentDisplayNames,
+                        entry.weights,
+                        entry.hasExplicitWeights
+                    );
+
+                    return {
+                        rawValue: entry.value,
+                        trackKey: `node-color-mixed-${entry.value}`,
+                        displayName,
+                        count: entry.count,
+                        frequency: vnodes.length === 0 ? '' : (entry.count / vnodes.length).toLocaleString(),
+                        colorSegments: fillStyle.segments?.map(segment => ({
+                            value: segment.value,
+                            displayName: this.getNodeValueDisplayName(
+                                segment.value,
+                                this.SelectedColorNodesByVariable
+                            ),
+                            color: segment.color,
+                            opacity: segment.alpha,
+                            weight: segment.weight,
+                            index: aggregateValues.findIndex(value => value === segment.value)
+                        }))
+                    };
+                })
+                .filter(row => (row.colorSegments?.length ?? 0) > 1)
+            : [];
+
+        this.nodeColorRows = [...componentRows, ...mixedRows];
         this.applyStyleKeyTableSort('node-color');
         $('#nodeColorTableSettings').on('mouseleave', () => $('#nodeColorTableSettings').delay(500).css('display', 'none'));
         this.cdref.markForCheck();
@@ -3993,10 +4534,6 @@ ${warnings.join('\n')}`,
     }
 
     onLinkColorTableColorChange(change: StyleKeyTableColorChange): void {
-        if (change.row.duoSegments?.length) {
-            return;
-        }
-
         const value = change.value;
         const selectedVariable = this.SelectedColorLinksByVariable;
         const aggregateValues = this.linkColorDomain.length ? this.linkColorDomain : this.linkColorRows.map(row => row.rawValue);
@@ -4019,38 +4556,71 @@ ${warnings.join('\n')}`,
     }
 
     onNodeColorAlphaRequested(request: StyleKeyTableAlphaRequest): void {
+        const index = this.resolveNodeColorAlphaIndex(request.value, request.row.index);
         this.showColorAlphaPicker(
             request,
-            this.commonService.session.style.nodeAlphas[request.row.index ?? 0],
-            alphaValue => {
-                const aggregateValues = this.nodeColorDomain.length ? this.nodeColorDomain : this.nodeColorRows.map(row => row.rawValue);
-                const index = request.row.index ?? 0;
-                const alpha = this.commonService.clampStyleAlpha(alphaValue);
-                this.commonService.session.style.nodeAlphas.splice(index, 1, alpha);
-                this.commonService.temp.style.nodeAlphaMap = d3
-                    .scaleOrdinal(this.commonService.session.style.nodeAlphas)
-                    .domain(aggregateValues);
-                this.generateNodeColorTable('', true);
-                this.publishUpdateNodeColors();
-            }
+            this.commonService.session.style.nodeAlphas[index] ?? 1,
+            alphaValue => this.updateNodeColorAlpha(request.value, index, alphaValue)
         );
+    }
+
+    onNodeColorSegmentAlphaChange(change: StyleKeyTableSegmentAlphaChange): void {
+        const index = this.resolveNodeColorAlphaIndex(change.value, change.segment.index);
+        this.updateNodeColorAlpha(change.value, index, change.alpha);
+    }
+
+    private resolveNodeColorAlphaIndex(value: any, fallbackIndex?: number): number {
+        const aggregateValues = this.nodeColorDomain.length
+            ? this.nodeColorDomain
+            : this.commonService.session.style.nodeColorsTableKeys?.[this.SelectedColorNodesByVariable] ?? [];
+        const valueIndex = aggregateValues.findIndex(domainValue => domainValue === value);
+        if (valueIndex >= 0) {
+            return valueIndex;
+        }
+
+        return Math.max(0, Number(fallbackIndex) || 0);
+    }
+
+    private updateNodeColorAlpha(value: any, fallbackIndex: number, alphaValue: number): void {
+        const aggregateValues = this.nodeColorDomain.length
+            ? this.nodeColorDomain
+            : this.commonService.session.style.nodeColorsTableKeys?.[this.SelectedColorNodesByVariable] ?? [];
+        const index = this.resolveNodeColorAlphaIndex(value, fallbackIndex);
+        const alpha = this.commonService.clampStyleAlpha(alphaValue);
+        this.commonService.session.style.nodeAlphas.splice(index, 1, alpha);
+        this.commonService.temp.style.nodeAlphaMap = d3
+            .scaleOrdinal(this.commonService.session.style.nodeAlphas)
+            .domain(aggregateValues);
+        this.generateNodeColorTable('', true);
+        this.publishUpdateNodeColors();
     }
 
     onLinkColorAlphaRequested(request: StyleKeyTableAlphaRequest): void {
         this.showColorAlphaPicker(
             request,
-            this.commonService.session.style.linkAlphas[request.row.index ?? 0],
-            alphaValue => {
-                const aggregateValues = this.linkColorDomain.length ? this.linkColorDomain : this.linkColorRows.map(row => row.rawValue);
-                const index = request.row.index ?? 0;
-                this.commonService.session.style.linkAlphas.splice(index, 1, parseFloat(String(alphaValue)));
-                this.commonService.temp.style.linkAlphaMap = d3
-                    .scaleOrdinal(this.commonService.session.style.linkAlphas)
-                    .domain(aggregateValues);
-                this.generateNodeLinkTable('', true);
-                this.publishUpdateLinkColor();
-            }
+            this.commonService.temp.style.linkAlphaMap(request.value),
+            alphaValue => this.updateLinkColorAlpha(request.value, Number(alphaValue))
         );
+    }
+
+    onLinkColorSegmentAlphaChange(change: StyleKeyTableSegmentAlphaChange): void {
+        this.updateLinkColorAlpha(change.value, change.alpha);
+    }
+
+    private updateLinkColorAlpha(value: any, alphaValue: number): void {
+        const storedKeys = this.commonService.session.style.linkColorsTableKeys?.[this.SelectedColorLinksByVariable];
+        const aggregateValues = storedKeys?.length
+            ? storedKeys
+            : this.linkColorDomain.length ? this.linkColorDomain : this.linkColorRows.map(row => row.rawValue);
+        const index = aggregateValues.findIndex(origin => origin === value);
+        if (index < 0) return;
+
+        this.commonService.session.style.linkAlphas.splice(index, 1, this.commonService.clampStyleAlpha(alphaValue));
+        this.commonService.temp.style.linkAlphaMap = d3
+            .scaleOrdinal(this.commonService.session.style.linkAlphas)
+            .domain(aggregateValues);
+        this.generateNodeLinkTable('', true);
+        this.publishUpdateLinkColor();
     }
 
     onNodeShapeTableShapeChange(change: StyleKeyTableShapeChange): void {
@@ -4103,20 +4673,39 @@ ${warnings.join('\n')}`,
     }
 
     private showColorAlphaPicker(request: StyleKeyTableAlphaRequest, currentAlpha: number, onChange: (alphaValue: number) => void): void {
-        $("#color-transparency-wrapper").css({
-            top: request.event.clientY + 129,
-            left: request.event.clientX,
-            display: "block"
-        });
+        const input = showColorTransparencyPicker(request.event, currentAlpha);
+        if (!input) {
+            return;
+        }
 
-        $("#color-transparency")
+        $(input)
             .off("change")
-            .val(currentAlpha)
             .one("change", event => {
                 onChange(parseFloat((event.target['value'] as string)));
                 $("#color-transparency-wrapper").fadeOut();
                 this.cdref.markForCheck();
             });
+    }
+
+    onColorTransparencyInput(event: Event): void {
+        const value = Number((event.target as HTMLInputElement | null)?.value);
+        const opacity = Number.isFinite(value) ? Math.min(1, Math.max(0, value)) : 1;
+        this.colorTransparencyPercent = Math.round(opacity * 100);
+        this.cdref.markForCheck();
+    }
+
+    onColorTransparencyWrapperClick(event: MouseEvent): void {
+        event.stopPropagation();
+    }
+
+    @HostListener('document:click', ['$event'])
+    onColorTransparencyDocumentClick(event: MouseEvent): void {
+        const target = event.target instanceof Element ? event.target : null;
+        if (target?.closest('#color-transparency-wrapper') || target?.closest('.transparency-symbol')) {
+            return;
+        }
+
+        hideColorTransparencyPicker();
     }
 
     /**
@@ -4339,8 +4928,8 @@ ${warnings.join('\n')}`,
         $("#filtering-wrapper").slideDown();
         this.commonService.updateNetworkVisuals(false, true);
 
-        this.GlobalSettingsLinkColorDialogSettings.isVisible = true;
-        this.GlobalSettingsNodeColorDialogSettings.isVisible = true;
+        this.applyKeyTableDisplayMode('node-color', true);
+        this.applyKeyTableDisplayMode('link-color', true);
         this.refreshThresholdStabilityPanel();
 
     };
@@ -4360,6 +4949,7 @@ ${warnings.join('\n')}`,
         this.commonService.session.style.widgets['link-color'] = this.SelectedLinkColorVariable;
 
         this.commonService.session.style.widgets['node-color-variable'] = this.SelectedColorNodesByVariable;
+        this.commonService.session.style.widgets['node-mixed-colors-enabled'] = this.SelectedNodeMixedColorsEnabledVariable === true;
         this.commonService.session.style.widgets['node-symbol-variable'] = this.SelectedNodeSymbolVariable;
         this.commonService.session.style.widgets['node-symbol-table-visible'] = this.SelectedNodeShapeTableTypesVariable;
         this.commonService.session.style.widgets['link-threshold-variable'] = this.SelectedDistanceMetricVariable;
@@ -4373,6 +4963,7 @@ ${warnings.join('\n')}`,
         this.commonService.GlobalSettingsModel.SelectedLinkThresholdVariable = this.SelectedLinkThresholdVariable;
         this.commonService.GlobalSettingsModel.SelectedDistanceMetricVariable = this.SelectedDistanceMetricVariable;
         this.commonService.GlobalSettingsModel.SelectedNodeSymbolVariable = this.SelectedNodeSymbolVariable;
+        this.commonService.GlobalSettingsModel.SelectedNodeMixedColorsEnabledVariable = this.SelectedNodeMixedColorsEnabledVariable === true;
         this.commonService.GlobalSettingsModel.SelectedNodeShapeTableTypesVariable = this.SelectedNodeShapeTableTypesVariable;
         this.commonService.session.style.widgets['selected-color'] = this.SelectedColorVariable;
         this.commonService.session.style.widgets['selected-node-stroke-color'] = this.SelectedColorVariable;
@@ -4468,11 +5059,13 @@ ${warnings.join('\n')}`,
 
     onNetworkSubsetNodeFieldChanged(field: string): void {
         this.SelectedNetworkSubsetNodeField = field;
+        this.SelectedNetworkSubsetNodeValue = '';
         this.refreshNetworkSubsetNodeValueOptions();
     }
 
     onNetworkSubsetLinkFieldChanged(field: string): void {
         this.SelectedNetworkSubsetLinkField = field;
+        this.SelectedNetworkSubsetLinkValue = '';
         this.refreshNetworkSubsetLinkValueOptions();
     }
 
@@ -4695,6 +5288,7 @@ ${warnings.join('\n')}`,
 
         this.store.updatecurrentThresholdStepSize(this.SelectedDistanceMetricVariable);
         console.log('tab changed end: ');
+        void this.loadLocalSessionLink();
     }
 
 
@@ -4778,12 +5372,25 @@ ${warnings.join('\n')}`,
 
     getHeight() {
         const timelineHeight = this.commonService.session.style.widgets["timeline-date-field"] == 'None' ? 0 : 150
-        if (this.officialInstance()) {
-            return window.innerHeight - 80 - timelineHeight;
-        } else {
-            const warningHeight = $('#url-warning-div').height()
-            return window.innerHeight - 80 - warningHeight - timelineHeight;
+        const warningHeight = this.officialInstance() ? 0 : Number($('#url-warning-div').outerHeight() || 0);
+        const visualWrapper = this.visualWrapperRef?.nativeElement
+            ?? document.getElementById('visualwrapper');
+
+        if (visualWrapper) {
+            const wrapperDocumentTop = visualWrapper.getBoundingClientRect().top + window.scrollY;
+            const viewportBottomSpacing = 10;
+
+            return Math.max(
+                0,
+                window.innerHeight
+                    - wrapperDocumentTop
+                    - viewportBottomSpacing
+                    - warningHeight
+                    - timelineHeight
+            );
         }
+
+        return Math.max(0, window.innerHeight - 80 - warningHeight - timelineHeight);
     }
 
     showSpinner() {
@@ -4807,6 +5414,14 @@ ${warnings.join('\n')}`,
         // actually opening during file or session load.
         this.updateLaunchView(e);
 
+        if (this.commonService.pendingDashboardRestore?.dashboardLayout?.root) {
+            // Let the launch handler apply global settings before creating views.
+            // Do not open a temporary default view: replacing it later would
+            // discard its open Settings dialog and in-progress interactions.
+            setTimeout(() => this.schedulePendingDashboardRestore(), 0);
+            return;
+        }
+
         if (!this.auspiceUrlVal) this.resetLayout();
 
         // TODO:: see if timeout needed
@@ -4816,9 +5431,11 @@ ${warnings.join('\n')}`,
             this.Viewclick(e);
         }
 
-        if (this.commonService.pendingDashboardRestore?.dashboardLayout?.root) {
-            setTimeout(() => this.schedulePendingDashboardRestore(), 0);
-        }
+        // UI settings can be applied before the launch view is opened. In that
+        // order, resetLayout removes the newly docked key-table panel while the
+        // controller still records its tables as docked. Reconcile the panel
+        // after the launch layout has finished opening.
+        setTimeout(() => this.ensureDockedKeyTablesViewOpenIfNeeded(), 0);
         // }, 500);
         
     }
@@ -4939,7 +5556,7 @@ ${warnings.join('\n')}`,
         };
         this.exportService.setExportOptions(exportOptions);
 
-        let elementsToExport: HTMLTableElement[] = [];
+        let elementsToExport: HTMLElement[] = [];
 
         if (this.exportTables['polygon-color']) {
             const polygonTable = this.getPolygonColorTableElementForExport();
@@ -4998,29 +5615,102 @@ ${warnings.join('\n')}`,
         saveAs(content as any, filename);
     }
 
+    private buildSessionStash(): StashObjects {
+        this.commonService.session.files.forEach(file => {
+            if (file.extension === 'xlsx' || file.extension === 'xls') {
+                this.convertFileToCSV(file);
+            }
+        });
+
+        const stash: StashObjects = {
+            session: this.commonService.session,
+            tabs: this.homepageTabs.map(x => ({
+                label: x.label,
+                tabTitle: x.tabTitle,
+                isActive: x.isActive,
+                componentRef: undefined,
+                templateRef: undefined
+            }))
+        };
+
+        const dashboardLayout = this.getSerializableDashboardLayout();
+        const dashboardState = this.getSerializableDashboardState();
+        if (dashboardLayout) stash.dashboardLayout = dashboardLayout;
+        if (dashboardState) stash.dashboardState = dashboardState;
+        return stash;
+    }
+
+    clearLocalSessionLinkResult(): void {
+        this.localSessionLinkUrl = null;
+        this.localSessionLinkError = null;
+        this.localSessionLinkCopied = false;
+    }
+
+    async copyLocalSessionLink(): Promise<void> {
+        if (!this.localSessionLinkUrl) return;
+        try {
+            await navigator.clipboard.writeText(this.localSessionLinkUrl);
+            this.localSessionLinkCopied = true;
+        } catch {
+            const input = document.getElementById('local-session-link-url') as HTMLInputElement | null;
+            input?.select();
+            this.localSessionLinkError = 'Copy was unavailable. Select and copy the link above.';
+        }
+        this.cdref.markForCheck();
+    }
+
+    private async saveLocalSessionLink(): Promise<void> {
+        if (this.localSessionLinkSaving) return;
+        this.localSessionLinkSaving = true;
+        this.localSessionLinkError = null;
+        try {
+            this.localSessionLinkUrl = await this.localSessionLinkService.save(this.saveFileName, this.buildSessionStash());
+        } catch (error) {
+            console.error('Unable to save a local session link.', error);
+            this.localSessionLinkError = 'The session could not be saved in this browser. Check that browser storage is available and has enough space.';
+        } finally {
+            this.localSessionLinkSaving = false;
+            this.cdref.markForCheck();
+        }
+    }
+
+    private async loadLocalSessionLink(): Promise<void> {
+        const key = this.localSessionLinkService.getKeyFromUrl();
+        if (key === null || this.embedHandoffService.hasPendingHandoffInUrl() || this.auspiceUrlVal) return;
+
+        try {
+            const stash = await this.localSessionLinkService.load(key);
+            if (!stash) {
+                this.localSessionLinkLoadError = 'This local session link was not found in this browser. It only works in the browser and site where it was saved, while its site data remains available.';
+            } else {
+                this.commonService.session = this.commonService.sessionSkeleton();
+                await this.commonService.applySession(stash);
+            }
+        } catch (error) {
+            console.error('Unable to open a local session link.', error);
+            this.localSessionLinkLoadError = 'This local session could not be opened. Its saved data may be unavailable or damaged.';
+        }
+        this.cdref.markForCheck();
+    }
+
     DisplayStashDialog(saveStash: string) {
         switch (saveStash) {
             case "Save": {
 
                 if (this.selectedSaveFileType == 'style') {
-                    const data = JSON.stringify(this.commonService.session.style);
+                    const data = this.commonService.serializeStyleFile();
                     const blob = new Blob([data], { type: "application/json;charset=utf-8" });
                     this.saveGeneratedFile(blob, this.saveFileName+'.style')
                     this.displayStashDialog = false;
                     return;
                 }
 
-                const zip = new JSZip();
+                if (this.selectedSaveFileType === 'local-link') {
+                    void this.saveLocalSessionLink();
+                    return;
+                }
 
-                const lightTabs: HomePageTabItem[] = this.homepageTabs.map(x => {
-                    return {
-                        label: x.label,
-                        tabTitle: x.tabTitle,
-                        isActive: x.isActive,
-                        componentRef: undefined,
-                        templateRef: undefined
-                    }
-                });
+                const zip = new JSZip();
 
                 if(this.saveByCluster){
                     const clusterNodeList = [];
@@ -5115,26 +5805,7 @@ ${warnings.join('\n')}`,
                           that.saveGeneratedFile(content, `${that.saveFileName}.zip`);
                       });
                 } else {
-                    this.commonService.session.files.forEach(file => {
-                        if (file.extension == 'xlsx' || file.extension == 'xls') {
-                            this.convertFileToCSV(file);
-                        }
-                    });
-
-                    const dashboardLayout = this.getSerializableDashboardLayout();
-                    const dashboardState = this.getSerializableDashboardState();
-                    const stash: StashObjects = {
-                        session: this.commonService.session,
-                        tabs: lightTabs
-                    };
-
-                    if (dashboardLayout) {
-                        stash.dashboardLayout = dashboardLayout;
-                    }
-
-                    if (dashboardState) {
-                        stash.dashboardState = dashboardState;
-                    }
+                    const stash = this.buildSessionStash();
 
                     const that = this;
 
@@ -5288,6 +5959,7 @@ ${warnings.join('\n')}`,
                 this.saveFileName = '';
                 this.saveByCluster = false;
                 this.selectedSaveFileType = 'session';
+                this.clearLocalSessionLinkResult();
                 this.displayStashDialog = true;
                 break;
             }
@@ -5392,11 +6064,13 @@ ${warnings.join('\n')}`,
         else {
             
             const container = this._goldenLayoutHostComponent.focusComponent(viewName);
+            this.activeTabIndex = tabNdx;
+            this.setActiveTabProperties(tabNdx);
 
             const instance = this._goldenLayoutHostComponent.getComponentRef(container).instance as any;
             console.log('--- viewClick exisitng view - load settings');
 
-            if (viewName === '2D Network' && !instance.cy) {
+            if ((viewName === '2D Network' || viewName === 'Transmission Chain Explorer') && !instance.cy) {
                 if (instance.onLoadNewData) {
                     instance.onLoadNewData();
                 }
@@ -5460,6 +6134,28 @@ ${warnings.join('\n')}`,
         if (dialogRequest.sourceDialogRect) {
             this.scheduleGlobalSettingsDialogPlacement(dialogRequest.sourceDialogRect);
         }
+
+        if (dialogRequest.stylingTarget) {
+            this.expandStylingAccordionForTarget(dialogRequest.stylingTarget);
+            this.scheduleGlobalSettingsStylingTargetFocus(dialogRequest.stylingTarget);
+        }
+    }
+
+    openContinuousColorEditor(target: VariableColorTarget, event?: MouseEvent): void {
+        event?.stopPropagation();
+        this.DisplayGlobalSettingsDialog(createGlobalSettingsDialogRequest(
+            'Styling',
+            event,
+            target === 'node' ? 'node-color-ramp' : 'link-color-ramp'
+        ));
+    }
+
+    private expandStylingAccordionForTarget(target: GlobalSettingsStylingTarget): void {
+        const panel = target === 'node-color-ramp' ? 'node-color' : 'link-color';
+        if (!this.stylingAccordionPanels.includes(panel)) {
+            this.stylingAccordionPanels = [...this.stylingAccordionPanels, panel];
+            this.cdref.detectChanges();
+        }
     }
 
     private normalizeGlobalSettingsDialogRequest(request: GlobalSettingsDialogRequest): NormalizedGlobalSettingsDialogRequest {
@@ -5469,12 +6165,40 @@ ${warnings.join('\n')}`,
 
         return {
             activeTab: request?.activeTab ?? 'Styling',
-            sourceDialogRect: request?.sourceDialogRect
+            sourceDialogRect: request?.sourceDialogRect,
+            stylingTarget: request?.stylingTarget
         };
     }
 
+    private scheduleGlobalSettingsStylingTargetFocus(target: GlobalSettingsStylingTarget): void {
+        const editorId = target === 'node-color-ramp'
+            ? 'node-continuous-color-editor'
+            : 'link-continuous-color-editor';
+        const runNextFrame = window.requestAnimationFrame?.bind(window)
+            ?? ((callback: FrameRequestCallback) => window.setTimeout(() => callback(Date.now()), 0));
+
+        setTimeout(() => {
+            runNextFrame(() => {
+                runNextFrame(() => {
+                    const editor = document.getElementById(editorId);
+                    if (!editor) {
+                        return;
+                    }
+
+                    editor.scrollIntoView({ block: 'center', inline: 'nearest' });
+                    editor.querySelector<HTMLElement>('[role="combobox"]:not([aria-disabled="true"]), select:not([disabled]), input:not([disabled]), button:not([disabled])')
+                        ?.focus({ preventScroll: true });
+                });
+            });
+        }, 0);
+    }
+
     private getGlobalSettingsDialogBaseStyle(): Record<string, string> {
-        return { 'z-index': String(this.GlobalSettingsDialogBaseZIndex) };
+        return {
+            'z-index': String(this.GlobalSettingsDialogBaseZIndex),
+            width: '580px',
+            'max-width': 'calc(100vw - 32px)'
+        };
     }
 
     private getGlobalSettingsDialogPlacementStyle(top: number, left: number): Record<string, string> {
@@ -5674,8 +6398,36 @@ ${warnings.join('\n')}`,
         }
     }
 
+    private async checkUpdatesNotification(): Promise<void> {
+        let storedVersion: string | null = null;
+        try {
+            storedVersion = await this.commonService.localStorageService.getItemAsync<string>(UPDATES_LAST_VIEWED_VERSION_KEY);
+        } catch {
+            // Show unread updates when browser storage is unavailable.
+        }
+
+        // Opening Updates can finish before the initial storage read.
+        this.showUpdatesNotification = (this.viewedUpdatesVersion ?? storedVersion) !== RELEASE_NOTES[0].version;
+        this.cdref.markForCheck();
+    }
+
+    async onUpdatesViewed(version: string): Promise<void> {
+        this.viewedUpdatesVersion = version;
+        this.showUpdatesNotification = false;
+
+        try {
+            await this.commonService.localStorageService.setItemAsync(UPDATES_LAST_VIEWED_VERSION_KEY, version);
+        } catch {
+            // Keep the dots dismissed for this visit if the browser cannot save the version.
+        }
+    }
+
     HelpClick(actionName: any) {
         switch (actionName) {
+            case "Updates": {
+                this.displayUpdates = true;
+                break;
+            }
             case "Help": {
                 this.DisplayHelp();
                 break;
@@ -5735,7 +6487,8 @@ ${warnings.join('\n')}`,
 
                 break;
             }
-            case "2D Network": {
+            case "2D Network":
+            case "Transmission Chain Explorer": {
 
                 this.showSettings = true;
                 this.showExport = true;
@@ -6134,6 +6887,7 @@ ${warnings.join('\n')}`,
 
         //Styling|Color Nodes By
          this.SelectedColorNodesByVariable = this.commonService.session.style.widgets["node-color-variable"];
+         this.SelectedNodeMixedColorsEnabledVariable = this.commonService.session.style.widgets['node-mixed-colors-enabled'] === true;
          this.onColorNodesByChanged(false);
 
          //Styling|Nodes
@@ -6306,6 +7060,14 @@ ${warnings.join('\n')}`,
     }
 
     private ensureKeyTablesViewOpen(focusView: boolean = true): void {
+        // The saved layout owns docking and focus during restoration. Styling
+        // initialization must not queue context-pane focus changes that outlive
+        // the restore and override the saved active tab.
+        if (this.commonService.pendingDashboardRestore?.dashboardLayout?.root
+            || this.applyingPendingDashboardRestore) {
+            return;
+        }
+
         const viewName = KeyTablesComponent.componentTypeName;
         const contextTab = this.getKeyTablesContextTab();
         const tabToKeepActive = focusView
@@ -6327,9 +7089,16 @@ ${warnings.join('\n')}`,
             this.focusHomepageTab(viewName);
         }
 
+        const activeTabAfterDocking = this.homepageTabs.find(tab => tab.isActive)?.label;
         setTimeout(() => {
             this._goldenLayoutHostComponent.resizeComponentWidth(viewName, 0.3);
             this.refreshKeyTablesView();
+
+            // The user may have selected or opened another view while docking
+            // was queued. Keep that choice instead of restoring stale focus.
+            if (this.homepageTabs.find(tab => tab.isActive)?.label !== activeTabAfterDocking) {
+                return;
+            }
 
             if (focusView) {
                 this.focusHomepageTab(viewName);
@@ -6343,6 +7112,11 @@ ${warnings.join('\n')}`,
 
     private scheduleDockContextViewCenter(viewName?: string): void {
         if (!viewName || viewName === KeyTablesComponent.componentTypeName) {
+            return;
+        }
+        // Explorer handles pane resizing itself. Re-centering it for a docked
+        // color table would change chain positions during a styling change.
+        if (viewName === 'Transmission Chain Explorer') {
             return;
         }
 
@@ -6593,6 +7367,7 @@ ${warnings.join('\n')}`,
             this.thresholdSweepSampleCount = 0;
             this.thresholdStabilityCurrent = null;
             this.thresholdScoreRecommendation = null;
+            this.thresholdScoreRecommendationNote = '';
             this.thresholdStabilityRegions = [];
             this.thresholdStabilityMessage = '';
             if (markForCheck) {
@@ -6608,12 +7383,26 @@ ${warnings.join('\n')}`,
         this.thresholdSweepMetricLabel = metric;
         this.thresholdSweepSampleCount = summary.thresholds.length;
         this.thresholdStabilityCurrent = this.getThresholdSweepSnapshotAtThreshold(summary, threshold);
-        this.thresholdScoreRecommendation = summary.recommendedIndex >= 0
-            ? this.getThresholdSweepSnapshotAtThreshold(
-                summary,
-                summary.thresholds[summary.recommendedIndex]
-            )
-            : null;
+        if (this.componentStructureThresholdRecommendationEnabled) {
+            const smartLaunchRecommendation = this.commonService.session.meta?.smartLaunchRecommendation;
+            const constrainedIndex = smartLaunchRecommendation?.generation === this.commonService.getDataLoadGeneration()
+                && smartLaunchRecommendation?.metric === metric
+                ? summary.thresholds.indexOf(smartLaunchRecommendation.threshold)
+                : -1;
+            const recommendationIndex = constrainedIndex >= 0 ? constrainedIndex : summary.recommendedIndex;
+            this.thresholdScoreRecommendationNote = constrainedIndex >= 0
+                ? `Highest composite score within the ${Number(smartLaunchRecommendation.hardLimit).toLocaleString()}-link browser limit. The overall score leader exceeds that limit.`
+                : '';
+            this.thresholdScoreRecommendation = recommendationIndex >= 0
+                ? this.getThresholdSweepSnapshotAtThreshold(
+                    summary,
+                    summary.thresholds[recommendationIndex]
+                )
+                : null;
+        } else {
+            this.thresholdScoreRecommendation = null;
+            this.thresholdScoreRecommendationNote = '';
+        }
         this.thresholdStabilityRegions = this.buildThresholdStabilityRegions(summary, threshold);
 
         if (summary.thresholds.length === 0) {
@@ -6637,7 +7426,7 @@ ${warnings.join('\n')}`,
     }
 
     applyThresholdScoreRecommendation(): void {
-        if (!this.thresholdScoreRecommendation) {
+        if (!this.componentStructureThresholdRecommendationEnabled || !this.thresholdScoreRecommendation) {
             return;
         }
 

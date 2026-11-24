@@ -18,6 +18,13 @@ type WinWithCy = Window & {
   cytoscapeInstance?: any;
 };
 
+type ViewportBoundingBox = {
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+};
+
 const normalizeColor = (value: string): string => String(value || '').replace(/\s+/g, '').toLowerCase();
 
 const hexToRgbString = (hex: string): string => {
@@ -40,12 +47,22 @@ const normalizeLogicalLinkId = (value: string): string => String(value || '').re
 const clickVisiblePrimeOption = (label: string): void => {
   cy.get('.p-select-overlay:visible', { timeout: 15000 })
     .last()
-    .contains('.p-select-option', new RegExp(`^${escapeRegExp(label)}$`))
-    .click({ force: true });
+    .should('be.visible')
+    .within(() => {
+      cy.contains(
+        'li[role="option"], .p-select-option',
+        new RegExp(`^\\s*${escapeRegExp(label)}\\s*$`),
+        { timeout: 15000 },
+      ).click({ force: true });
+    });
+  cy.get('body').find('.p-select-overlay:visible').should('have.length', 0);
 };
 
 const selectPrimeOption = (selector: string, label: string): void => {
-  cy.get(selector).click({ force: true });
+  cy.get(selector, { timeout: 15000 })
+    .scrollIntoView()
+    .should('be.visible')
+    .click({ force: true });
   clickVisiblePrimeOption(label);
 };
 
@@ -189,6 +206,7 @@ describe('Journey Flow - 2D uploaded timeline controls', () => {
 
   it('keeps 2D timeline play/pause and manual slider checkpoints aligned on uploaded data', () => {
     let initialTime = 0;
+    let completeTimelineBounds: ViewportBoundingBox | null = null;
 
     const oracleSteps: OracleStep[] = [
       {
@@ -213,7 +231,31 @@ describe('Journey Flow - 2D uploaded timeline controls', () => {
     launchProfileToTwoD(profile);
     assertAfterLaunchCounts(profile);
 
+    cy.window().then((win: unknown) => {
+      const cyInstance = (win as WinWithCy).cytoscapeInstance;
+      expect(cyInstance, 'cytoscapeInstance').to.exist;
+      const boundingBox = cyInstance.nodes().boundingBox();
+      completeTimelineBounds = {
+        x1: boundingBox.x1,
+        y1: boundingBox.y1,
+        x2: boundingBox.x2,
+        y2: boundingBox.y2,
+      };
+    });
+
     setTimelineField(timeline.field);
+    waitForTwoDRenderIdle();
+
+    cy.window().should((win: unknown) => {
+      expect(completeTimelineBounds, 'complete timeline layout bounds').to.exist;
+      const viewport = (win as WinWithCy).cytoscapeInstance.extent();
+      const bounds = completeTimelineBounds!;
+
+      expect(viewport.x1, 'timeline viewport includes the complete layout left edge').to.be.at.most(bounds.x1);
+      expect(viewport.y1, 'timeline viewport includes the complete layout top edge').to.be.at.most(bounds.y1);
+      expect(viewport.x2, 'timeline viewport includes the complete layout right edge').to.be.at.least(bounds.x2);
+      expect(viewport.y2, 'timeline viewport includes the complete layout bottom edge').to.be.at.least(bounds.y2);
+    });
 
     getOracleSnapshot('oracleResult', 'timeline-enabled').then((snapshot) => {
       assertNetworkMatchesOracleSnapshot(snapshot);
@@ -278,6 +320,7 @@ describe('Journey Flow - 2D uploaded timeline controls', () => {
     openGlobalStylingTab();
     selectPrimeOption('#node-color-variable', 'Cluster');
     cy.window().its('commonService.session.style.widgets.node-color-variable').should('equal', 'cluster');
+    selectPrimeOption('#node-color-scale-mode', 'Categorical');
 
     cy.window().then((win: unknown) => {
       const cyInstance = (win as WinWithCy).cytoscapeInstance;
@@ -329,11 +372,7 @@ describe('Journey Flow - 2D uploaded timeline controls', () => {
       expect(targetNodeId, 'captured recolored 2D node id').not.to.equal('');
     });
 
-    cy.contains('#global-settings-modal .nav-link', 'Timeline').click({ force: true });
-    cy.get('#global-settings-modal #timeline-config').should('exist');
-    cy.get('#node-timeline-variable').click({ force: true });
-    clickVisiblePrimeOption('None');
-    cy.closeGlobalSettings();
+    setTimelineField('None');
 
     cy.window()
       .its('commonService.session.style.widgets')
@@ -374,6 +413,7 @@ describe('Journey Flow - 2D uploaded timeline controls', () => {
     openGlobalStylingTab();
     selectPrimeOption('#link-tooltip-variable', 'Cluster');
     cy.window().its('commonService.session.style.widgets.link-color-variable').should('equal', 'cluster');
+    selectPrimeOption('#link-color-scale-mode', 'Categorical');
 
     cy.get('#key-tables-link-table tr', { timeout: 15000 })
       .then(($rows) => {
@@ -422,11 +462,7 @@ describe('Journey Flow - 2D uploaded timeline controls', () => {
       expect(targetLinkId, 'captured recolored 2D link id').not.to.equal('');
     });
 
-    cy.contains('#global-settings-modal .nav-link', 'Timeline').click({ force: true });
-    cy.get('#global-settings-modal #timeline-config').should('exist');
-    cy.get('#node-timeline-variable').click({ force: true });
-    clickVisiblePrimeOption('None');
-    cy.closeGlobalSettings();
+    setTimelineField('None');
 
     cy.window()
       .its('commonService.session.style.widgets')
