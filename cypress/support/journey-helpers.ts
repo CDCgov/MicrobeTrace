@@ -739,7 +739,9 @@ export function assertTwoDNetworkReady(timeout = 30000): void {
 }
 
 export function assertTransmissionChainReady(timeout = 30000): void {
-  cy.get('#transmission-chain-cy', { timeout }).should('be.visible');
+  cy.get('#transmission-chain-cy, .secondary-chart-canvas, .transmission-chain-empty-charts', { timeout }).should($canvases => {
+    expect(Array.from($canvases).some(canvas => Cypress.dom.isVisible(canvas)), 'an Explorer chart or empty state is visible').to.equal(true);
+  });
   cy.window({ timeout })
     .its('commonService.visuals.transmissionChain.cy')
     .should('exist');

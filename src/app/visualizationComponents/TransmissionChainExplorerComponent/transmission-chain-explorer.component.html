@@ -23,7 +23,10 @@
 
 </div>
 
-    <div #exportContainer class="cytoscape-container transmission-chain-container"
+<div #chartStack class="transmission-chain-chart-stack" [style.grid-template-rows]="chartGridRows">
+  <section class="transmission-chain-chart" [attr.data-chart-kind]="primaryChart.kind" [style.order]="primaryChart.order" [hidden]="visibleChartCount === 0">
+    <h2 class="transmission-chain-chart-title" [title]="chartTitle(primaryChart.kind)">{{ chartTitle(primaryChart.kind) }}</h2>
+    <div #exportContainer class="cytoscape-container transmission-chain-container transmission-chain-chart-body"
       [style.background-color]="widgets['background-color'] || '#ffffff'" style="position: relative;">
       <svg #timelineGridOverlay class="timeline-grid-overlay hidden" aria-hidden="true"></svg>
 
@@ -37,6 +40,21 @@
 
       <div id="transmission-chain-watermark" class="watermark"></div>
     </div>
+  </section>
+  @for (chart of secondaryCharts; track chart.kind) {
+    <section class="transmission-chain-chart" [attr.data-chart-kind]="chart.kind" [style.order]="chart.order">
+      <h2 class="transmission-chain-chart-title" [title]="chartTitle(chart.kind)">{{ chartTitle(chart.kind) }}</h2>
+      <div class="cytoscape-container transmission-chain-container transmission-chain-chart-body" [style.background-color]="widgets['background-color'] || '#ffffff'">
+        <svg class="timeline-grid-overlay hidden" aria-hidden="true"></svg>
+        <div #secondaryChartCanvas [attr.data-chart-kind]="chart.kind" [id]="'transmission-chain-' + chart.kind + '-cy'" class="cytoscape-viewport secondary-chart-canvas" tabindex="0" role="application" [attr.aria-label]="chart.label + ' transmission chain'" (keydown)="onSecondaryChartKeydown(chart.kind, $event)"></div>
+        <svg class="timeline-axis-overlay hidden" aria-hidden="true"></svg>
+      </div>
+    </section>
+  }
+  @if (visibleChartCount === 0) {
+    <p class="transmission-chain-empty-charts">All charts are hidden. Show a chart in Layout settings to display the transmission chains.</p>
+  }
+</div>
     <div id="transmission-chain-network-renderer-keyboard-instructions" class="sr-only">
       Use arrow keys, Home, or End to move through nodes. Press Enter or Space to toggle selection. Press Escape to clear selection.
     </div>
@@ -69,49 +87,67 @@
         @if (viewActive) {
           <p-dialog id="transmission-chain-settings-pane" data-testid="transmission-chain-settings-dialog"
             [(visible)]="settingsDialog.isVisible"
+            (onShow)="onSettingsDialogShow()"
             [header]="settingsDialogHeader" [style]="settingsDialogStyle" [contentStyle]="settingsDialogContentStyle" appendTo="body"
             >
             <tabset class="tab-container tabbable-line">
 
-                <tab heading="{{'Layout' | localize}}" [tabOrder]="0" [active]="true" customClass="m-tabs__item">
+                <tab #layoutSettingsTab="tab" heading="{{'Layout' | localize}}" [tabOrder]="0" [active]="true" customClass="m-tabs__item">
                   <div class="form-group row" title="Choose the node date field used to place nodes along the timeline layout.">
-                    <div class="col-3"><label for="transmission-chain-date-field">Date Field</label></div>
-                    <div class="col-9">
+                    <div class="col-4"><label for="transmission-chain-date-field">Date Field</label></div>
+                    <div class="col-8">
                       <p-select id="transmission-chain-date-field" [options]="FieldList" appendTo="body" class="width-percent-100" [(ngModel)]="SelectedNetworkTimelineDateFieldVariable" (ngModelChange)="onNetworkTimelineDateFieldChange($event)"></p-select>
                     </div>
                   </div>
+                  <div class="form-group row" title="Hide nodes without a valid date, or show them in a No date column at the start or end of the timeline.">
+                    <div class="col-4"><label for="transmission-chain-undated-position">Nodes without dates</label></div>
+                    <div class="col-8">
+                      <p-select #undatedPositionSelect id="transmission-chain-undated-position" [options]="TransmissionChainUndatedPositionOptions" appendTo="body" class="width-percent-100" [(ngModel)]="widgets['transmission-chain-undated-position']" (ngModelChange)="onTransmissionChainUndatedPositionChange($event)"></p-select>
+                    </div>
+                  </div>
+                  <div class="transmission-chain-chart-settings" aria-label="Charts">
+                    <p class="transmission-chain-chart-help">Charts share node positions and a date scale. Highlighted neighbors follow the links shown in each chart.</p>
+                    @for (chart of chartDefinitions; track chart.kind) {
+                      <section class="transmission-chain-chart-setting" [attr.data-chart-settings]="chart.kind">
+                        <label class="transmission-chain-chart-toggle">
+                          <input type="checkbox" [id]="'transmission-chain-show-' + chart.kind" [(ngModel)]="widgets.charts[chart.kind].visible" (ngModelChange)="onChartSettingsChange()">
+                          <span>Show {{ chart.label }}</span>
+                        </label>
+                        @if (widgets.charts[chart.kind].visible) {
+                          <div class="transmission-chain-chart-categories" role="group" [attr.aria-label]="chart.label + ' evidence'">
+                            @for (category of linkCategoryOptions; track category.value) {
+                              <label><input type="checkbox" [attr.data-link-category]="category.value" [checked]="widgets.charts[chart.kind].categories.includes(category.value)" (change)="onChartCategoryChange(chart.kind, category.value, $event)"> {{ category.label }}</label>
+                            }
+                          </div>
+                          <p class="transmission-chain-chart-help">Contact tracing and genetic distance keep their part of shared links. Duo-links adds both kinds of evidence for shared pairs.</p>
+                          <div [id]="chart.kind === 'first' ? 'transmission-chain-link-origins' : 'transmission-chain-' + chart.kind + '-origins'">
+                            <div class="transmission-chain-link-origin-actions">
+                              <span class="transmission-chain-link-origin-summary">Origins</span>
+                              <button type="button" class="btn btn-sm btn-outline-primary" (click)="selectChartOrigins(chart.kind, true)">Select All</button>
+                              <button type="button" class="btn btn-sm btn-outline-secondary" (click)="selectChartOrigins(chart.kind, false)">Clear</button>
+                            </div>
+                            <div class="transmission-chain-link-origin-list" role="group" [attr.aria-label]="chart.label + ' origins'">
+                              @for (option of TransmissionChainLinkOriginOptions; track option.value) {
+                                <label class="transmission-chain-link-origin-option" [title]="option.label">
+                                  <input type="checkbox" [checked]="widgets.charts[chart.kind].origins?.includes(option.value)" (change)="onChartOriginChange(chart.kind, option.value, $event)">
+                                  <span>{{ option.label }}</span>
+                                </label>
+                              } @empty { <div class="transmission-chain-link-origin-empty">No matching origins available</div> }
+                            </div>
+                          </div>
+                        }
+                      </section>
+                    }
+                  </div>
                   <div class="form-group row" title="Choose a node field, such as Facility, to create labeled vertical bands. Select None to retain automatic cluster and connected-component grouping.">
-                    <div class="col-3"><label for="transmission-chain-y-axis-field">Y-Axis Field</label></div>
-                    <div class="col-9">
+                    <div class="col-4"><label for="transmission-chain-y-axis-field">Y-Axis Field</label></div>
+                    <div class="col-8">
                       <p-select id="transmission-chain-y-axis-field" [options]="FieldList" appendTo="body" class="width-percent-100" [(ngModel)]="SelectedTransmissionChainYAxisFieldVariable" (ngModelChange)="onTransmissionChainYAxisFieldChange($event)"></p-select>
                     </div>
                   </div>
-                  <div class="form-group row" title="Choose which link lists are used to render and arrange the transmission chain.">
-                    <div class="col-3"><label for="transmission-chain-link-origins">Link Lists</label></div>
-                    <div class="col-9" id="transmission-chain-link-origins">
-                      <div class="transmission-chain-link-origin-actions">
-                        <button type="button" class="btn btn-sm btn-outline-primary" (click)="selectAllTransmissionChainLinkOrigins()">Select All</button>
-                        <button type="button" class="btn btn-sm btn-outline-secondary" (click)="clearTransmissionChainLinkOrigins()">Clear</button>
-                        <span class="transmission-chain-link-origin-summary">{{ getTransmissionChainLinkOriginSelectionSummary() }}</span>
-                      </div>
-                      <div class="transmission-chain-link-origin-list" role="group" aria-label="Link Lists">
-                        @for (option of TransmissionChainLinkOriginOptions; track option.value) {
-                          <label class="transmission-chain-link-origin-option" [title]="option.label">
-                            <input
-                              type="checkbox"
-                              [checked]="isTransmissionChainLinkOriginSelected(option.value)"
-                              (change)="onTransmissionChainLinkOriginCheckboxChange(option.value, $event)">
-                            <span>{{ option.label }}</span>
-                          </label>
-                        } @empty {
-                          <div class="transmission-chain-link-origin-empty">No link lists available</div>
-                        }
-                      </div>
-                    </div>
-                  </div>
                   <div class="form-group row" title="Set the font size for both axis titles, date labels, and Y-axis category labels.">
-                    <div class="col-3"><label for="transmission-chain-axis-label-size">Axis Label Size</label></div>
-                    <div class="col-7">
+                    <div class="col-4"><label for="transmission-chain-axis-label-size">Axis Label Size</label></div>
+                    <div class="col-6">
                       <input type="range" class="custom-range" id="transmission-chain-axis-label-size" min="10" max="32" step="2" [(ngModel)]="widgets['transmission-chain-axis-label-size']" (ngModelChange)="onTransmissionChainAxisLabelSizeChange($event)">
                     </div>
                     <div class="col-2">{{ widgets['transmission-chain-axis-label-size'] }}px</div>
@@ -314,6 +350,23 @@
                 <p-select id="transmission-chain-line-style" [options]="TransmissionChainLineStyleOptions" appendTo="body" class="width-percent-100" [(ngModel)]="SelectedTransmissionChainLineStyleVariable" (ngModelChange)="onTransmissionChainLineStyleChange($event)"></p-select>
               </div>
             </div>
+            @if (SelectedTransmissionChainLineStyleVariable === 'Stepped') {
+              <div class="form-group row" title="Overlap shared stepped paths at a single width, or place links side by side so paths with more links appear thicker.">
+                <div class="col-3"><label for="transmission-chain-link-placement">Shared Paths</label></div>
+                <div class="col-9">
+                  <p-select id="transmission-chain-link-placement" [options]="TransmissionChainLinkPlacementOptions" appendTo="body" class="width-percent-100" [(ngModel)]="widgets['transmission-chain-link-placement']" (ngModelChange)="onTransmissionChainLinkPlacementChange($event)"></p-select>
+                </div>
+              </div>
+              @if (widgets['transmission-chain-link-placement'] === 'Adjacent') {
+                <div class="form-group row" title="Space between adjacent parallel paths. Crossings are allowed.">
+                  <div class="col-3"><label for="transmission-chain-link-gap">Parallel Gap</label></div>
+                  <div class="col-7">
+                    <input type="range" class="custom-range" id="transmission-chain-link-gap" min="0" max="12" step="1" [(ngModel)]="widgets['transmission-chain-link-gap']" (ngModelChange)="onTransmissionChainLinkGapChange($event)">
+                  </div>
+                  <div class="col-2">{{ widgets['transmission-chain-link-gap'] }}</div>
+                </div>
+              }
+            }
 
         </div>
       </p-accordion-content>
@@ -337,7 +390,7 @@
     @if (SelectedNetworkTimelineDateFieldVariable === 'None') {
       <span class="text-surface-500 dark:text-surface-400 block mb-8">Select a Date Field to identify nodes that cannot be placed on the timeline.</span>
     } @else if (nodesWithoutTimelineDate.length === 0) {
-      <span class="text-surface-500 dark:text-surface-400 block mb-8">All visible nodes contain valid {{ SelectedNetworkTimelineDateFieldVariable }} data.</span>
+      <span class="text-surface-500 dark:text-surface-400 block mb-8">No nodes are currently excluded for missing {{ SelectedNetworkTimelineDateFieldVariable }} data.</span>
     } @else {
       <span class="text-surface-500 dark:text-surface-400 block mb-8">The following nodes don't contain valid {{ SelectedNetworkTimelineDateFieldVariable }} data and were omitted from Transmission Chain Explorer:
         <ol>
@@ -346,6 +399,9 @@
           }
         </ol>
       </span>
+      <p class="transmission-chain-excluded-settings-hint">To display nodes without dates, update the setting.
+        <button type="button" class="transmission-chain-settings-link" data-testid="transmission-chain-undated-settings-link" (click)="openUndatedNodeSettings()">Open setting</button>
+      </p>
     }
   </p-dialog>
 }
@@ -353,10 +409,79 @@
 </div>
 
 <div id="transmission-chain-context-menu" class="dropdown-menu" style="display: none; opacity: 0; z-index: -1;">
+  <button type="button" id="transmission-chain-zoom-to-node" class="dropdown-item" (click)="zoomToContextNode()">Zoom to Selected Node</button>
+  <button type="button" id="transmission-chain-explain-connections" class="dropdown-item" (click)="explainContextNodeConnections()">Explain Connections</button>
   <button type="button" id="transmission-chain-copyID" class="dropdown-item" (click)="copyID()">Copy ID</button>
   <button type="button" id="transmission-chain-copySeq" class="dropdown-item" (click)="copySeq()" disabled>Copy Sequence</button>
   <button type="button" id="transmission-chain-viewAttributes" class="dropdown-item" (click)="viewSelectedNodeAttributes()">View Attributes</button>
 </div>
+
+@if (viewActive) {
+  <p-dialog id="transmission-chain-connections-dialog" [(visible)]="showConnectionExplanation"
+    [header]="'Connections for ' + explainedNodeLabel" [modal]="true" [draggable]="true" [resizable]="false"
+    [style]="{width: '560px', 'max-width': 'calc(100vw - 2rem)', 'max-height': '75vh', 'border-radius': '0', overflow: 'hidden'}"
+    [contentStyle]="{'max-height': '55vh', overflow: 'auto'}" appendTo="body" (onHide)="closeConnectionExplanation()">
+    <div class="connection-explanation">
+      <p class="connection-total" aria-live="polite">{{ connectionRows.length }} directly connected {{ connectionRows.length === 1 ? 'node' : 'nodes' }}</p>
+      <div class="connection-summary" aria-label="Connection evidence counts">
+        <div class="connection-count contact" data-evidence-count="contact"><strong>{{ connectionCounts.contact }}</strong><span>Contact only</span></div>
+        <div class="connection-count genetic" data-evidence-count="genetic"><strong>{{ connectionCounts.genetic }}</strong><span>Genetic only</span></div>
+        <div class="connection-count duo" data-evidence-count="duo"><strong>{{ connectionCounts.duo }}</strong><span>{{ connectionCounts.duo === 1 ? 'Duo-link' : 'Duo-links' }}</span></div>
+      </div>
+      <label class="connection-hidden-option" for="transmission-chain-include-hidden-connections">
+        <input id="transmission-chain-include-hidden-connections" type="checkbox" [(ngModel)]="includeHiddenConnections" (ngModelChange)="updateConnectionVisibility()" />
+        <span>Include connections hidden by chart settings</span>
+      </label>
+      <div class="connection-table-wrapper">
+        <table class="connection-table" aria-label="Direct connections">
+          <thead><tr><th scope="col">Connected node</th><th scope="col">Evidence</th><th scope="col">Sources</th><th scope="col"><span class="sr-only">Details</span></th></tr></thead>
+          <tbody>
+            @for (row of connectionRows; track row.nodeId; let rowIndex = $index) {
+              <tr [attr.data-connection-node]="row.nodeId">
+                <th scope="row">{{ row.nodeLabel }} @if (!row.visible) {<span class="connection-not-shown">Not shown</span>}</th>
+                <td><span class="connection-evidence" [class.contact]="row.category === 'contact'" [class.genetic]="row.category === 'genetic'" [class.duo]="row.category === 'duo'">{{ connectionEvidenceLabels[row.category] }}</span></td>
+                <td class="connection-source-summary">{{ row.origins.length === 1 ? row.origins[0] : row.origins.length ? row.origins.length + ' sources' : 'Source not recorded' }}</td>
+                <td><button type="button" class="connection-disclosure" [attr.aria-label]="(expandedConnectionId === row.nodeId ? 'Hide' : 'Show') + ' connection details for ' + row.nodeLabel"
+                  [attr.aria-expanded]="expandedConnectionId === row.nodeId" [attr.aria-controls]="'connection-details-' + rowIndex" (click)="toggleConnectionDetails(row.nodeId)">
+                  {{ expandedConnectionId === row.nodeId ? 'Hide' : 'Details' }}
+                </button></td>
+              </tr>
+              @if (expandedConnectionId === row.nodeId) {
+                <tr class="connection-details-row"><td colspan="4">
+                  <section #connectionDetailsPanel class="connection-details" [id]="'connection-details-' + rowIndex" [attr.aria-label]="'Connection to ' + row.nodeLabel">
+                    <h3>Why {{ explainedNodeLabel }} and {{ row.nodeLabel }} are connected</h3>
+                    <p>{{ row.category === 'duo' ? 'This pair has contact-tracing and genetic evidence.' : row.category === 'contact' ? 'This pair has contact-tracing evidence.' : 'This pair has genetic evidence.' }}</p>
+                    <div class="connection-evidence-sources">
+                      @if (row.contactOrigins.length) {
+                        <section><h4>Contact tracing</h4><ul>@for (origin of row.contactOrigins; track origin) {<li>{{ origin }}</li>}</ul></section>
+                      }
+                      @if (row.geneticOrigins.length) {
+                        <section><h4>Genetic distance</h4><ul>@for (origin of row.geneticOrigins; track origin) {<li>{{ origin }}</li>}</ul>
+                          <p><strong>Recorded genetic {{ row.distances.length > 1 ? 'distances' : 'distance' }}:</strong> {{ row.distances.length ? row.distances.join(', ') : 'Not available' }}</p>
+                        </section>
+                      }
+                    </div>
+                    <h4>What each chart displays</h4>
+                    <ul class="connection-chart-displays">
+                      @for (chart of row.charts; track chart.kind) {
+                        <li [attr.data-connection-chart]="chart.kind"><strong>{{ chart.label }} — {{ chart.title }}</strong><span>{{ chart.evidence }}. {{ chart.explanation }}</span></li>
+                      }
+                    </ul>
+                  </section>
+                </td></tr>
+              }
+            } @empty {
+              <tr><td colspan="4" class="connection-empty" aria-live="polite">{{ includeHiddenConnections ? 'No directly connected nodes in the current filtered data.' : 'No connections are shown in the visible charts. Include connections hidden by chart settings to inspect other evidence.' }}</td></tr>
+            }
+          </tbody>
+        </table>
+      </div>
+      <p class="connection-help">Details show sources, genetic distances, and chart visibility.</p>
+      <p class="connection-scope">Global filters and date exclusions apply.</p>
+    </div>
+    <ng-template #footer><button type="button" class="btn btn-sm btn-outline-secondary" (click)="closeConnectionExplanation()">Close</button></ng-template>
+  </p-dialog>
+}
 
 <p-dialog id="transmission-chain-network-attribute-table-wrapper" [(visible)]="ShowNetworkAttributes" header="Node Attributes" [style]="{'width': '40vw', 'max-height': '60vw'}" >
   <div class="col-12" style="width:100%;">

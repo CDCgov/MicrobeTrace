@@ -57,6 +57,7 @@ describe('Transmission Chain Explorer neighbor hover', () => {
   beforeEach(() => {
     visitAppAndAcceptEula({ skipDemoSession: false, dismissWelcomeOverlay: true });
     goToTransmissionChainView();
+    cy.get('#transmission-chain-show-second').uncheck({ force: true });
     cy.get('#transmission-chain-date-field').click({ force: true });
     cy.get('.p-select-overlay:visible').last().find('.p-select-option')
       .filter((_index, option) => String(option.textContent || '').trim() === 'Date of symptom onset Date')
