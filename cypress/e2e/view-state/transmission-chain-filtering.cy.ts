@@ -79,6 +79,9 @@ describe('Transmission Chain Explorer global filtering and styling', () => {
     cy.window().its('commonService.visuals.transmissionChain.widgets.transmission-chain-date-field').should('equal', 'Collection_Date');
     selectOption('#transmission-chain-y-axis-field', 'Cluster');
     cy.window().its('commonService.visuals.transmissionChain.widgets.transmission-chain-y-axis-field').should('equal', 'cluster');
+    cy.contains('#transmission-chain-link-origins button', 'Select All').click({ force: true });
+    cy.get('[data-link-category="genetic"]').check({ force: true });
+    cy.get('#transmission-chain-show-second').uncheck({ force: true });
     cy.closeSettingsPane('Transmission Chain Explorer Settings');
     graph().should(core => expect(nodes(core).length).to.equal(30));
     graph().should(expectFit);

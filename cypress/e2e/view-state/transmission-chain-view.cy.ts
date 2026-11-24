@@ -281,6 +281,9 @@ describe('Transmission Chain Explorer', () => {
     visitAppAndAcceptEula({ skipDemoSession: false, dismissWelcomeOverlay: true });
     goToTransmissionChainView();
     openSettings();
+    cy.contains('#transmission-chain-link-origins button', 'Select All').click({ force: true });
+    cy.get('[data-link-category="genetic"]').check({ force: true });
+    cy.get('#transmission-chain-show-second').uncheck({ force: true });
   });
 
   it('opens as a dedicated view with transmission chain settings', () => {
@@ -1127,6 +1130,9 @@ describe('Transmission Chain example fixture layout', () => {
     launchAndWaitForProcessing(60000);
     goToTransmissionChainView();
     openSettings();
+    cy.contains('#transmission-chain-link-origins button', 'Select All').click({ force: true });
+    cy.get('[data-link-category="genetic"]').check({ force: true });
+    cy.get('#transmission-chain-show-second').uncheck({ force: true });
   });
 
   it('renders display clusters as separated source-stem chains', () => {
