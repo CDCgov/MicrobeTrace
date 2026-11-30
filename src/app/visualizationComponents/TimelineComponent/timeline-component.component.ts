@@ -24,8 +24,10 @@ interface ContinuousEpiColorBin {
 }
 
 type EpiCurveSeriesType = 'Bar' | 'Line';
-type EpiCurveAggregation = 'Count' | 'Sum' | 'Last' | 'Average';
+type EpiCurveAggregation = 'Count' | 'Sum' | 'Last' | 'Average' | 'Median';
 type EpiCurveAxis = 'Left' | 'Right';
+type EpiCurveAxisSetting = 'Automatic' | EpiCurveAxis;
+type EpiCurveAnnotation = { date: string; label: string; color: string };
 
 type EpiCurveStackSegment = {
   value: number;
@@ -38,6 +40,7 @@ type EpiCurveDataInclusionSummary = {
   plottedRecords: number;
   invalidDateRecords: number;
   invalidValueRecords: number;
+  negativeValueRecords: number;
 };
 
 type EpiCurveLegendItem = {
@@ -87,7 +90,18 @@ export class TimelineComponent extends BaseComponentDirective implements OnInit,
 
   graphTypes = ['Single Date Field', 'Multi: Side by Side', 'Multi: Overlay']
   seriesTypeOptions: EpiCurveSeriesType[] = ['Bar', 'Line'];
-  aggregationOptions: EpiCurveAggregation[] = ['Count', 'Sum', 'Last', 'Average'];
+  aggregationOptions: EpiCurveAggregation[] = ['Count', 'Sum', 'Last', 'Average', 'Median'];
+  readonly aggregationHelpText = 'Aggregation produces one value for each date bin. '
+    + 'Count counts records with a valid date. Sum adds the numeric values. '
+    + 'Last uses the value from the latest dated record with a valid numeric value. '
+    + 'Average calculates the arithmetic mean. Median sorts the values and takes the middle value, '
+    + 'or the mean of the two middle values when there is an even number. '
+    + 'Numeric aggregations use valid, nonnegative values; missing or nonnumeric values are ignored. '
+    + 'With Cumulative off, the aggregated value is plotted directly. '
+    + 'With Cumulative on, each bin\'s aggregated value is added to the running total, and that total is plotted. '
+    + 'Leave Cumulative off when the source values already contain cumulative totals.';
+  axisOptions: EpiCurveAxisSetting[] = ['Automatic', 'Left', 'Right'];
+  readonly maxAnnotations = 20;
   seriesCumulativeOptions = [
     { label: 'Off (per bin)', value: false },
     { label: 'On (running total)', value: true },
@@ -144,6 +158,15 @@ export class TimelineComponent extends BaseComponentDirective implements OnInit,
   private svg;
   private readonly defaultEpiCurveFontFamily = 'Roboto, "Helvetica Neue", sans-serif';
   private epiCurveFontFamily = this.defaultEpiCurveFontFamily;
+  private textCanvas?: HTMLCanvasElement;
+  private annotationLayout: Array<{ annotation: EpiCurveAnnotation; x: number; left: number; top: number; lines: string[] }> = [];
+  private xTitleLines: string[] = [];
+  private leftTitleLines: string[] = [];
+  private rightTitleLines: string[] = [];
+  private chartTitleLines: string[] = [];
+  private footnoteLines: string[] = [];
+  private footnoteY = 0;
+  private legendStartY = 0;
   private margin = { top: 5, left: 45, right: 20, bottom: 50 };
   private width; // Default width, adjust as necessary
   private height; // Default height, adjust as necessary
@@ -226,11 +249,11 @@ export class TimelineComponent extends BaseComponentDirective implements OnInit,
             .map(node => node?.[d])
             .filter(value => !this.isMissingFieldValue(value));
 
-          if (populatedValues.length > 0 && populatedValues.every(value => this.parseEpiCurveDate(value) != null)) {
+          if (populatedValues.some(value => this.parseEpiCurveDate(value) != null)) {
             this.FieldList.push({ label, value: d });
           }
 
-          if (populatedValues.length > 0 && populatedValues.every(value => this.isEpiCurveNumericValue(value))) {
+          if (populatedValues.some(value => this.isEpiCurveNumericValue(value))) {
             this.ValueFieldList.push({ label, value: d });
           }
         }
@@ -293,7 +316,7 @@ export class TimelineComponent extends BaseComponentDirective implements OnInit,
   }
 
   private isEpiCurveNumericValue(value): boolean {
-    if (typeof value == 'boolean' || value instanceof Date || this.parseEpiCurveDate(value) != null) {
+    if (this.isMissingFieldValue(value) || typeof value == 'boolean' || value instanceof Date || this.parseEpiCurveDate(value) != null) {
       return false;
     }
 
@@ -363,6 +386,7 @@ export class TimelineComponent extends BaseComponentDirective implements OnInit,
     let plottedRecords = 0;
     let invalidDateRecords = 0;
     let invalidValueRecords = 0;
+    let negativeValueRecords = 0;
 
     nodes.forEach(node => {
       if (this.parseEpiCurveDate(node?.[dateField]) == null) {
@@ -370,9 +394,15 @@ export class TimelineComponent extends BaseComponentDirective implements OnInit,
         return;
       }
 
-      if (usesNumericValue && !this.isSeriesNumericValueUsable(node?.[valueField])) {
-        invalidValueRecords += 1;
-        return;
+      if (usesNumericValue) {
+        if (!this.isEpiCurveNumericValue(node?.[valueField])) {
+          invalidValueRecords += 1;
+          return;
+        }
+        if (Number(node[valueField]) < 0) {
+          negativeValueRecords += 1;
+          return;
+        }
       }
 
       plottedRecords += 1;
@@ -383,14 +413,12 @@ export class TimelineComponent extends BaseComponentDirective implements OnInit,
       plottedRecords,
       invalidDateRecords,
       invalidValueRecords,
+      negativeValueRecords,
     };
   }
 
   private isSeriesNumericValueUsable(value): boolean {
-    const normalizedValue = value == null ? '' : String(value).trim();
-    return normalizedValue != ''
-      && normalizedValue.toLowerCase() != 'null'
-      && Number.isFinite(Number(value));
+    return this.isEpiCurveNumericValue(value) && Number(value) >= 0;
   }
 
   ngOnInit() {
@@ -471,6 +499,10 @@ export class TimelineComponent extends BaseComponentDirective implements OnInit,
       legacyCumulative,
     ).map(value => Boolean(value));
 
+    this.widgets['epiCurve-series-skipMissing'] = this.normalizeSeriesSetting(
+      this.widgets['epiCurve-series-skipMissing'], false,
+    ).map(value => value === true);
+
     const savedSeriesLabels = Array.isArray(this.widgets['epiCurve-series-labels'])
       ? this.widgets['epiCurve-series-labels']
       : [];
@@ -513,6 +545,20 @@ export class TimelineComponent extends BaseComponentDirective implements OnInit,
       savedSeriesTypes[index] == 'Line' || savedSeriesTypes[index] == 'Bar'
         ? savedSeriesTypes[index]
         : defaultType);
+    this.widgets['epiCurve-series-axes'] = this.normalizeSeriesSetting(this.widgets['epiCurve-series-axes'], 'Automatic')
+      .map(value => this.axisOptions.includes(value) ? value : 'Automatic');
+    this.widgets['epiCurve-annotations'] = (Array.isArray(this.widgets['epiCurve-annotations'])
+      ? this.widgets['epiCurve-annotations'] : [])
+      .filter(value => value && typeof value == 'object')
+      .slice(0, this.maxAnnotations)
+      .map(value => ({ date: String(value.date || ''), label: String(value.label || '').slice(0, 160), color: /^#[\da-f]{6}$/i.test(value.color) ? value.color : '#63409b' }));
+    this.widgets['epiCurve-showAnnotations'] ??= true;
+    this.widgets['epiCurve-annotationSize'] = Math.min(24, Math.max(10, Number(this.widgets['epiCurve-annotationSize']) || 12));
+    ['epiCurve-chartTitle', 'epiCurve-footnote'].forEach(key => {
+      this.widgets[key] = typeof this.widgets[key] == 'string' ? this.widgets[key] : '';
+    });
+    this.labelSize = Math.min(28, Math.max(10, Number(this.widgets['epiCurve-labelSize']) || this.labelSize));
+    this.legendLabelSize = Math.min(28, Math.max(10, Number(this.widgets['epiCurve-legendLabelSize']) || this.legendLabelSize));
 
     // stackColorBy field
     if (this.widgets['epiCurve-stackColorBy'] == undefined) {
@@ -580,7 +626,7 @@ export class TimelineComponent extends BaseComponentDirective implements OnInit,
     return this.visibleSeriesIndexes.some(index => {
       const summary = this.seriesDataInclusionSummaries[index];
       return summary != null
-        && (summary.invalidDateRecords > 0 || summary.invalidValueRecords > 0);
+        && (summary.invalidDateRecords > 0 || summary.invalidValueRecords > 0 || summary.negativeValueRecords > 0);
     });
   }
 
@@ -610,7 +656,37 @@ export class TimelineComponent extends BaseComponentDirective implements OnInit,
   }
 
   getSeriesAxis(index: number): EpiCurveAxis {
-    return this.isDualAxisMulti() && this.getSeriesType(index) == 'Bar' ? 'Right' : 'Left';
+    if (this.selectedGraphType == 'Single Date Field') return 'Left';
+    const setting = this.widgets['epiCurve-series-axes']?.[index];
+    if (setting == 'Left' || setting == 'Right') return setting;
+    const types = this.visibleSeriesIndexes.filter(i => this.isSeriesConfigurationValid(i)).map(i => this.getSeriesType(i));
+    return types.includes('Bar') && types.includes('Line') && this.getSeriesType(index) == 'Bar' ? 'Right' : 'Left';
+  }
+
+  onSeriesAxisChange(): void { this.refresh(); }
+
+  get annotations(): EpiCurveAnnotation[] { return this.widgets['epiCurve-annotations']; }
+
+  addAnnotation(): void {
+    if (this.annotations.length < this.maxAnnotations) {
+      this.annotations.push({ date: '', label: '', color: '#63409b' });
+    }
+  }
+
+  removeAnnotation(index: number): void {
+    this.annotations.splice(index, 1);
+    this.refresh();
+  }
+
+  onAnnotationChange(): void { this.refresh(); }
+
+  getAnnotationValidationMessage(annotation: EpiCurveAnnotation): string {
+    const date = this.parseEpiCurveDate(annotation.date);
+    if (!date || !annotation.label.trim()) return 'Enter a valid date and a label to show this annotation.';
+    if (this.timeDomainStart && this.timeDomainEnd && (date.valueOf() < +this.timeDomainStart || date.valueOf() > +this.timeDomainEnd)) {
+      return 'This date is outside the plotted date range.';
+    }
+    return '';
   }
 
   getOverlayStackBarIndex(): number | null {
@@ -645,10 +721,10 @@ export class TimelineComponent extends BaseComponentDirective implements OnInit,
     }
 
     if (!this.isOverlayStackEligible()) {
-      return 'Stack colors require the bar series to use Count or Sum. Last and Average remain unstacked.';
+      return 'Stack colors require the bar series to use Count or Sum. Last, Average, and Median remain unstacked.';
     }
 
-    return 'The bar is stacked by category. Any line series remain overlaid on the left axis.';
+    return 'The bar is stacked by category. Each series uses its selected axis.';
   }
 
   getSeriesAggregation(index: number): EpiCurveAggregation {
@@ -663,10 +739,22 @@ export class TimelineComponent extends BaseComponentDirective implements OnInit,
     return Boolean(this.widgets['epiCurve-series-cumulative']?.[index]);
   }
 
+  getSeriesSkipMissing(index: number): boolean {
+    return this.getSeriesAggregation(index) != 'Count'
+      && this.widgets['epiCurve-series-skipMissing']?.[index] === true;
+  }
+
+  setSeriesSkipMissing(index: number, enabled: boolean): void {
+    this.widgets['epiCurve-series-skipMissing'][index] = enabled;
+    this.refresh();
+  }
+
   getDefaultSeriesLabel(index: number): string {
     const valueField = this.widgets['epiCurve-value-fields']?.[index];
-    if (this.getSeriesAggregation(index) != 'Count' && valueField && valueField != 'None') {
-      return this.getTooltipLabel(valueField);
+    const aggregation = this.getSeriesAggregation(index);
+    if (aggregation != 'Count' && valueField && valueField != 'None') {
+      const aggregationLabel = aggregation == 'Average' ? 'Ave.' : aggregation;
+      return `${this.getTooltipLabel(valueField)} (${aggregationLabel})`;
     }
 
     const dateField = this.widgets['epiCurve-date-fields']?.[index];
@@ -729,7 +817,9 @@ export class TimelineComponent extends BaseComponentDirective implements OnInit,
     this.widgets['epiCurve-series-labels'][index] = '';
     this.widgets['epiCurve-series-aggregations'][index] = 'Count';
     this.widgets['epiCurve-series-cumulative'][index] = false;
+    this.widgets['epiCurve-series-skipMissing'][index] = false;
     this.widgets['epiCurve-series-types'][index] = 'Bar';
+    this.widgets['epiCurve-series-axes'][index] = 'Automatic';
     this.widgets['epiCurve-lineStyles'][index] = 'Solid';
     this.widgets['epiCurve-colors'][index] = this.defaultSeriesColors[index];
     this.seriesCount += 1;
@@ -749,7 +839,9 @@ export class TimelineComponent extends BaseComponentDirective implements OnInit,
       'epiCurve-series-labels': '',
       'epiCurve-series-aggregations': 'Count',
       'epiCurve-series-cumulative': false,
+      'epiCurve-series-skipMissing': false,
       'epiCurve-series-types': 'Bar',
+      'epiCurve-series-axes': 'Automatic',
       'epiCurve-lineStyles': 'Solid',
     };
     Object.entries(defaults).forEach(([widgetName, defaultValue]) => {
@@ -824,11 +916,6 @@ public refresh(): void {
     return;
   }
 
-  this.updateSizes();
-  if (this.height < 0) {
-    return;
-  }
-
   const field = this.SelectedDateFieldVariable;
   let times = this.getTimes([field]);
 
@@ -837,6 +924,8 @@ public refresh(): void {
   if (binInterval == 0) {
     return;
   }
+
+  this.updateSizes();
 
   this.x = d3.scaleTime().domain([this.timeDomainStart, this.timeDomainEnd]).rangeRound([0, this.width]);
   this.y = d3.scaleLinear().range([this.height, 0]);
@@ -855,7 +944,7 @@ public refresh(): void {
     .classed("epiCurve-epi-curve", true)
     .attr("transform", `translate(${this.margin.left}, ${this.margin.top})`);
 
-  let bins = this.histogram(this.vnodes);
+  let bins = this.histogram(this.vnodes.filter(node => node[field] instanceof Date));
   
   let colorVariable = this.commonService.session.style.widgets['node-color-variable'];
   let nodeColorKeys;
@@ -1000,10 +1089,12 @@ private refreshMulti(): void {
     if (lineSeriesIndexes.length > 0) {
       overlayLegendSections.push({
         id: 'lines',
-        title: `Lines (${this.getSeriesAxis(fieldIndexes[lineSeriesIndexes[0]])} axis)`,
+        title: new Set(lineSeriesIndexes.map(i => this.getSeriesAxis(fieldIndexes[i]))).size > 1
+          ? 'Lines (axes shown per series)' : `Lines (${this.getSeriesAxis(fieldIndexes[lineSeriesIndexes[0]])} axis)`,
         items: lineSeriesIndexes.map(seriesIndex => ({
           color: colors[seriesIndex],
-          label: seriesLabels[seriesIndex],
+          label: new Set(lineSeriesIndexes.map(i => this.getSeriesAxis(fieldIndexes[i]))).size > 1
+            ? `${seriesLabels[seriesIndex]} (${this.getSeriesAxis(fieldIndexes[seriesIndex])} axis)` : seriesLabels[seriesIndex],
           opacity: 1,
           seriesType: 'line',
           lineStyle: lineStyles[seriesIndex],
@@ -1012,16 +1103,13 @@ private refreshMulti(): void {
     }
   }
 
-  this.updateSizes(overlayLegendSections);
-  if (this.height < 0) {
-    return;
-  }
-
   // updates this.timeDomainStart and this.timeDomainInterval and returns the bin interval
   let binInterval = this.calculateBinInterval(times);
   if (binInterval == 0) {
     return;
   }
+
+  this.updateSizes(overlayLegendSections);
 
   this.x = d3.scaleTime().domain([this.timeDomainStart, this.timeDomainEnd]).rangeRound([0, this.width]);
   this.y = d3.scaleLinear().range([this.height, 0]);
@@ -1039,8 +1127,7 @@ private refreshMulti(): void {
 
   let maxCount = 0;
   let bins = [];
-  let barMax = 0;
-  let lineMax = 0;
+  const axisMax = { Left: 0, Right: 0 };
   fields.forEach((field, ind) => {
     if (field != 'None') {
       //@ts-ignore
@@ -1048,16 +1135,13 @@ private refreshMulti(): void {
         .value(d => d[field])
         .domain(this.x.domain())
         .thresholds(binInterval);
-      let currentbin = seriesHistogram(this.vnodes);
+      let currentbin = seriesHistogram(this.vnodes.filter(node => node[field] instanceof Date));
       const [currentCount, updatedBins] = this.updateMultiSeriesBins(currentbin, fieldIndexes[ind]);
       currentbin = updatedBins;
       bins.push(currentbin)
       if (currentCount > maxCount) maxCount = currentCount;
-      if (seriesTypes[ind] == 'Bar') {
-        barMax = Math.max(barMax, currentCount);
-      } else {
-        lineMax = Math.max(lineMax, currentCount);
-      }
+      const axis = this.getSeriesAxis(fieldIndexes[ind]);
+      axisMax[axis] = Math.max(axisMax[axis], currentCount);
     }
   })
 
@@ -1067,22 +1151,23 @@ private refreshMulti(): void {
       overlayStackBarFieldIndex,
       overlayStackConfiguration.colorVariable,
       overlayStackConfiguration.keys);
-    barMax = Math.max(barMax, stackMax);
+    const axis = this.getSeriesAxis(overlayStackBarFieldIndex);
+    axisMax[axis] = Math.max(axisMax[axis], stackMax);
     maxCount = Math.max(maxCount, stackMax);
   }
 
   if (useDualAxis) {
-    this.y.domain([0, Math.max(1, lineMax * 1.08)]).nice();
-    this.yRight.domain([0, Math.max(1, barMax * 1.1)]).nice();
+    this.y.domain([0, Math.max(1, axisMax.Left * 1.08)]).nice();
+    this.yRight.domain([0, Math.max(1, axisMax.Right * 1.1)]).nice();
   } else {
     this.y.domain([0, Math.max(1, maxCount)]).nice();
   }
 
-  const barScale = useDualAxis ? this.yRight : this.y;
   const layerBars = this.selectedGraphType == 'Multi: Overlay';
 
   barSeriesIndexes.forEach((seriesIndex, barPosition) => {
     const fieldIndex = fieldIndexes[seriesIndex];
+    const barScale = this.getSeriesAxis(fieldIndex) == 'Right' ? this.yRight : this.y;
     const barCount = Math.max(1, barSeriesIndexes.length);
     const getBarWidth = d => {
       const fullWidth = this.x(d.x1) - this.x(d.x0);
@@ -1098,7 +1183,7 @@ private refreshMulti(): void {
         const fill = this.getStackFill(stackKey);
         const opacity = this.getStackOpacity(stackKey);
         const rects = epiCurve.selectAll(`rect${seriesIndex}-${stackIndex}`)
-          .data(bins[seriesIndex])
+          .data(bins[seriesIndex].filter(bin => !bin.isMissing))
           .enter()
           .append("rect")
           .attr("class", "epiCurve-bar-series epiCurve-overlay-bar epiCurve-stacked-bar-segment")
@@ -1125,7 +1210,7 @@ private refreshMulti(): void {
           .attr("stroke", "black");
 
         rects.append("title")
-          .text((d, binIndex) => this.getMultiStackBinTooltip(
+          .text(d => this.getMultiStackBinTooltip(
             d,
             stackKey,
             this.getMultiStackSegment(d, stackIndex).value,
@@ -1134,13 +1219,13 @@ private refreshMulti(): void {
             seriesLabels,
             bins,
             lineSeriesIndexes,
-            binIndex));
+            d.binIndex));
       });
       return;
     }
 
     const rects = epiCurve.selectAll(`rect${seriesIndex}`)
-      .data(bins[seriesIndex])
+      .data(bins[seriesIndex].filter(bin => !bin.isMissing))
       .enter()
       .append("rect")
       .attr("class", `epiCurve-bar-series${layerBars ? ' epiCurve-overlay-bar' : ''}`)
@@ -1157,16 +1242,18 @@ private refreshMulti(): void {
       .attr("stroke", "black");
 
     rects.append("title")
-      .text((_, binIndex) => this.getMultiBinTooltip(seriesLabels, bins, binIndex));
+      .text(d => this.getMultiBinTooltip(seriesLabels, bins, d.binIndex));
   });
 
   lineSeriesIndexes.forEach(seriesIndex => {
     const fieldIndex = fieldIndexes[seriesIndex];
+    const lineScale = this.getSeriesAxis(fieldIndex) == 'Right' ? this.yRight : this.y;
     const lineStyle = this.getLineStyle(fieldIndex);
     const lineWidth = this.getLineWidth();
     const lineGenerator = d3.line<any>()
+      .defined((d: any) => !d.isMissing)
       .x((d: any) => this.x(new Date((d.x0.getTime() + d.x1.getTime()) / 2)))
-      .y((d: any) => this.y(this.getBinCount(d)));
+      .y((d: any) => lineScale(this.getBinCount(d)));
     const linePath = epiCurve.append("path")
       .datum(bins[seriesIndex])
       .attr("class", "epiCurve-line-overlay")
@@ -1188,6 +1275,24 @@ private refreshMulti(): void {
 
     linePath.append("title")
       .text(`${seriesLabels[seriesIndex]} (${lineStyle.toLowerCase()} line)`);
+
+    // A single valid bin between gaps has no line segment, so keep it visible as a point.
+    if (this.getSeriesSkipMissing(fieldIndex)) {
+      epiCurve.selectAll(`.epiCurve-line-isolated-point-${fieldIndex}`)
+        .data(bins[seriesIndex].filter((bin, index, allBins) => !bin.isMissing
+          && (index == 0 || allBins[index - 1].isMissing)
+          && (index == allBins.length - 1 || allBins[index + 1].isMissing)))
+        .enter().append('circle')
+        .attr('class', 'epiCurve-line-isolated-point')
+        .attr('data-field-index', fieldIndex)
+        .attr('data-series-axis', this.getSeriesAxis(fieldIndex).toLowerCase())
+        .attr('cx', d => this.x(new Date((d.x0.getTime() + d.x1.getTime()) / 2)))
+        .attr('cy', d => lineScale(this.getBinCount(d)))
+        .attr('r', Math.max(2, lineWidth))
+        .attr('fill', colors[seriesIndex])
+        .append('title')
+        .text(d => this.getMultiBinTooltip(seriesLabels, bins, d.binIndex));
+    }
   });
 
   this.updateAxes(useDualAxis);
@@ -1206,14 +1311,8 @@ private refreshMulti(): void {
 } 
 
 isDualAxisMulti(): boolean {
-  if (this.selectedGraphType == 'Single Date Field') {
-    return false;
-  }
-
-  const activeTypes = this.visibleSeriesIndexes
-    .filter(index => this.isSeriesConfigurationValid(index))
-    .map(index => this.getSeriesType(index));
-  return activeTypes.includes('Bar') && activeTypes.includes('Line');
+  return this.selectedGraphType != 'Single Date Field' && this.visibleSeriesIndexes
+    .some(index => this.isSeriesConfigurationValid(index) && this.getSeriesAxis(index) == 'Right');
 }
 
 private getMultiStackColorConfiguration(fieldIndex: number): { colorVariable: string; keys: any[] } | null {
@@ -1262,7 +1361,7 @@ private updateMultiStackBins(bins, fieldIndex: number, colorVariable: string, ke
   bins.forEach(bin => {
     const segmentValues = keys.map((key, stackIndex) => {
       const matchingNodes = bin.filter(node => this.isStackGroupMatch(this.getNodeStackValue(node, colorVariable), key));
-      const binValue = this.aggregateSeriesBin(matchingNodes, fieldIndex, valueField, aggregation);
+      const binValue = this.aggregateSeriesBin(matchingNodes, fieldIndex, valueField, aggregation) ?? 0;
       if (cumulative) {
         runningSegmentValues[stackIndex] += binValue;
         return runningSegmentValues[stackIndex];
@@ -1281,8 +1380,8 @@ private updateMultiStackBins(bins, fieldIndex: number, colorVariable: string, ke
       offset = segment.y1;
       return segment;
     });
-    bin.displayCount = offset;
-    maxStackHeight = Math.max(maxStackHeight, offset);
+    bin.displayCount = bin.isMissing ? null : offset;
+    maxStackHeight = Math.max(maxStackHeight, bin.displayCount ?? 0);
   });
 
   return maxStackHeight;
@@ -1307,13 +1406,15 @@ private updateMultiSeriesBins(bins, fieldIndex: number): [number, any[]] {
   let cumulativeCount = 0;
   let maxCount = 0;
 
-  bins.forEach(bin => {
+  bins.forEach((bin, binIndex) => {
     const binCount = this.aggregateSeriesBin(bin, fieldIndex, valueField, aggregation);
-    cumulativeCount += binCount;
+    cumulativeCount += binCount ?? 0;
+    bin.binIndex = binIndex;
+    bin.isMissing = binCount == null;
     bin.binCount = binCount;
     bin.cumulativeCount = cumulativeCount;
-    bin.displayCount = cumulative ? cumulativeCount : binCount;
-    maxCount = Math.max(maxCount, bin.displayCount);
+    bin.displayCount = bin.isMissing ? null : cumulative ? cumulativeCount : binCount;
+    maxCount = Math.max(maxCount, bin.displayCount ?? 0);
   });
 
   return [maxCount, bins];
@@ -1324,7 +1425,7 @@ private aggregateSeriesBin(
   fieldIndex: number,
   valueField: string,
   aggregation: EpiCurveAggregation,
-): number {
+): number | null {
   if (aggregation == 'Count' || valueField == 'None') {
     return bin.length;
   }
@@ -1332,15 +1433,10 @@ private aggregateSeriesBin(
   const dateField = this.widgets['epiCurve-date-fields']?.[fieldIndex];
   const numericEntries = bin.reduce((entries, node, inputIndex) => {
     const rawValue = node?.[valueField];
-    const normalizedValue = rawValue == null ? '' : String(rawValue).trim();
-    if (normalizedValue == '' || normalizedValue.toLowerCase() == 'null') {
+    if (!this.isSeriesNumericValueUsable(rawValue)) {
       return entries;
     }
-
     const value = Number(rawValue);
-    if (!Number.isFinite(value)) {
-      return entries;
-    }
 
     const timestamp = new Date(node?.[dateField]).getTime();
     entries.push({
@@ -1352,7 +1448,7 @@ private aggregateSeriesBin(
   }, []);
 
   if (numericEntries.length == 0) {
-    return 0;
+    return this.getSeriesSkipMissing(fieldIndex) ? null : 0;
   }
 
   if (aggregation == 'Sum') {
@@ -1361,6 +1457,10 @@ private aggregateSeriesBin(
 
   if (aggregation == 'Average') {
     return d3.mean(numericEntries, entry => entry.value) ?? 0;
+  }
+
+  if (aggregation == 'Median') {
+    return d3.median(numericEntries, entry => entry.value) ?? 0;
   }
 
   const lastEntry = numericEntries.reduce((latest, entry) =>
@@ -1600,47 +1700,146 @@ private getStackOrderWeight(node, fieldIndex: number | null): number {
   }
 
   const valueField = this.widgets['epiCurve-value-fields']?.[fieldIndex];
-  const numericValue = Number(node?.[valueField]);
-  return Number.isFinite(numericValue) ? numericValue : 0;
+  return this.isSeriesNumericValueUsable(node?.[valueField]) ? Number(node[valueField]) : 0;
+}
+
+private measureChartText(text: string, size: number, weight: string | number = 'normal'): number {
+  this.textCanvas ??= document.createElement('canvas');
+  const context = this.textCanvas.getContext('2d');
+  if (!context) return String(text).length * size * 0.6;
+  context.font = weight + ' ' + size + 'px ' + this.epiCurveFontFamily;
+  return context.measureText(String(text)).width;
+}
+
+private wrapChartText(text: string, width: number, size: number, weight: string | number = 'normal'): string[] {
+  const words = String(text).trim().split(/\s+/).filter(Boolean);
+  const lines: string[] = [];
+  let line = '';
+  for (const word of words) {
+    const candidate = line ? line + ' ' + word : word;
+    if (this.measureChartText(candidate, size, weight) <= width) { line = candidate; continue; }
+    if (line) { lines.push(line); line = ''; }
+    for (const character of Array.from(word)) {
+      if (line && this.measureChartText(line + character, size, weight) > width) { lines.push(line); line = ''; }
+      line += character;
+    }
+  }
+  if (line) lines.push(line);
+  return lines.length ? lines : [''];
+}
+
+private writeChartText(selection, lines: string[], lineHeight: number, center = false): void {
+  const x = Number(selection.attr('x')) || 0;
+  selection.attr('aria-label', lines.join(' '));
+  lines.forEach((line, index) => selection.append('tspan').attr('x', x)
+    .attr('dy', index == 0 ? (center ? -(lines.length - 1) * lineHeight / 2 : 0) : lineHeight)
+    .text(line + (index < lines.length - 1 ? ' ' : '')));
+}
+
+private getLayoutLegendSections(): EpiCurveLegendSection[] {
+  if (this.selectedGraphType != 'Single Date Field') {
+    return [{ id: 'series', title: '', items: this.visibleSeriesIndexes.filter(i => this.isSeriesConfigurationValid(i))
+      .map(i => ({ label: this.getSeriesLabel(i), color: '', seriesType: this.getSeriesType(i) == 'Line' ? 'line' : 'bar' })) }];
+  }
+  const field = this.getCurrentStackColorVariable();
+  const stacked = this.widgets['epiCurve-stackColorBy'] != 'None' && field && field != 'None';
+  return [{ id: 'series', title: stacked ? this.getTooltipLabel(field) + ':' : '',
+    items: (stacked ? this.getCurrentStackKeys(field) : [this.SelectedDateFieldVariable])
+      .map(key => ({ label: this.getTooltipLabel(key), color: '', seriesType: 'bar' })) }];
+}
+
+private axisHasSeries(axis: EpiCurveAxis): boolean {
+  return this.selectedGraphType == 'Single Date Field' ? axis == 'Left' : this.visibleSeriesIndexes
+    .some(i => this.isSeriesConfigurationValid(i) && this.getSeriesAxis(i) == axis);
+}
+
+private getAxisTickWidth(axis: EpiCurveAxis): number {
+  const nodes = this.commonService.session.data.nodes || [];
+  let upper = nodes.length;
+  if (this.selectedGraphType != 'Single Date Field') {
+    this.visibleSeriesIndexes.filter(i => this.isSeriesConfigurationValid(i) && this.getSeriesAxis(i) == axis).forEach(i => {
+      if (this.getSeriesAggregation(i) == 'Count') return;
+      const values = nodes.map(node => node[this.widgets['epiCurve-value-fields'][i]])
+        .filter(value => this.isSeriesNumericValueUsable(value)).map(Number);
+      upper = Math.max(upper, d3.sum(values));
+    });
+  }
+  const paddedUpper = d3.scaleLinear().domain([0, Math.max(1, upper * 1.1)]).nice().domain()[1];
+  return Math.max(this.measureChartText('0', this.labelSize), this.measureChartText(this.formatNumericValue(paddedUpper), this.labelSize));
+}
+
+private layoutChartAnnotations(plotWidth: number, topOffset = 0): number {
+  this.annotationLayout = [];
+  if (!this.widgets['epiCurve-showAnnotations'] || !this.timeDomainStart || !this.timeDomainEnd) return 0;
+  const size = Number(this.widgets['epiCurve-annotationSize']);
+  const lineHeight = Math.ceil(size * 1.3);
+  const lanes: Array<{ right: number; height: number }> = [];
+  const entries = this.annotations.filter(annotation => !this.getAnnotationValidationMessage(annotation))
+    .sort((a, b) => +this.parseEpiCurveDate(a.date) - +this.parseEpiCurveDate(b.date));
+  const placements = entries.map(annotation => {
+    const x = (+this.parseEpiCurveDate(annotation.date) - +this.timeDomainStart) / (+this.timeDomainEnd - +this.timeDomainStart) * plotWidth;
+    const width = Math.min(plotWidth, Math.max(80, Math.min(plotWidth * 0.6, this.measureChartText(annotation.label, size) + 8)));
+    const lines = this.wrapChartText(annotation.label, width - 8, size);
+    const left = Math.min(Math.max(0, x - width / 2), plotWidth - width);
+    let lane = lanes.findIndex(row => row.right + 12 <= left);
+    if (lane < 0) { lane = lanes.length; lanes.push({right: 0, height: 0}); }
+    lanes[lane].right = left + width;
+    lanes[lane].height = Math.max(lanes[lane].height, lines.length * lineHeight + 10);
+    return { annotation, x, left, lines, lane };
+  });
+  this.annotationLayout = placements.map(({ lane, ...entry }) => ({...entry,
+    top: topOffset + 6 + lanes.slice(0, lane).reduce((total, row) => total + row.height, 0) }));
+  return lanes.reduce((total, lane) => total + lane.height, 0);
 }
 
 updateSizes(legendSections: EpiCurveLegendSection[] = []) {
   const wrapper = $(this.epiCurveElement.nativeElement).parent();
-  this.updateBottomMargin(legendSections, wrapper.width(), wrapper.height());
-  $('#epiCurve').height(wrapper.height() - 50);
-  this.width = wrapper.width() - this.margin.left - this.margin.right;
-  // height represents the height of y axis
-  this.height = wrapper.height() - this.margin.top - this.margin.bottom - 50;
-  this.middle = this.height / 2;
-}
-
-private updateBottomMargin(
-  legendSections: EpiCurveLegendSection[] = [],
-  wrapperWidth = 0,
-  wrapperHeight = 0,
-) {
-  const baseBottomMargin = this.widgets['epiCurve-legendPosition'] == 'Bottom' ? 100 : 50;
-  const labelSizePadding = Math.max(0, this.labelSize - 12) * 2;
-  const legendSizePadding = this.widgets['epiCurve-legendPosition'] == 'Bottom' ? Math.max(0, this.legendLabelSize - 15) * 2 : 0;
-  const dualAxisPadding = this.isDualAxisMulti() ? Math.round(this.labelSize * 5) : 0;
-  this.margin.left = Math.max(64, Math.round(this.labelSize * 4.8));
-  this.margin.right = Math.max(30, Math.round(this.labelSize * 2) + 10, dualAxisPadding);
-  this.margin.top = Math.max(8, Math.round(this.labelSize * 0.75));
-  this.margin.bottom = baseBottomMargin + labelSizePadding + legendSizePadding;
-
-  if (this.widgets['epiCurve-legendPosition'] == 'Bottom' && legendSections.length > 1 && wrapperWidth > 0) {
-    const plotWidth = Math.max(1, wrapperWidth - this.margin.left - this.margin.right);
-    const axisSpace = Math.max(58, Math.round(this.labelSize * 4.2));
-    const sectionHeight = this.getBottomLegendSectionsHeight(legendSections, plotWidth);
-    const desiredBottomMargin = axisSpace + sectionHeight + 12;
-    const maxBottomMargin = wrapperHeight > 0
-      ? Math.max(100, wrapperHeight - this.margin.top - 160)
-      : desiredBottomMargin;
-    this.margin.bottom = Math.max(
-      this.margin.bottom,
-      Math.min(desiredBottomMargin, maxBottomMargin),
-    );
+  const viewportWidth = Math.max(1, wrapper.width() || 600);
+  const viewportHeight = Math.max(1, (wrapper.height() || 450) - 50);
+  const sections = legendSections.length ? legendSections : this.getLayoutLegendSections();
+  const legendMetrics = this.getLegendLayoutMetrics();
+  const aggregationLegendWidth = this.widgets['epiCurve-legendPosition'] == 'Hide' ? 0
+    : Math.max(0, ...sections.flatMap(section => section.items.map(item => {
+      const suffix = item.label.match(/ \((?:Ave\.|Median|Last|Sum)\)$/)?.[0];
+      if (!suffix) return 0;
+      const markerWidth = legendMetrics.markerRadius * (item.seriesType == 'line' ? 4 : 2);
+      return Math.ceil(legendMetrics.horizontalPadding * 2 + markerWidth + legendMetrics.markerTextGap
+        + this.measureChartText('…' + suffix, legendMetrics.fontSize) + 4);
+    })));
+  const lineHeight = Math.ceil(this.labelSize * 1.25);
+  const tickHeight = Math.ceil(this.labelSize * 1.7) + 8;
+  const leftTickWidth = this.getAxisTickWidth('Left');
+  const rightTickWidth = this.getAxisTickWidth('Right');
+  let plotHeight = Math.max(180, viewportHeight - 120);
+  let axisSpace = 0;
+  let footnoteHeight = 0;
+  for (let pass = 0; pass < 3; pass++) {
+    this.leftTitleLines = this.wrapChartText(this.getAxisLabel('epiCurve-leftYAxisLabel', this.getDefaultYAxisLabel('Left')), plotHeight, this.labelSize);
+    this.rightTitleLines = this.wrapChartText(this.getAxisLabel('epiCurve-rightYAxisLabel', this.getDefaultYAxisLabel('Right')), plotHeight, this.labelSize);
+    this.margin.left = this.axisHasSeries('Left') ? Math.ceil(this.leftTitleLines.length * lineHeight + leftTickWidth + 24) : 12;
+    this.margin.right = this.axisHasSeries('Right') ? Math.ceil(this.rightTitleLines.length * lineHeight + rightTickWidth + 24) : 16;
+    this.width = Math.max(160, this.labelSize * 6, aggregationLegendWidth, viewportWidth - this.margin.left - this.margin.right);
+    const textWidth = this.width + this.margin.left + this.margin.right - 24;
+    const chartTitle = this.widgets['epiCurve-chartTitle'].trim();
+    const footnote = this.widgets['epiCurve-footnote'].trim();
+    this.chartTitleLines = chartTitle ? this.wrapChartText(chartTitle, textWidth, this.getChartTitleSize(), 600) : [];
+    this.footnoteLines = footnote ? this.wrapChartText(footnote, textWidth, this.labelSize) : [];
+    const titleHeight = this.chartTitleLines.length ? this.chartTitleLines.length * Math.ceil(this.getChartTitleSize() * 1.25) + 12 : 0;
+    footnoteHeight = this.footnoteLines.length ? this.footnoteLines.length * lineHeight + 12 : 0;
+    this.xTitleLines = this.wrapChartText(this.getAxisLabel('epiCurve-xAxisLabel', this.getDefaultXAxisLabel()), this.width - 12, this.labelSize);
+    axisSpace = tickHeight + this.xTitleLines.length * lineHeight + 18;
+    const legendHeight = this.widgets['epiCurve-legendPosition'] == 'Bottom' ? this.getBottomLegendSectionsHeight(sections, this.width) : 0;
+    this.margin.bottom = axisSpace + legendHeight + 20 + footnoteHeight;
+    this.margin.top = titleHeight + Math.max(12, this.layoutChartAnnotations(this.width, titleHeight) + 14);
+    const verticalLegendHeight = this.widgets['epiCurve-legendPosition'] != 'Bottom' && this.widgets['epiCurve-legendPosition'] != 'Hide'
+      ? sections.reduce((sum, section) => sum + (section.items.length + (section.title ? 1 : 0)) * this.getLegendLayoutMetrics().rowHeight + 12, 0) : 0;
+    plotHeight = Math.max(180, verticalLegendHeight + 20, viewportHeight - this.margin.top - this.margin.bottom);
   }
+  this.height = plotHeight;
+  this.middle = this.height / 2;
+  this.legendStartY = this.height + axisSpace + this.getLegendLayoutMetrics().fontSize;
+  this.footnoteY = this.margin.top + this.height + this.margin.bottom - footnoteHeight + this.labelSize;
+  $(this.epiCurveElement.nativeElement).height(viewportHeight + 50);
 }
 
 getTimes(fields) {
@@ -1687,7 +1886,10 @@ private getCount(count): number {
   return Number.isFinite(count) ? count : 0;
 }
 
-private getBinCount(bin): number {
+private getBinCount(bin): number | null {
+  if (bin?.isMissing) {
+    return null;
+  }
   if (!bin) {
     return 0;
   }
@@ -1780,85 +1982,116 @@ private getMultiStackBinTooltip(
   return lines.join("\n");
 }
 
-private formatNumericValue(value: number): string {
+private formatNumericValue(value: number | null): string {
+  if (value == null) {
+    return 'No data';
+  }
   const numericValue = this.getCount(value);
   return numericValue.toLocaleString(undefined, {
     maximumFractionDigits: Number.isInteger(numericValue) ? 0 : 2,
   });
 }
 onLabelSizeChange() {
+  this.widgets['epiCurve-labelSize'] = Number(this.labelSize);
   this.refresh();
 }
 
 updateAxes(showRightAxis = false) {
   const xAxis = this.configureXAxisSettings();
-  const createTickValues = scale => {
-    const domainMax = Math.max(0, Math.ceil(scale.domain()[1] as number));
-    const tickStep = Math.max(1, Math.ceil(domainMax / 10));
-    const tickValues = d3.range(0, domainMax + 1, tickStep);
-    if (tickValues[tickValues.length - 1] !== domainMax) {
-      tickValues.push(domainMax);
-    }
-    return tickValues;
-  };
-  const yAxis = d3.axisLeft(this.y)
-    .tickValues(createTickValues(this.y))
-    .tickFormat((d: number) => this.formatNumericValue(Number(d)));
-
-  const xLabelY = this.height + this.margin.top + Math.max(40, Math.round(this.labelSize * 2.3));
-  const yTickOffset = -Math.max(9, Math.round(this.labelSize * 0.9));
-
-  const xAxisGroup = this.svg.append("g")
-    .attr("class", "axis axis--x")
-    .attr("transform", `translate(${this.margin.left}, ${this.height + this.margin.top})`)
-    .call(xAxis)
-    .attr("text-anchor", "middle")
-    .attr("font-size", this.labelSize);
-  xAxisGroup.selectAll("text").attr("text-anchor", "middle");
-
-  this.svg.append("g")
-    .attr("class", "axis axis--y")
-    .attr("transform", `translate(${this.margin.left}, ${this.margin.top})`)
-    .call(yAxis)
-    .attr("font-size", this.labelSize)
-    .selectAll("text")
-    .attr("text-anchor", "end")
-    .attr("x", yTickOffset);
-
-  this.svg.append("text")
-    .attr("class", "x label")
-    .attr("text-anchor", "middle")
-    .attr("font-size", this.labelSize)
-    .attr("x", this.margin.left + this.width / 2)
-    .attr("y", xLabelY)
-    .text(this.getAxisLabel('epiCurve-xAxisLabel', this.getDefaultXAxisLabel()));
-
-  this.svg.append("text")
-    .attr("class", "y label label--left")
-    .attr("text-anchor", "middle")
-    .attr("font-size", this.labelSize)
-    .attr("transform", `translate(${Math.max(14, Math.round(this.labelSize * 0.95))}, ${this.margin.top + this.height / 2}) rotate(-90)`)
-    .text(this.getAxisLabel('epiCurve-leftYAxisLabel', this.getDefaultYAxisLabel('Left')));
-
-  if (showRightAxis && this.yRight) {
-    const yRightAxis = d3.axisRight(this.yRight)
-      .tickValues(createTickValues(this.yRight))
-      .tickFormat((d: number) => this.formatNumericValue(Number(d)));
-    this.svg.append("g")
-      .attr("class", "axis axis--y-right")
-      .attr("transform", `translate(${this.margin.left + this.width}, ${this.margin.top})`)
-      .call(yRightAxis)
-      .attr("font-size", this.labelSize);
-
-    this.svg.append("text")
-      .attr("class", "y label label--right")
-      .attr("text-anchor", "middle")
-      .attr("font-size", this.labelSize)
-      .attr("transform", `translate(${this.margin.left + this.width + this.margin.right - Math.max(10, Math.round(this.labelSize * 0.7))}, ${this.margin.top + this.height / 2}) rotate(90)`)
-      .text(this.getAxisLabel('epiCurve-rightYAxisLabel', this.getDefaultYAxisLabel('Right')));
+  const candidates = xAxis.tickValues() || this.x.ticks(...xAxis.tickArguments());
+  let formatTick = xAxis.tickFormat() || this.x.tickFormat(...xAxis.tickArguments());
+  const labels = candidates.map(value => String(formatTick(value) ?? '')).filter(Boolean);
+  if (labels.length && labels.every(label => /^[A-Za-z]{3} \d{4}$/.test(label))
+      && labels.some(label => this.measureChartText(label, this.labelSize) > this.width / 2)) {
+    formatTick = d3.timeFormat('%b %y');
+    xAxis.tickFormat(formatTick);
   }
-
+  let previousRight = -Infinity;
+  const fittingTicks = candidates.filter(value => {
+    const label = formatTick(value);
+    if (label == null || label === '') return false;
+    const textWidth = this.measureChartText(String(label), this.labelSize);
+    const left = Math.max(0, Math.min(this.width - textWidth, this.x(value) - textWidth / 2));
+    if (left < previousRight + 12) return false;
+    previousRight = left + textWidth;
+    return true;
+  });
+  xAxis.tickValues(fittingTicks).tickSizeOuter(0);
+  const createTickValues = (scale, axis: EpiCurveAxis) => {
+    const tickCount = Math.max(2, Math.min(10, Math.floor(this.height / (this.labelSize * 2.2))));
+    const countOnly = this.selectedGraphType == 'Single Date Field' || this.visibleSeriesIndexes
+      .filter(index => this.isSeriesConfigurationValid(index) && this.getSeriesAxis(index) == axis)
+      .every(index => this.getSeriesAggregation(index) == 'Count');
+    return scale.ticks(tickCount).filter(value => !countOnly || Number.isInteger(value));
+  };
+  const lineHeight = Math.ceil(this.labelSize * 1.25);
+  const tickHeight = Math.ceil(this.labelSize * 1.7) + 8;
+  const xAxisGroup = this.svg.append('g').attr('class', 'axis axis--x')
+    .attr('transform', 'translate(' + this.margin.left + ', ' + (this.margin.top + this.height) + ')')
+    .call(xAxis).attr('font-size', this.labelSize);
+  xAxisGroup.selectAll('.tick text').attr('text-anchor', 'middle').attr('x', value => {
+    const width = this.measureChartText(String(formatTick(value)), this.labelSize);
+    return Math.max(0, Math.min(this.width - width, this.x(value) - width / 2)) + width / 2 - this.x(value);
+  });
+  const drawY = (axis: EpiCurveAxis, scale, right: boolean) => {
+    const axisGenerator = (right ? d3.axisRight(scale) : d3.axisLeft(scale)).tickValues(createTickValues(scale, axis))
+      .tickFormat((value: number) => this.formatNumericValue(Number(value))).tickSizeOuter(0);
+    this.svg.append('g').attr('class', right ? 'axis axis--y-right' : 'axis axis--y')
+      .attr('transform', 'translate(' + (this.margin.left + (right ? this.width : 0)) + ', ' + this.margin.top + ')')
+      .call(axisGenerator).attr('font-size', this.labelSize);
+    const title = this.svg.append('text').attr('class', 'y label label--' + axis.toLowerCase())
+      .attr('text-anchor', 'middle').attr('font-size', this.labelSize)
+      .attr('transform', 'translate(' + (right
+        ? this.margin.left + this.width + this.margin.right - 8 - this.labelSize - (this.rightTitleLines.length - 1) * lineHeight / 2
+        : 8 + this.labelSize + (this.leftTitleLines.length - 1) * lineHeight / 2)
+        + ', ' + (this.margin.top + this.height / 2) + ') rotate(' + (right ? 90 : -90) + ')');
+    this.writeChartText(title, right ? this.rightTitleLines : this.leftTitleLines, lineHeight, true);
+  };
+  if (this.axisHasSeries('Left')) drawY('Left', this.y, false);
+  if (showRightAxis && this.yRight) drawY('Right', this.yRight, true);
+  const xTitle = this.svg.append('text').attr('class', 'x label').attr('text-anchor', 'middle')
+    .attr('font-size', this.labelSize).attr('x', this.margin.left + this.width / 2)
+    .attr('y', this.margin.top + this.height + tickHeight + this.labelSize);
+  this.writeChartText(xTitle, this.xTitleLines, lineHeight);
+  this.renderChartText();
+  this.renderAnnotations();
   this.applyEpiCurveFontFamily();
+}
+
+private getChartTitleSize(): number {
+  return Math.max(16, this.labelSize + 4);
+}
+
+private renderChartText(): void {
+  if (this.chartTitleLines.length) {
+    const size = this.getChartTitleSize();
+    const title = this.svg.append('text').attr('class', 'epiCurve-chart-title')
+      .attr('text-anchor', 'middle').attr('font-size', size).attr('font-weight', 600)
+      .attr('x', (this.width + this.margin.left + this.margin.right) / 2).attr('y', size + 6);
+    this.writeChartText(title, this.chartTitleLines, Math.ceil(size * 1.25));
+  }
+  if (this.footnoteLines.length) {
+    const footnote = this.svg.append('text').attr('class', 'epiCurve-footnote')
+      .attr('font-size', this.labelSize).attr('x', 12).attr('y', this.footnoteY);
+    this.writeChartText(footnote, this.footnoteLines, Math.ceil(this.labelSize * 1.25));
+  }
+}
+
+private renderAnnotations(): void {
+  const size = Number(this.widgets['epiCurve-annotationSize']);
+  this.annotationLayout.forEach(({annotation, x, left, top, lines}) => {
+    const group = this.svg.append('g').attr('class', 'epiCurve-annotation').attr('role', 'img')
+      .attr('data-annotation-date', annotation.date).attr('aria-label', annotation.date + ': ' + annotation.label);
+    group.append('line').attr('class', 'epiCurve-annotation-guide')
+      .attr('x1', this.margin.left + x).attr('x2', this.margin.left + x)
+      .attr('y1', this.margin.top - 4).attr('y2', this.margin.top + this.height)
+      .attr('stroke', annotation.color).attr('stroke-width', 1).attr('stroke-dasharray', '4 3');
+    const label = group.append('text').attr('class', 'epiCurve-annotation-label')
+      .attr('x', this.margin.left + left + 4).attr('y', top + size).attr('fill', annotation.color)
+      .attr('font-size', size).attr('font-weight', 500);
+    this.writeChartText(label, lines, Math.ceil(size * 1.3));
+    group.append('title').text(annotation.date + ': ' + annotation.label);
+  });
 }
 
 private fitLegendTextToWidth(textSelection, fullLabel: string, maxWidth: number, legendFontSize: number): number {
@@ -1881,13 +2114,16 @@ private fitLegendTextToWidth(textSelection, fullLabel: string, maxWidth: number,
   }
 
   const ellipsis = '…';
+  // Keep the statistic visible when otherwise identical field names are shortened.
+  const suffix = fullLabel.match(/ \((?:Ave\.|Median|Last|Sum)\)$/)?.[0] || '';
+  const prefix = suffix ? fullLabel.slice(0, -suffix.length) : fullLabel;
   let longestFit = '';
   let low = 0;
-  let high = fullLabel.length;
+  let high = prefix.length;
 
   while (low <= high) {
     const midpoint = Math.floor((low + high) / 2);
-    const candidate = `${fullLabel.slice(0, midpoint).trimEnd()}${ellipsis}`;
+    const candidate = `${prefix.slice(0, midpoint).trimEnd()}${ellipsis}${suffix}`;
     textSelection.text(candidate);
 
     if (measureText() <= safeMaxWidth) {
@@ -1896,6 +2132,11 @@ private fitLegendTextToWidth(textSelection, fullLabel: string, maxWidth: number,
     } else {
       high = midpoint - 1;
     }
+  }
+
+  if (!longestFit && suffix) {
+    textSelection.text(suffix.trim());
+    if (measureText() <= safeMaxWidth) longestFit = suffix.trim();
   }
 
   textSelection
@@ -1928,7 +2169,7 @@ private getLegendItemWidth(
     : metrics.markerRadius;
   return markerHalfWidth * 2
     + metrics.markerTextGap
-    + String(item.label || '(Empty)').length * metrics.charWidth
+    + Math.ceil(this.measureChartText(String(item.label || '(Empty)'), metrics.fontSize)) + 2
     + metrics.itemGap;
 }
 
@@ -1964,356 +2205,62 @@ private getBottomLegendSectionsHeight(
     const itemRows = this.getBottomLegendSectionRowCount(section, availableWidth, metrics);
     return height
       + (sectionIndex > 0 ? metrics.sectionGap : 0)
-      + metrics.rowHeight
+      + (section.title ? metrics.rowHeight : 0)
       + itemRows * metrics.rowHeight;
   }, 0);
 }
 
 private generateLegendSections(epiCurve, sections: EpiCurveLegendSection[]): void {
-  if (this.widgets['epiCurve-legendPosition'] == 'Hide' || sections.length == 0) {
-    return;
-  }
-
-  const metrics = this.getLegendLayoutMetrics();
   const position = this.widgets['epiCurve-legendPosition'];
-
-  if (position == 'Bottom') {
-    const availableWidth = Math.max(1, this.width - metrics.horizontalPadding * 2);
-    const axisSpace = Math.max(58, Math.round(this.labelSize * 4.2));
-    let nextY = this.height + axisSpace;
-
-    sections.forEach((section, sectionIndex) => {
-      const sectionGroup = epiCurve.append('g')
-        .attr('class', `epiCurve-legend-section epiCurve-legend-section--${section.id}`)
-        .attr('data-legend-section', section.id)
-        .attr('role', 'group')
-        .attr('aria-label', section.title);
-
-      if (sectionIndex > 0) {
-        nextY += Math.floor(metrics.sectionGap / 2);
-        sectionGroup.append('line')
-          .attr('class', 'epiCurve-legend-section-divider')
-          .attr('x1', metrics.horizontalPadding)
-          .attr('x2', this.width - metrics.horizontalPadding)
-          .attr('y1', nextY)
-          .attr('y2', nextY)
-          .attr('stroke', '#d8dde3')
-          .attr('stroke-width', 1);
-        nextY += Math.ceil(metrics.sectionGap / 2);
-      }
-
-      const title = sectionGroup.append('text')
-        .attr('class', 'epiCurve-legend-section-title')
-        .attr('x', metrics.horizontalPadding)
-        .attr('y', nextY)
-        .style('font-size', metrics.fontSizePx)
-        .style('font-weight', '600')
-        .attr('alignment-baseline', 'middle');
-      this.fitLegendTextToWidth(title, section.title, availableWidth, metrics.fontSize);
-
-      nextY += metrics.rowHeight;
-      let rowY = nextY;
-      let itemX = metrics.horizontalPadding;
-      let rowHasItems = false;
-
-      section.items.forEach((item, itemIndex) => {
-        const itemWidth = Math.min(availableWidth, this.getLegendItemWidth(item, metrics));
-        if (rowHasItems && itemX + itemWidth > this.width - metrics.horizontalPadding) {
-          itemX = metrics.horizontalPadding;
-          rowY += metrics.rowHeight;
-          rowHasItems = false;
-        }
-
-        const markerHalfWidth = item.seriesType == 'line'
-          ? metrics.markerRadius * 2
-          : metrics.markerRadius;
-        const markerX = itemX + markerHalfWidth;
-        const textX = markerX + markerHalfWidth + metrics.markerTextGap;
-        const maxTextWidth = Math.max(
-          0,
-          itemWidth - markerHalfWidth * 2 - metrics.markerTextGap - metrics.itemGap,
-        );
-
-        this.appendLegendMarker(
-          sectionGroup,
-          markerX,
-          rowY,
-          metrics.markerRadius,
-          item.color,
-          item.opacity ?? 1,
-          item.seriesType,
-          item.lineStyle,
-        );
-        const label = sectionGroup.append('text')
-          .attr('class', 'epiCurve-legend-label')
-          .attr('data-legend-section', section.id)
-          .attr('data-series-index', itemIndex)
-          .attr('x', textX)
-          .attr('y', rowY)
-          .style('font-size', metrics.fontSizePx)
-          .attr('alignment-baseline', 'middle');
-        this.fitLegendTextToWidth(label, item.label || '(Empty)', maxTextWidth, metrics.fontSize);
-
-        itemX += itemWidth;
-        rowHasItems = true;
-      });
-
-      nextY = rowY + metrics.rowHeight;
-    });
-    return;
-  }
-
-  const longestLabelLength = sections.reduce((longest, section) => Math.max(
-    longest,
-    section.title.length,
-    ...section.items.map(item => String(item.label || '(Empty)').length),
-  ), 0);
-  const estimatedLegendWidth = longestLabelLength * metrics.charWidth
-    + metrics.markerRadius * 4
-    + metrics.markerTextGap;
-  const rightAligned = position == 'Right';
-  const legendRightX = this.width - Math.max(12, Math.round(this.labelSize * 0.75));
-  let xOffset = 50;
-  if (position == 'Top') {
-    const centeredX = Math.round((this.width - estimatedLegendWidth) / 2);
-    const referenceStyleX = Math.round(this.width * 0.42);
-    const rightSafeX = Math.max(metrics.markerRadius * 2 + 6, this.width - estimatedLegendWidth - 8);
-    xOffset = Math.max(metrics.markerRadius * 2 + 6, Math.min(Math.max(centeredX, referenceStyleX), rightSafeX));
-  }
-
-  let nextY = metrics.rowHeight;
+  if (position == 'Hide' || !sections.length) return;
+  const metrics = this.getLegendLayoutMetrics();
+  const right = position == 'Right';
+  const bottom = position == 'Bottom';
+  const inset = metrics.horizontalPadding;
+  const availableWidth = Math.max(1, this.width - inset * 2);
+  let y = bottom ? (this.legendStartY || this.height + Math.max(58, this.labelSize * 4.2)) : metrics.rowHeight;
   sections.forEach((section, sectionIndex) => {
-    if (sectionIndex > 0) {
-      nextY += metrics.sectionGap;
+    const group = epiCurve.append('g').attr('class', 'epiCurve-legend-section epiCurve-legend-section--' + section.id)
+      .attr('data-legend-section', section.id).attr('role', 'group').attr('aria-label', section.title || 'Series');
+    if (sectionIndex) y += metrics.sectionGap;
+    const titleX = right ? this.width - inset : inset;
+    if (section.title) {
+      const title = group.append('text').attr('class', 'epiCurve-legend-section-title')
+        .attr('x', titleX).attr('y', y).attr('text-anchor', right ? 'end' : 'start')
+        .style('font-size', metrics.fontSizePx).style('font-weight', 600).attr('alignment-baseline', 'middle');
+      this.fitLegendTextToWidth(title, section.title, availableWidth, metrics.fontSize);
+      y += metrics.rowHeight;
     }
-
-    const sectionGroup = epiCurve.append('g')
-      .attr('class', `epiCurve-legend-section epiCurve-legend-section--${section.id}`)
-      .attr('data-legend-section', section.id)
-      .attr('role', 'group')
-      .attr('aria-label', section.title);
-    const titleX = rightAligned ? legendRightX : xOffset;
-    const titleMaxWidth = rightAligned
-      ? Math.max(0, legendRightX - 8)
-      : Math.max(0, this.width - xOffset - 8);
-    const title = sectionGroup.append('text')
-      .attr('class', 'epiCurve-legend-section-title')
-      .attr('x', titleX)
-      .attr('y', nextY)
-      .attr('text-anchor', rightAligned ? 'end' : 'start')
-      .style('font-size', metrics.fontSizePx)
-      .style('font-weight', '600')
-      .attr('alignment-baseline', 'middle');
-    this.fitLegendTextToWidth(title, section.title, titleMaxWidth, metrics.fontSize);
-    nextY += metrics.rowHeight;
-
+    let used = 0;
     section.items.forEach((item, itemIndex) => {
-      const markerHalfWidth = item.seriesType == 'line'
-        ? metrics.markerRadius * 2
-        : metrics.markerRadius;
-      const labelText = item.label || '(Empty)';
-
-      if (rightAligned) {
-        const maxTextWidth = Math.max(
-          0,
-          legendRightX - metrics.markerTextGap - markerHalfWidth * 2 - 8,
-        );
-        const label = sectionGroup.append('text')
-          .attr('class', 'epiCurve-legend-label')
-          .attr('data-legend-section', section.id)
-          .attr('data-series-index', itemIndex)
-          .attr('x', legendRightX)
-          .attr('y', nextY)
-          .attr('text-anchor', 'end')
-          .style('font-size', metrics.fontSizePx)
-          .attr('alignment-baseline', 'middle');
-        const renderedTextWidth = this.fitLegendTextToWidth(
-          label,
-          labelText,
-          maxTextWidth,
-          metrics.fontSize,
-        );
-        const markerX = legendRightX - renderedTextWidth - metrics.markerTextGap - markerHalfWidth;
-        this.appendLegendMarker(
-          sectionGroup,
-          markerX,
-          nextY,
-          metrics.markerRadius,
-          item.color,
-          item.opacity ?? 1,
-          item.seriesType,
-          item.lineStyle,
-        );
-      } else {
-        this.appendLegendMarker(
-          sectionGroup,
-          xOffset,
-          nextY,
-          metrics.markerRadius,
-          item.color,
-          item.opacity ?? 1,
-          item.seriesType,
-          item.lineStyle,
-        );
-        const label = sectionGroup.append('text')
-          .attr('class', 'epiCurve-legend-label')
-          .attr('data-legend-section', section.id)
-          .attr('data-series-index', itemIndex)
-          .attr('x', xOffset + markerHalfWidth + metrics.markerTextGap)
-          .attr('y', nextY)
-          .style('font-size', metrics.fontSizePx)
-          .attr('alignment-baseline', 'middle');
-        this.fitLegendTextToWidth(
-          label,
-          labelText,
-          Math.max(0, this.width - xOffset - markerHalfWidth - metrics.markerTextGap - 8),
-          metrics.fontSize,
-        );
-      }
-
-      nextY += metrics.rowHeight;
+      const halfMarker = item.seriesType == 'line' ? metrics.markerRadius * 2 : metrics.markerRadius;
+      const itemWidth = Math.min(availableWidth, this.getLegendItemWidth(item, metrics));
+      if (bottom && used > 0 && used + itemWidth > availableWidth) { used = 0; y += metrics.rowHeight; }
+      const x = bottom ? inset + used : position == 'Top'
+        ? Math.max(inset, (this.width - Math.min(availableWidth, this.getLegendItemWidth(item, metrics))) / 2) : inset;
+      const label = group.append('text').attr('class', 'epiCurve-legend-label').attr('data-legend-section', section.id)
+        .attr('data-series-index', itemIndex).attr('x', right ? this.width - inset : x + halfMarker * 2 + metrics.markerTextGap)
+        .attr('y', y).attr('text-anchor', right ? 'end' : 'start').style('font-size', metrics.fontSizePx)
+        .attr('alignment-baseline', 'middle');
+      const maxWidth = (bottom ? itemWidth : availableWidth) - halfMarker * 2 - metrics.markerTextGap
+        - (bottom && itemWidth < availableWidth ? metrics.itemGap : 0);
+      const labelWidth = this.fitLegendTextToWidth(label, item.label || '(Empty)', Math.max(0, maxWidth), metrics.fontSize);
+      const markerX = right ? this.width - inset - labelWidth - metrics.markerTextGap - halfMarker : x + halfMarker;
+      this.appendLegendMarker(group, markerX, y, metrics.markerRadius, item.color, item.opacity ?? 1, item.seriesType, item.lineStyle);
+      if (bottom) used += itemWidth; else y += metrics.rowHeight;
     });
+    if (bottom) y += metrics.rowHeight;
   });
 }
 
 generateLegend(epiCurve, colors, fieldNames, opacities = [], seriesTypes = [], lineStyles = [], formatLabels = true) {
-  const legendFontSize = Math.max(6, Number(this.legendLabelSize || 15));
-  const legendFontSizePx = `${legendFontSize}px`;
-  const markerRadius = Math.max(4, Math.round(legendFontSize * 0.35));
-  const markerTextGap = Math.max(8, Math.round(legendFontSize * 0.65));
-  const legendRowHeight = Math.max(22, Math.round(legendFontSize * 1.9));
-  const legendCharWidth = Math.max(5.5, legendFontSize * 0.55);
-  const legendItemGap = Math.max(24, Math.round(legendFontSize * 1.8));
-
-  let xOffset = 50; // default for left position
-  if (this.widgets['epiCurve-legendPosition'] == 'Hide') {
-    return;
-  } else if (this.widgets['epiCurve-legendPosition'] == 'Bottom') {
-    let prevLength = 0;
-    let rowCount = 0;
-    let y = this.height + this.margin.bottom - (Math.max(legendRowHeight, Math.round(this.labelSize * 1.5)) + 14);
-    if (this.selectedGraphType=='Single Date Field' && this.widgets['epiCurve-stackColorBy'] == 'Node Color' && this.commonService.session.style.widgets['node-color-variable'] != 'None') {
-      let field = this.commonService.capitalize(this.commonService.session.style.widgets['node-color-variable']);
-      epiCurve.append("text").attr("x", 70).attr("y", y).text(field + ': ').style("font-size", legendFontSizePx).attr("alignment-baseline","middle")
-      prevLength += field.length + 3;
-    } else if (this.selectedGraphType=='Single Date Field' && this.widgets['epiCurve-stackColorBy'] != 'Node Color' && this.widgets['epiCurve-stackColorBy'] != 'None') {
-      epiCurve.append("text").attr("x", 70).attr("y", y).text(this.widgets['epiCurve-stackColorBy'] + ': ').style("font-size", legendFontSizePx).attr("alignment-baseline","middle")
-      prevLength += this.widgets['epiCurve-stackColorBy'].length + 3;
-    }
-    fieldNames.forEach((name, i) => {
-      // this first section calculates the location for each item/name in the legend
-      let nLength = (formatLabels ? this.getTooltipLabel(name) : String(name ?? '(Empty)')).length
-      let baseX = 70 + legendItemGap * rowCount + prevLength * legendCharWidth;
-      const markerHalfWidth = seriesTypes[i] == 'line' ? markerRadius * 2 : markerRadius;
-      if (baseX + markerHalfWidth + markerTextGap + nLength * legendCharWidth > this.width - 70) {
-        rowCount = 0;
-        y -= legendRowHeight;
-        prevLength = 0;
-        baseX = 70;
-      }
-
-      this.appendLegendMarker(epiCurve, baseX, y, markerRadius, colors[i], opacities[i] ?? 1, seriesTypes[i], lineStyles[i]);
-      const legendLabel = name == null
-        ? '(Empty)'
-        : formatLabels ? this.getTooltipLabel(name) : name.toString();
-      epiCurve.append("text")
-        .attr("class", "epiCurve-legend-label")
-        .attr("data-series-index", i)
-        .attr("x", baseX + markerHalfWidth + markerTextGap)
-        .attr("y", y)
-        .text(legendLabel)
-        .style("font-size", legendFontSizePx)
-        .attr("alignment-baseline","middle")
-
-      prevLength += nLength;
-      rowCount += 1;
-    })
-    return;
-  } else if (this.widgets['epiCurve-legendPosition'] == 'Top') {
-    const longestLabelLength = fieldNames.reduce(
-      (longest, name) => Math.max(longest, String(name ?? '(Empty)').length),
-      0);
-    const estimatedLegendWidth = longestLabelLength * legendCharWidth + markerRadius * 4 + markerTextGap;
-    const centeredX = Math.round((this.width - estimatedLegendWidth) / 2);
-    const referenceStyleX = Math.round(this.width * 0.42);
-    const rightSafeX = Math.max(markerRadius * 2 + 6, this.width - estimatedLegendWidth - 8);
-    xOffset = Math.max(markerRadius * 2 + 6, Math.min(Math.max(centeredX, referenceStyleX), rightSafeX));
-  } else if (this.widgets['epiCurve-legendPosition'] == 'Right') {
-    const legendRightX = this.width - Math.max(12, Math.round(this.labelSize * 0.75));
-    let count = 0;
-
-    if (this.selectedGraphType=='Single Date Field' && this.widgets['epiCurve-stackColorBy'] == 'Node Color' && this.commonService.session.style.widgets['node-color-variable'] != 'None') {
-      const field = `${this.commonService.capitalize(this.commonService.session.style.widgets['node-color-variable'])}:`;
-      const heading = epiCurve.append('text')
-        .attr('class', 'epiCurve-legend-heading')
-        .attr('x', legendRightX)
-        .attr('y', legendRowHeight)
-        .attr('text-anchor', 'end')
-        .style('font-size', legendFontSizePx)
-        .attr('alignment-baseline', 'middle');
-      this.fitLegendTextToWidth(heading, field, Math.max(0, legendRightX - 8), legendFontSize);
-      count += 1;
-    } else if (this.selectedGraphType=='Single Date Field' && this.widgets['epiCurve-stackColorBy'] != 'Node Color' && this.widgets['epiCurve-stackColorBy'] != 'None') {
-      const field = `${this.widgets['epiCurve-stackColorBy']}:`;
-      const heading = epiCurve.append('text')
-        .attr('class', 'epiCurve-legend-heading')
-        .attr('x', legendRightX)
-        .attr('y', legendRowHeight)
-        .attr('text-anchor', 'end')
-        .style('font-size', legendFontSizePx)
-        .attr('alignment-baseline', 'middle');
-      this.fitLegendTextToWidth(heading, field, Math.max(0, legendRightX - 8), legendFontSize);
-      count += 1;
-    }
-
-    fieldNames.forEach((name, i) => {
-      const markerHalfWidth = seriesTypes[i] == 'line' ? markerRadius * 2 : markerRadius;
-      const legendLabel = name == null
-        ? '(Empty)'
-        : formatLabels ? this.getTooltipLabel(name) : name.toString();
-      const y = legendRowHeight * (count + 1);
-      const maxTextWidth = Math.max(0, legendRightX - markerTextGap - markerHalfWidth * 2 - 8);
-      const text = epiCurve.append('text')
-        .attr('class', 'epiCurve-legend-label')
-        .attr('data-series-index', i)
-        .attr('x', legendRightX)
-        .attr('y', y)
-        .attr('text-anchor', 'end')
-        .style('font-size', legendFontSizePx)
-        .attr('alignment-baseline', 'middle');
-      const renderedTextWidth = this.fitLegendTextToWidth(text, legendLabel, maxTextWidth, legendFontSize);
-      const markerX = legendRightX - renderedTextWidth - markerTextGap - markerHalfWidth;
-
-      this.appendLegendMarker(epiCurve, markerX, y, markerRadius, colors[i], opacities[i] ?? 1, seriesTypes[i], lineStyles[i]);
-      count += 1;
-    });
-    return;
-  }
-  let count = 0;
-  if (this.selectedGraphType=='Single Date Field' && this.widgets['epiCurve-stackColorBy'] == 'Node Color' && this.commonService.session.style.widgets['node-color-variable'] != 'None') {
-    let field = this.commonService.capitalize(this.commonService.session.style.widgets['node-color-variable']);
-    epiCurve.append("text").attr("x", xOffset).attr("y", legendRowHeight).text(field + ': ').style("font-size", legendFontSizePx).attr("alignment-baseline","middle")
-    count += 1;
-  } else if (this.selectedGraphType=='Single Date Field' && this.widgets['epiCurve-stackColorBy'] != 'Node Color' && this.widgets['epiCurve-stackColorBy'] != 'None') {
-    epiCurve.append("text").attr("x", xOffset).attr("y", legendRowHeight).text(this.widgets['epiCurve-stackColorBy'] + ': ').style("font-size", legendFontSizePx).attr("alignment-baseline","middle")
-    count += 1;
-  }
-  fieldNames.forEach((name, i) => {
-    const markerHalfWidth = seriesTypes[i] == 'line' ? markerRadius * 2 : markerRadius;
-    this.appendLegendMarker(epiCurve, xOffset, legendRowHeight * (count + 1), markerRadius, colors[i], opacities[i] ?? 1, seriesTypes[i], lineStyles[i]);
-    const legendLabel = name == null
-      ? '(Empty)'
-      : formatLabels ? this.getTooltipLabel(name) : name.toString();
-    epiCurve.append("text")
-      .attr("class", "epiCurve-legend-label")
-      .attr("data-series-index", i)
-      .attr("x", xOffset + markerHalfWidth + markerTextGap)
-      .attr("y", legendRowHeight * (count + 1))
-      .text(legendLabel)
-      .style("font-size", legendFontSizePx)
-      .attr("alignment-baseline","middle")
-    count += 1;
-  })
+  const field = this.getCurrentStackColorVariable();
+  const title = this.selectedGraphType == 'Single Date Field' && this.widgets['epiCurve-stackColorBy'] != 'None' && field && field != 'None'
+    ? this.getTooltipLabel(field) + ':' : '';
+  this.generateLegendSections(epiCurve, [{id: 'series', title, items: fieldNames.map((name, index) => ({
+    color: colors[index], label: formatLabels ? this.getTooltipLabel(name) : String(name ?? '(Empty)'),
+    opacity: opacities[index] ?? 1, seriesType: seriesTypes[index] || 'bar', lineStyle: lineStyles[index] || 'Solid',
+  }))}]);
 }
 
 private appendLegendMarker(
@@ -2844,6 +2791,7 @@ onLegendPositionChange() {
 
 onLegendLabelSizeChange() {
   this.legendLabelSize = Number(this.legendLabelSize);
+  this.widgets['epiCurve-legendLabelSize'] = this.legendLabelSize;
   this.refresh();
 }
 

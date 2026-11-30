@@ -23,7 +23,7 @@
 
 @if (viewActive) {
   <p-dialog id="epiCurve-settings-pane" [(visible)]="ShowEpiSettingsPane" header="Epi Curve Settings"
-    [style]="{width: '640px'}" appendTo="body">
+    [style]="{width: '640px', 'max-width': 'calc(100vw - 24px)'}" appendTo="body">
     <tabset class="tab-container tabbable-line">
       <tab heading="{{'Graph' | localize}}" [active]="true" customClass="m-tabs__item">
         <div class="tab-pane fade show active" id="table-node-settings" role="tabpanel" aria-labelledby="nodes-tab">
@@ -42,7 +42,7 @@
                         Add up to four series. Map each series to a date field and choose whether it is displayed as a bar or a line.
                         Bar series are grouped in Side by Side mode and layered in Overlay mode.
                         In Overlay, one Count or Sum bar series can also be stacked by category from Order &amp; Color.
-                        Every series uses the left axis unless bars and lines are mixed; then bars use the right axis.
+                        Automatic assigns bars to the right axis when mixed with lines. Choose Left or Right to override it.
                       </span>
                     </span>
                   }
@@ -86,7 +86,7 @@
                             [class.epi-series-axis-badge--right]="getSeriesAxis(seriesIndex) == 'Right'"
                             [attr.data-series-axis]="getSeriesAxis(seriesIndex).toLowerCase()"
                             [attr.aria-label]="'Series ' + (seriesIndex + 1) + ' uses the ' + getSeriesAxis(seriesIndex) + ' axis'"
-                            title="Lines use the left axis. Bars use the right axis when combined with lines; otherwise bars use the left axis.">
+                            title="The resolved axis for this series. Change its Axis setting below to override Automatic.">
                             Axis: {{ getSeriesAxis(seriesIndex) }}
                           </span>
                           @if (seriesIndex > 0) {
@@ -117,7 +117,7 @@
                       @if (getDateFieldValidationMessage(seriesIndex)) {
                         <div class="epi-field-validation" role="alert">{{ getDateFieldValidationMessage(seriesIndex) }}</div>
                       }
-                      <div class="form-group row" title="Select the numeric field used by Sum, Last, or Average. Count does not require a value field.">
+                      <div class="form-group row" title="Select the numeric field used by Sum, Last, Average, or Median. Count does not require a value field.">
                         <div class="col-4">
                           <label [for]="'epi-value-field-select-' + (seriesIndex + 1)">Value Field {{ seriesIndex + 1 }}</label>
                         </div>
@@ -127,10 +127,18 @@
                             (ngModelChange)="onValueFieldChange(seriesIndex)"></p-select>
                         </div>
                       </div>
+                      <div class="form-group row" title="Automatic separates bars and lines when mixed. Choose Left or Right to assign the series yourself.">
+                        <div class="col-4"><label [for]="'epi-series-axis-select-' + (seriesIndex + 1)">Axis {{ seriesIndex + 1 }}</label></div>
+                        <div class="col-8">
+                          <p-select [inputId]="'epi-series-axis-select-' + (seriesIndex + 1)" [options]="axisOptions" appendTo="body"
+                            class="width-percent-100" [(ngModel)]="widgets['epiCurve-series-axes'][seriesIndex]"
+                            (ngModelChange)="onSeriesAxisChange()"></p-select>
+                        </div>
+                      </div>
                       @if (getValueFieldValidationMessage(seriesIndex)) {
                         <div class="epi-field-validation" role="alert">{{ getValueFieldValidationMessage(seriesIndex) }}</div>
                       }
-                      <div class="form-group row" title="Choose how records within each date bin are reduced to one value. Last uses the value from the latest dated record in the bin.">
+                      <div class="form-group row" [title]="aggregationHelpText">
                         <div class="col-4">
                           <label [for]="'epi-aggregation-select-' + (seriesIndex + 1)">Aggregation {{ seriesIndex + 1 }}</label>
                         </div>
@@ -139,6 +147,21 @@
                             class="width-percent-100" [disabled]="widgets['epiCurve-value-fields'][seriesIndex] == 'None'"
                             [(ngModel)]="widgets['epiCurve-series-aggregations'][seriesIndex]"
                             (ngModelChange)="onSeriesAggregationChange(seriesIndex)"></p-select>
+                        </div>
+                      </div>
+                      <div class="form-group row">
+                        <div class="offset-4 col-8">
+                          <div class="form-check">
+                            <input type="checkbox" class="form-check-input" [id]="'epi-skip-missing-' + (seriesIndex + 1)"
+                              [disabled]="getSeriesAggregation(seriesIndex) == 'Count'"
+                              [ngModel]="getSeriesSkipMissing(seriesIndex)"
+                              (ngModelChange)="setSeriesSkipMissing(seriesIndex, $event)"
+                              [attr.aria-describedby]="'epi-skip-missing-help-' + (seriesIndex + 1)">
+                            <label class="form-check-label" [for]="'epi-skip-missing-' + (seriesIndex + 1)">Skip missing values</label>
+                          </div>
+                          <small class="form-text text-muted" [id]="'epi-skip-missing-help-' + (seriesIndex + 1)">
+                            Bins without valid numeric values become gaps. Recorded zeros stay visible. Does not apply to Count.
+                          </small>
                         </div>
                       </div>
                       <div class="form-group row" title="Optionally apply a running total after aggregation. Leave this off when the value field already contains cumulative values.">
@@ -220,6 +243,23 @@
         </div>
       </tab>
       <tab heading="{{'Appearance' | localize}}" customClass="m-tabs__item">
+        <section class="epi-appearance-section" aria-labelledby="epi-appearance-text-heading">
+          <h3 id="epi-appearance-text-heading" class="epi-appearance-section__heading">Chart Text</h3>
+          <div class="form-group row" title="Optional title centered above the chart. Leave blank to omit it.">
+            <div class="col-4"><label for="epi-chart-title">Chart Title</label></div>
+            <div class="col-8">
+              <input id="epi-chart-title" type="text" class="form-control form-control-sm" maxlength="500"
+                [(ngModel)]="widgets['epiCurve-chartTitle']" (ngModelChange)="onAxisTitleChange()">
+            </div>
+          </div>
+          <div class="form-group row" title="Optional note below the axes and legend. Included in PNG and SVG exports.">
+            <div class="col-4"><label for="epi-footnote">Footnote</label></div>
+            <div class="col-8">
+              <textarea id="epi-footnote" class="form-control form-control-sm" rows="2" maxlength="1000"
+                [(ngModel)]="widgets['epiCurve-footnote']" (ngModelChange)="onAxisTitleChange()"></textarea>
+            </div>
+          </div>
+        </section>
         <section class="epi-appearance-section" aria-labelledby="epi-appearance-legend-heading">
           <h3 id="epi-appearance-legend-heading" class="epi-appearance-section__heading">Legend</h3>
           <div class="form-group row" title="Select where to display the legend.">
@@ -233,7 +273,7 @@
           @if (widgets['epiCurve-legendPosition'] != 'Hide') {
             <div class="form-group row node-label-row" title="Select a font size for legend labels.">
               <div class="col-4 padding-right-5"><label>Legend Size</label></div>
-              <div class="col-8"><input type="range" class="custom-range" min="10" step="2" max="28" [(ngModel)]="legendLabelSize" (ngModelChange)="onLegendLabelSizeChange()"></div>
+              <div class="col-8"><input aria-label="Legend Size" type="range" class="custom-range" min="10" step="2" max="28" [(ngModel)]="legendLabelSize" (ngModelChange)="onLegendLabelSizeChange()"></div>
             </div>
           }
         </section>
@@ -311,10 +351,43 @@
           </div>
           <div class="form-group row node-label-row" title="Select a font Size for axis labels.">
             <div class="col-4 padding-right-5"><label>Label Size</label></div>
-            <div class="col-8"><input type="range" class="custom-range" min="10" step="2" max="28" [(ngModel)]="labelSize" (ngModelChange)="onLabelSizeChange()"></div>
+            <div class="col-8"><input aria-label="Label Size" type="range" class="custom-range" min="10" step="2" max="28" [(ngModel)]="labelSize" (ngModelChange)="onLabelSizeChange()"></div>
           </div>
         </section>
 
+      </tab>
+      <tab heading="Annotations" customClass="m-tabs__item">
+        <p class="epi-annotation-help">Mark important dates with a label and a vertical guide. Annotations within the plotted date range are included in PNG and SVG exports.</p>
+        <div class="form-group row">
+          <div class="col-4"><label for="epi-show-annotations">Show annotations</label></div>
+          <div class="col-8"><input id="epi-show-annotations" type="checkbox" [(ngModel)]="widgets['epiCurve-showAnnotations']" (ngModelChange)="onAnnotationChange()"></div>
+        </div>
+        <div class="form-group row">
+          <div class="col-4"><label for="epi-annotation-size">Annotation Size</label></div>
+          <div class="col-8"><input id="epi-annotation-size" type="range" class="custom-range" min="10" max="24" step="1"
+            [(ngModel)]="widgets['epiCurve-annotationSize']" (ngModelChange)="onAnnotationChange()"></div>
+        </div>
+        @for (annotation of annotations; track $index; let annotationIndex = $index) {
+          <section class="epi-annotation-card" [attr.data-annotation-index]="annotationIndex">
+            <div class="epi-annotation-fields">
+              <div><label [for]="'epi-annotation-date-' + annotationIndex">Date {{ annotationIndex + 1 }}</label>
+                <input type="date" class="form-control form-control-sm" [id]="'epi-annotation-date-' + annotationIndex"
+                  [(ngModel)]="annotation.date" (ngModelChange)="onAnnotationChange()"></div>
+              <div class="epi-annotation-label-field"><label [for]="'epi-annotation-label-' + annotationIndex">Label {{ annotationIndex + 1 }}</label>
+                <input type="text" maxlength="160" class="form-control form-control-sm" [id]="'epi-annotation-label-' + annotationIndex"
+                  [(ngModel)]="annotation.label" (ngModelChange)="onAnnotationChange()"></div>
+              <div><label [for]="'epi-annotation-color-' + annotationIndex">Color</label>
+                <input type="color" class="form-control form-control-sm" [id]="'epi-annotation-color-' + annotationIndex"
+                  [ngModel]="annotation.color" (change)="annotation.color = $any($event.target).value; onAnnotationChange()"></div>
+              <button type="button" class="btn btn-sm epi-remove-series" [attr.aria-label]="'Remove annotation ' + (annotationIndex + 1)"
+                (click)="removeAnnotation(annotationIndex)"><i class="pi pi-trash" aria-hidden="true"></i></button>
+            </div>
+            @if (getAnnotationValidationMessage(annotation)) {
+              <p class="epi-annotation-help" role="status">{{ getAnnotationValidationMessage(annotation) }}</p>
+            }
+          </section>
+        }
+        <button id="epi-add-annotation" type="button" class="btn btn-primary btn-sm" [disabled]="annotations.length >= maxAnnotations" (click)="addAnnotation()">Add annotation</button>
       </tab>
       <tab heading="{{'Order & Color' | localize}}" customClass="m-tabs__item">
         @if (selectedGraphType=='Single Date Field' || selectedGraphType=='Multi: Overlay') {
@@ -421,6 +494,14 @@
                 {{ summary.invalidValueRecords == 1 ? 'its value' : 'their values' }} in
                 {{ getFieldLabel(widgets['epiCurve-value-fields'][seriesIndex]) }}
                 {{ summary.invalidValueRecords == 1 ? 'is' : 'are' }} missing or nonnumeric.</span>
+            </div>
+          }
+          @if (summary.negativeValueRecords > 0) {
+            <div class="epi-exclusion-dialog__reason">
+              <i class="pi pi-exclamation-circle" aria-hidden="true"></i>
+              <span>{{ summary.negativeValueRecords }} {{ summary.negativeValueRecords == 1 ? 'record was' : 'records were' }} excluded because
+                {{ summary.negativeValueRecords == 1 ? 'its value' : 'their values' }} in {{ getFieldLabel(widgets['epiCurve-value-fields'][seriesIndex]) }}
+                {{ summary.negativeValueRecords == 1 ? 'is' : 'are' }} negative. Epi Curve numeric series require zero or positive values.</span>
             </div>
           }
         </section>

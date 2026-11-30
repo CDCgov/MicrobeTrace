@@ -29,7 +29,7 @@ export type EpiCurveFieldLabel =
   | 'Tick Unit';
 
 export type EpiCurveBinSize = 'Day' | 'Week' | 'Month' | 'Quarter' | 'Year';
-export type EpiCurveAggregation = 'Count' | 'Sum' | 'Last' | 'Average';
+export type EpiCurveAggregation = 'Count' | 'Sum' | 'Last' | 'Average' | 'Median';
 export type EpiCurveLineStyle = 'Solid' | 'Dashed';
 export type EpiCurveLegendPosition = 'Hide' | 'Left' | 'Top' | 'Right' | 'Bottom';
 export type EpiCurveRangeLabel = 'Label Size' | 'Legend Size';

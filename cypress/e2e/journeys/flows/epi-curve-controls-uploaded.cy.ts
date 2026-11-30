@@ -224,7 +224,7 @@ describe('Journey Flow - Epi Curve controls on uploaded data', () => {
     cy.get('[data-testid="epi-excluded-data-button"]')
       .should('be.visible')
       .click({ force: true });
-    cy.get('[data-testid="epi-excluded-data-dialog"]')
+    cy.contains('.p-dialog:visible .p-dialog-title', 'Excluded Data Points').parents('.p-dialog')
       .should('contain.text', '30 of 33 records plotted.')
       .and('contain.text', '3 records were excluded because their dates in Date of symptom onset Date are missing or invalid.');
     cy.closeSettingsPane('Excluded Data Points');
@@ -246,7 +246,7 @@ describe('Journey Flow - Epi Curve controls on uploaded data', () => {
     });
 
     cy.get('[data-testid="epi-excluded-data-button"]').click({ force: true });
-    cy.get('[data-testid="epi-excluded-data-dialog"]')
+    cy.contains('.p-dialog:visible .p-dialog-title', 'Excluded Data Points').parents('.p-dialog')
       .should('contain.text', '29 of 33 records plotted.')
       .and('contain.text', '3 records were excluded because their dates in Date of symptom onset Date are missing or invalid.')
       .and('contain.text', '1 record was excluded because its value in Zipcode is missing or nonnumeric.');
@@ -725,7 +725,7 @@ describe('Journey Flow - Epi Curve controls on uploaded data', () => {
     selectEpiCurveSettingsTab('Appearance');
     getEpiSettingsDialog()
       .find('.epi-stack-colors-note')
-      .should('contain.text', 'Last and Average remain unstacked');
+      .should('contain.text', 'Last, Average, and Median remain unstacked');
     getEpiSettingsDialog()
       .find('#epi-stack-color-by-select')
       .should('have.attr', 'aria-disabled', 'true');
@@ -753,7 +753,7 @@ describe('Journey Flow - Epi Curve controls on uploaded data', () => {
     getEpiSettingsDialog().find('.epi-series-help-tooltip__content')
       .should('be.visible')
       .and('contain.text', 'Add up to four series')
-      .and('contain.text', 'bars use the right axis');
+      .and('contain.text', 'Choose Left or Right to override it');
     getEpiSettingsDialog().find('.epi-series-help-tooltip__trigger').blur();
     getEpiSettingsDialog().find('.epi-series-help-tooltip__content').should('not.be.visible');
     getEpiSettingsDialog().find('.epi-series-card').should('have.length', 1);
@@ -841,7 +841,7 @@ describe('Journey Flow - Epi Curve controls on uploaded data', () => {
     cy.get('#epiCurveSVG .epiCurve-legend-label')
       .then(($labels) => {
         expect([...$labels].map((label) => String(label.textContent || '').trim()))
-          .to.deep.equal(['Collection Date', 'Zip code', 'Zip code']);
+          .to.deep.equal(['Collection Date', 'Zip code (Last)', 'Zip code (Ave.)']);
       });
 
     setEpiCurveSeriesLabel(0, 'Reported cases');

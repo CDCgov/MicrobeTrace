@@ -6,6 +6,9 @@
 
   #epiCurve {
     padding-top: 50px;
+    overflow: auto;
+    max-width: 100%;
+    box-sizing: border-box;
   }
   #epiCurve .axis--grid .domain {
     fill: #ddd;
@@ -284,3 +287,10 @@
   .epi-stack-drag-handle:active {
     cursor: grabbing;
   }
+
+  .epi-annotation-help { color: #495057; font-size: 0.82rem; margin: 8px 0; }
+  .epi-annotation-card { background: #f8f9fa; border: 1px solid #dee2e6; border-radius: 4px; padding: 10px; margin-bottom: 10px; }
+  .epi-annotation-fields { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 8px; }
+  .epi-annotation-fields > div { min-width: 0; }
+  .epi-annotation-label-field { flex: 1 1 170px; }
+  .epi-annotation-fields input[type=color] { width: 44px; padding: 2px; }

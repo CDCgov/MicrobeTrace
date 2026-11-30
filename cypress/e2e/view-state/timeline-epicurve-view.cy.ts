@@ -32,12 +32,12 @@ describe('Epi Curve / Timeline View', () => {
         .within(() => {
           cy.get('.nav-link').then(($tabs) => {
             expect([...$tabs].map((tab) => String(tab.textContent || '').trim()))
-              .to.deep.equal(['Graph', 'Appearance', 'Order & Color']);
+              .to.deep.equal(['Graph', 'Appearance', 'Annotations', 'Order & Color']);
           });
           cy.contains('.nav-link', /^Appearance$/).click({ force: true });
           cy.get('.epi-appearance-section__heading:visible').then(($headings) => {
             expect([...$headings].map((heading) => String(heading.textContent || '').trim()))
-              .to.deep.equal(['Legend', 'Labels']);
+              .to.deep.equal(['Chart Text', 'Legend', 'Labels']);
           });
           cy.contains('.nav-link', /^Order & Color$/).click({ force: true });
           cy.get('.epi-appearance-section__heading:visible').should('have.text', 'Stack Colors');
@@ -280,10 +280,10 @@ describe('Epi Curve / Timeline View', () => {
         cy.contains('#global-settings-modal .nav-link', 'Styling').click();
         cy.get('#node-color-variable').click()
         cy.get('li[role="option"]').contains('None').click()
-        cy.get('#node-color').invoke('val', '#ff0000').trigger('input');
+        cy.get('#node-color').invoke('val', '#ff0000').trigger('input').trigger('change');
 
         cy.get('#epiCurveSVG .epiCurve-epi-curve rect')
-          .then(($rects) => {
+          .should(($rects) => {
             const rectFills = [...$rects]
               .map((c) => c.getAttribute('fill') || '')
               .filter(Boolean)
