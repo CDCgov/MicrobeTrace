@@ -3618,11 +3618,11 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Aft
         const temporalStyles: cytoscape.StylesheetCSS[] = [
             {
                 selector: 'node[temporalChangeStatus = "historical"]',
-                style: { opacity: 0.2 }
+                css: { opacity: 0.2 }
             },
             {
                 selector: 'node[temporalChangeStatus = "changed"]',
-                style: {
+                css: {
                     'border-color': '#7c3aed',
                     'border-width': 4,
                     'overlay-color': '#7c3aed',
@@ -3632,7 +3632,7 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Aft
             },
             {
                 selector: 'node[temporalChangeStatus = "new"]',
-                style: {
+                css: {
                     'border-color': '#f97316',
                     'border-width': 5,
                     'overlay-color': '#f97316',
@@ -3642,11 +3642,12 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Aft
             },
             {
                 selector: 'edge[temporalChangeStatus = "historical"]',
-                style: { 'line-opacity': 0.14 }
+                css: { 'line-opacity': 0.14 }
             },
             {
                 selector: 'edge[temporalChangeStatus = "new"]',
-                style: {
+                css: {
+                    // @ts-ignore Cytoscape supports edge underlays; the bundled typings omit them.
                     'underlay-color': '#0ea5e9',
                     'underlay-opacity': 0.82,
                     'underlay-padding': 3
@@ -3654,8 +3655,9 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Aft
             },
             {
                 selector: 'edge[temporalChangeStatus = "bridge"]',
-                style: {
+                css: {
                     'line-style': 'dashed',
+                    // @ts-ignore Cytoscape supports edge underlays; the bundled typings omit them.
                     'underlay-color': '#7c3aed',
                     'underlay-opacity': 0.9,
                     'underlay-padding': 4
@@ -3663,7 +3665,7 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Aft
             },
             {
                 selector: 'node[temporalChangeStatus]:selected',
-                style: {
+                css: {
                     'border-color': 'data(selectedBorderColor)',
                     'border-width': 6,
                     opacity: 1

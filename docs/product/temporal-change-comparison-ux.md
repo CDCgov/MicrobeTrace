@@ -162,4 +162,3 @@ Selecting an item can open the existing details surface with a small **Change si
 3. Can links have their own event date, or should a link appear when both endpoint cases are active?
 4. What quiet period and event type define a reactivated cluster?
 5. Should historical context include only the baseline state or everything before the current date?
-
