@@ -52,6 +52,7 @@ import { TimelineComponent } from './visualizationComponents/TimelineComponent/t
 import { TwoDComponent } from './visualizationComponents/TwoDComponent/twoD-plugin.component';
 import { TransmissionChainExplorerComponent } from './visualizationComponents/TransmissionChainExplorerComponent/transmission-chain-explorer.component';
 import { AllelicTreeComponent } from './features/tree-analytics/components/allelic-tree/allelic-tree.component';
+import { ThresholdSensitivityPanelComponent } from './visualizationComponents/TwoDComponent/threshold-sensitivity-panel.component';
 import { TableComponent } from './visualizationComponents/TableComponent/table-plugin-component';
 import { NetworkStatisticsComponent } from './visualizationComponents/NetworkStatisticsComponent/network-statistics-plugin.component';
 import { MapComponent } from './visualizationComponents/MapComponent/map-plugin.component';
@@ -119,6 +120,7 @@ export class TestedComponent {
         TwoDComponent,
         TransmissionChainExplorerComponent,
         AllelicTreeComponent,
+        ThresholdSensitivityPanelComponent,
         TableComponent,
         NetworkStatisticsComponent,
         GoldenLayoutHostComponent,
