@@ -2529,9 +2529,9 @@ export class FilesComponent extends BaseComponentDirective implements OnInit {
       };
     }
     if (noRenderableThreshold) {
-      this.showMessage(` - Smart Launch found no clustered threshold within the ${renderLimit.toLocaleString()}-link browser limit; using a bounded network backbone at the composite-score leader ${threshold}.`);
+      this.showMessage(` - Smart Launch found no clustered threshold within the recommended ${renderLimit.toLocaleString()}-link All-links display limit; using the composite-score leader ${threshold}. Drawing all links may require confirmation in the 2D view.`);
     } else if (renderLimit !== null && recommendedIndex !== summary.recommendedIndex) {
-      this.showMessage(` - Smart Launch selected threshold ${threshold} (Component Structure Score ${score.toFixed(1)}), the highest-scoring option within the ${renderLimit.toLocaleString()}-link browser limit.`);
+      this.showMessage(` - Smart Launch selected threshold ${threshold} (Component Structure Score ${score.toFixed(1)}), the highest-scoring option within the recommended ${renderLimit.toLocaleString()}-link All-links display limit.`);
     } else {
       this.showMessage(` - Smart Launch selected threshold ${threshold} (Component Structure Score ${score.toFixed(1)}).`);
     }

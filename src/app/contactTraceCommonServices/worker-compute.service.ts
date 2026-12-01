@@ -43,14 +43,21 @@ interface ComputePatristicOptions {
 
 interface PatristicVisibleEdgeGuardrails {
   warningThreshold: number;
-  hardLimit: number;
+  recommendedLimit: number;
+  emergencyLimit: number;
 }
 
 interface PatristicGuardrailResult {
   warningThreshold: number;
+  recommendedLimit: number;
+  emergencyLimit: number;
+  recommendedLimitExceeded: boolean;
+  emergencyLimitHit: boolean;
+  /** @deprecated Kept for session/performance compatibility. */
   hardLimit: number;
   matchedEdgeCount: number;
   warningHit: boolean;
+  /** @deprecated True only when the emergency limit blocks generation. */
   hardLimitHit: boolean;
   threshold: number;
   message: string;
@@ -96,7 +103,8 @@ interface PatristicDistanceAnalysisResult {
 }
 
 const DEFAULT_NEWICK_VISIBLE_LINK_WARNING_THRESHOLD = 75000;
-const DEFAULT_NEWICK_VISIBLE_LINK_HARD_LIMIT = 100000;
+const DEFAULT_NEWICK_ALL_LINKS_RECOMMENDED_LIMIT = 100000;
+const DEFAULT_NEWICK_VISIBLE_LINK_EMERGENCY_LIMIT = 1000000;
 const DEFAULT_NEWICK_THRESHOLD_ANALYSIS_PAIR_LIMIT = 500000;
 
 /**
@@ -941,17 +949,24 @@ export class WorkerComputeService {
   private getPatristicVisibleEdgeGuardrails(session?: any): PatristicVisibleEdgeGuardrails {
     const overrides = session?.meta?.guardrails || {};
     const overrideWarning = Number(overrides.newickVisibleLinkWarningThreshold);
-    const overrideHardLimit = Number(overrides.newickVisibleLinkHardLimit);
-    const hardLimit = Number.isFinite(overrideHardLimit) && overrideHardLimit > 0
-      ? Math.floor(overrideHardLimit)
-      : DEFAULT_NEWICK_VISIBLE_LINK_HARD_LIMIT;
+    const overrideRecommendedLimit = Number(
+      overrides.newickAllLinksRecommendedLimit ?? overrides.newickVisibleLinkHardLimit
+    );
+    const overrideEmergencyLimit = Number(overrides.newickVisibleLinkEmergencyLimit);
+    const recommendedLimit = Number.isFinite(overrideRecommendedLimit) && overrideRecommendedLimit > 0
+      ? Math.floor(overrideRecommendedLimit)
+      : DEFAULT_NEWICK_ALL_LINKS_RECOMMENDED_LIMIT;
+    const emergencyLimit = Number.isFinite(overrideEmergencyLimit) && overrideEmergencyLimit > recommendedLimit
+      ? Math.floor(overrideEmergencyLimit)
+      : Math.max(DEFAULT_NEWICK_VISIBLE_LINK_EMERGENCY_LIMIT, recommendedLimit + 1);
     const warningThreshold = Number.isFinite(overrideWarning) && overrideWarning > 0
       ? Math.floor(overrideWarning)
       : DEFAULT_NEWICK_VISIBLE_LINK_WARNING_THRESHOLD;
 
     return {
-      hardLimit,
-      warningThreshold: Math.min(warningThreshold, hardLimit),
+      recommendedLimit,
+      emergencyLimit,
+      warningThreshold: Math.min(warningThreshold, recommendedLimit),
     };
   }
 
@@ -963,21 +978,28 @@ export class WorkerComputeService {
     threshold: number,
     matchedEdgeCount: number,
     guardrails: PatristicVisibleEdgeGuardrails,
-    hardLimitHit: boolean,
+    emergencyLimitHit: boolean,
   ): PatristicGuardrailResult | undefined {
-    const warningHit = hardLimitHit || matchedEdgeCount >= guardrails.warningThreshold;
+    const recommendedLimitExceeded = matchedEdgeCount > guardrails.recommendedLimit;
+    const warningHit = emergencyLimitHit || recommendedLimitExceeded || matchedEdgeCount >= guardrails.warningThreshold;
     if (!warningHit) return undefined;
 
-    const message = hardLimitHit
-      ? `Newick threshold ${threshold} exceeded the ${this.formatCount(guardrails.hardLimit)} visible-link browser guardrail. MicrobeTrace did not add the additional Newick links for this threshold; lower the threshold, filter the network, or subset the tree before rendering.`
-      : `Newick threshold ${threshold} produced ${this.formatCount(matchedEdgeCount)} visible links, which may render slowly in the browser. Consider filtering, subsetting, or using a stricter threshold.`;
+    const message = emergencyLimitHit
+      ? `Newick threshold ${threshold} exceeded the ${this.formatCount(guardrails.emergencyLimit)} emergency browser limit. MicrobeTrace did not add the additional Newick links for this threshold; lower the threshold or subset the tree before rendering.`
+      : recommendedLimitExceeded
+        ? `Newick threshold ${threshold} produced ${this.formatCount(matchedEdgeCount)} links. Overview and Detailed remain available, but showing all links exceeds the recommended ${this.formatCount(guardrails.recommendedLimit)}-link display limit and may respond more slowly.`
+        : `Newick threshold ${threshold} produced ${this.formatCount(matchedEdgeCount)} links, which may render slowly in the browser.`;
 
     return {
       warningThreshold: guardrails.warningThreshold,
-      hardLimit: guardrails.hardLimit,
+      recommendedLimit: guardrails.recommendedLimit,
+      emergencyLimit: guardrails.emergencyLimit,
+      recommendedLimitExceeded,
+      emergencyLimitHit,
+      hardLimit: guardrails.recommendedLimit,
       matchedEdgeCount,
       warningHit,
-      hardLimitHit,
+      hardLimitHit: emergencyLimitHit,
       threshold,
       message,
     };
@@ -996,7 +1018,9 @@ export class WorkerComputeService {
   }
 
   private recordPatristicGuardrailWarning(session: any, guardrail?: PatristicGuardrailResult): void {
-    if (!session || !guardrail?.message) {
+    // Recommended-limit guidance is rendered locally by the 2D Link detail
+    // control. Reserve the global warning banner for a generation failure.
+    if (!session || !guardrail?.message || !guardrail.emergencyLimitHit) {
       this.clearPatristicGuardrailWarnings(session);
       return;
     }
@@ -1005,18 +1029,22 @@ export class WorkerComputeService {
       session.warnings = [];
     }
 
-    const id = `newick-visible-link-guardrail-${guardrail.threshold}-${guardrail.hardLimit}`;
+    const id = `newick-visible-link-guardrail-${guardrail.threshold}-${guardrail.emergencyLimit}`;
     const existingIndex = session.warnings.findIndex((warning: any) => warning?.id === id);
     const warning = {
       id,
       type: 'newick-visible-link-guardrail',
-      severity: guardrail.hardLimitHit ? 'error' : 'warning',
+      severity: guardrail.emergencyLimitHit ? 'error' : 'warning',
       message: guardrail.message,
       threshold: guardrail.threshold,
       matchedEdgeCount: guardrail.matchedEdgeCount,
       warningThreshold: guardrail.warningThreshold,
       hardLimit: guardrail.hardLimit,
       hardLimitHit: guardrail.hardLimitHit,
+      recommendedLimit: guardrail.recommendedLimit,
+      recommendedLimitExceeded: guardrail.recommendedLimitExceeded,
+      emergencyLimit: guardrail.emergencyLimit,
+      emergencyLimitHit: guardrail.emergencyLimitHit,
       fallbackApplied: guardrail.fallbackApplied,
       fallbackLinkCount: guardrail.fallbackLinkCount,
       fallbackType: guardrail.fallbackType,
@@ -1308,8 +1336,8 @@ export class WorkerComputeService {
     const check = options.check ?? true;
     const edgeStart = Date.now();
     const guardrails = this.getPatristicVisibleEdgeGuardrails(session);
-    const usingGuardrailLimit = options.maxEdges === undefined;
-    const effectiveMaxEdges = usingGuardrailLimit ? guardrails.hardLimit + 1 : options.maxEdges;
+    const usingEmergencyLimit = options.maxEdges === undefined;
+    const effectiveMaxEdges = usingEmergencyLimit ? guardrails.emergencyLimit + 1 : options.maxEdges;
 
     return new Promise((resolve, reject) => {
       let newLinks = 0;
@@ -1339,18 +1367,18 @@ export class WorkerComputeService {
         error: (err) => reject(err),
         complete: async () => {
           const matchedEdgeCount = finalTimings?.emittedEdgeCount ?? pendingLinks.length;
-          const hardLimitHit =
-            (usingGuardrailLimit && Boolean(finalTimings?.maxEdgesHit)) ||
-            matchedEdgeCount > guardrails.hardLimit;
+          const emergencyLimitHit =
+            (usingEmergencyLimit && Boolean(finalTimings?.maxEdgesHit)) ||
+            matchedEdgeCount > guardrails.emergencyLimit;
           let guardrail = this.buildPatristicGuardrailResult(
             threshold,
             matchedEdgeCount,
             guardrails,
-            hardLimitHit,
+            emergencyLimitHit,
           );
           let fallback: PatristicMergeResult['fallback'];
 
-          if (!hardLimitHit) {
+          if (!emergencyLimitHit) {
             for (const link of pendingLinks) {
               newLinks += addLink(link, check);
               totalLinks++;
@@ -1370,7 +1398,7 @@ export class WorkerComputeService {
               newLinks = fallback.newLinks;
               totalLinks = fallback.totalLinks;
               this.patristicGuardrailFallbackThresholds.add(
-                this.buildPatristicGuardrailFallbackKey(threshold, distanceOrigin, guardrails.hardLimit)
+                this.buildPatristicGuardrailFallbackKey(threshold, distanceOrigin, guardrails.emergencyLimit)
               );
 
               if (guardrail) {
@@ -1584,7 +1612,7 @@ export class WorkerComputeService {
     const fallbackKey = this.buildPatristicGuardrailFallbackKey(
       threshold,
       distanceOrigin,
-      guardrails.hardLimit
+      guardrails.emergencyLimit
     );
 
     if (!this.hasCachedPatristicTree(newickString)) {
@@ -1680,7 +1708,7 @@ export class WorkerComputeService {
     thresholds: number[],
     session?: any,
   ): Promise<{ index: number; hardLimit: number }> {
-    const hardLimit = this.getPatristicVisibleEdgeGuardrails(session).hardLimit;
+    const hardLimit = this.getPatristicVisibleEdgeGuardrails(session).recommendedLimit;
     let low = 0;
     let high = thresholds.length - 1;
     let index = -1;

@@ -7391,7 +7391,7 @@ ${warnings.join('\n')}`,
                 : -1;
             const recommendationIndex = constrainedIndex >= 0 ? constrainedIndex : summary.recommendedIndex;
             this.thresholdScoreRecommendationNote = constrainedIndex >= 0
-                ? `Highest composite score within the ${Number(smartLaunchRecommendation.hardLimit).toLocaleString()}-link browser limit. The overall score leader exceeds that limit.`
+                ? `Highest composite score within the recommended ${Number(smartLaunchRecommendation.hardLimit).toLocaleString()}-link All-links display limit. The overall score leader exceeds that recommendation.`
                 : '';
             this.thresholdScoreRecommendation = recommendationIndex >= 0
                 ? this.getThresholdSweepSnapshotAtThreshold(
