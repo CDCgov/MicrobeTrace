@@ -18,8 +18,13 @@ describe('Transmission Chain Explorer state ownership', () => {
     let expectedCamera: any;
     let expectedCount: number;
     let networkSettings: any;
+    let expectedCharts: any;
     visitAppAndAcceptEula({ skipDemoSession: false, dismissWelcomeOverlay: true });
     goToTransmissionChainView();
+    cy.contains('#transmission-chain-link-origins button', 'Select All').click({ force: true });
+    cy.get('[data-link-category="genetic"]').check({ force: true });
+    cy.get('#transmission-chain-show-second').check({ force: true });
+    cy.contains('#transmission-chain-second-origins button', 'Clear').click({ force: true });
     cy.get('#transmission-chain-date-field').click({ force: true });
     cy.get('.p-select-overlay:visible').last().find('.p-select-option')
       .filter((_index, option) => String(option.textContent || '').trim() === 'Date of symptom onset Date')
@@ -36,7 +41,10 @@ describe('Transmission Chain Explorer state ownership', () => {
       chain.onNodeBorderWidthChange(5);
       chain.onLinkLabelVariableChange('source_id');
       chain.setLinkLabelSize(32);
-      chain.onTransmissionChainLineStyleChange('Straight');
+      chain.onTransmissionChainLineStyleChange('Stepped');
+      chain.onTransmissionChainLinkPlacementChange('Adjacent');
+      chain.onTransmissionChainLinkGapChange(6);
+      chain.onTransmissionChainUndatedPositionChange('Start');
     });
     cy.window().should((win: any) => {
       const chain = win.commonService.visuals.transmissionChain;
@@ -49,6 +57,7 @@ describe('Transmission Chain Explorer state ownership', () => {
       expectedCamera = { ...state, centerX: state.centerX + 75, graphUnitsPerPixel: state.graphUnitsPerPixel * 1.2 };
       chain.setRendererViewState(expectedCamera);
       expectedCount = chain.cy.nodes().length;
+      expectedCharts = JSON.parse(JSON.stringify(chain.widgets.charts));
       retired = chain.cy;
     });
     closeDashboardTab('Transmission Chain Explorer');
@@ -66,7 +75,16 @@ describe('Transmission Chain Explorer state ownership', () => {
       expect(chain.widgets['node-label-variable']).to.equal('_id');
       expect(chain.widgets['node-label-size']).to.equal(28);
       expect(chain.widgets['node-border-width']).to.equal(5);
-      expect(chain.widgets['transmission-chain-line-style']).to.equal('Straight');
+      expect(chain.widgets['transmission-chain-line-style']).to.equal('Stepped');
+      expect(chain.widgets['transmission-chain-link-placement']).to.equal('Adjacent');
+      expect(chain.widgets['transmission-chain-link-gap']).to.equal(6);
+      expect(chain.widgets['transmission-chain-link-origins']).to.include('COVID_Dummy_distance_edgelist.csv');
+      expect(chain.widgets.charts).to.deep.equal(expectedCharts);
+      expect(chain.getChartCore('second')?.edges().length).to.equal(0);
+      expect(chain.getChartCore('first')?.nodes().length).to.equal(expectedCount);
+      chain.cy.edges().forEach((edge: any) => expect(edge.style('curve-style')).to.equal('segments'));
+      expect(chain.widgets['transmission-chain-undated-position']).to.equal('Start');
+      expect(chain.cy.getElementById('P1').empty(), 'undated node survives restoration').to.equal(false);
       expect(chain.widgets['link-label-size']).to.equal(32);
       chain.cy.edges().forEach((edge: any) => expect(parseFloat(edge.style('font-size')), 'restored link label size').to.equal(32));
       expect({ label: service.session.style.widgets['node-label-variable'], size: service.session.style.widgets['node-label-size'], border: service.session.style.widgets['node-border-width'] }).to.deep.equal(networkSettings);
@@ -80,6 +98,7 @@ describe('Transmission Chain Explorer state ownership', () => {
     cy.readFile(path, 'utf8').then(text => {
       const saved = JSON.parse(String(text));
       expect(saved.session.style.transmissionChain['node-label-size']).to.equal(28);
+      expect(saved.session.style.transmissionChain.charts).to.deep.equal(expectedCharts);
       expect(saved.session.style.widgets['node-label-size']).to.equal(networkSettings.size);
     });
     cy.visit('/?skipEula=1&skipDemoSession=1');
