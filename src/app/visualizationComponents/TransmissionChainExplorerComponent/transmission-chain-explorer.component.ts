@@ -1,4 +1,4 @@
-import { Component, Output, EventEmitter, OnInit, ViewChild, ElementRef, ChangeDetectorRef, OnDestroy, Inject, ChangeDetectionStrategy } from '@angular/core';
+import { Component, Output, EventEmitter, OnInit, ViewChild, ViewChildren, QueryList, ElementRef, ChangeDetectorRef, OnDestroy, Inject, ChangeDetectionStrategy } from '@angular/core';
 import { CommonService } from '../../contactTraceCommonServices/common.service';
 import * as d3 from 'd3';
 import { Clipboard } from '@angular/cdk/clipboard';
@@ -17,11 +17,16 @@ import moment from 'moment';
 import { CommonStoreService } from '@app/contactTraceCommonServices/common-store.services';
 import { ExportService } from '@app/contactTraceCommonServices/export.service';
 import { NgZone } from '@angular/core';
+import { TabDirective } from 'ngx-bootstrap/tabs';
+import { Select } from 'primeng/select';
 import { createGlobalSettingsDialogRequest, GlobalSettingsDialogRequest } from '@app/helperClasses/globalSettingsDialogRequest';
 import { createNetworkCytoscapeStyles } from '../shared/network-cytoscape-styles';
 import { getNetworkNodeImage } from '@app/contactTraceCommonServices/network-node-appearance';
 import { setNetworkNeighborHover } from '../shared/network-neighbor-hover';
-import { getTransmissionChainSettings, normalizeTransmissionChainCamera, TransmissionChainCamera, TransmissionChainLineStyle, TransmissionChainSettings } from './transmission-chain-settings';
+import { getTransmissionChainSettings, normalizeTransmissionChainCamera, TransmissionChainCamera, TransmissionChainLineStyle, TransmissionChainSettings, TransmissionChainUndatedPosition, TransmissionChainLinkPlacement, TransmissionChainChartId, TransmissionChainLinkCategory, transmissionChainChartTitle } from './transmission-chain-settings';
+import { getAdjacentTransmissionChainPaths, TransmissionChainPath } from './transmission-chain-link-paths';
+import { transmissionChainChartLinks, transmissionChainDistanceOrigins } from './transmission-chain-chart-links';
+import { explainTransmissionChainConnections, TRANSMISSION_CHAIN_EVIDENCE_LABELS, TransmissionChainConnection } from './transmission-chain-connections';
 const TRANSMISSION_CHAIN_DEFAULT_LINK_WIDTH = 12;
 const TRANSMISSION_CHAIN_DEFAULT_NODE_SIZE = 50;
 const TRANSMISSION_CHAIN_MIN_INITIAL_RENDERED_NODE_SIZE = 14;
@@ -39,6 +44,7 @@ const TIMELINE_VIEWPORT_PADDING = {
 interface TimelineLayoutTick {
     x: number;
     label: string;
+    undated?: boolean;
 }
 interface TimelineYAxisGroup {
     key: string;
@@ -57,6 +63,9 @@ interface TimelineLayoutMetadata {
     domainEnd: number | null;
     rangeStart: number;
     rangeEnd: number;
+    dateRangeStart: number;
+    dateRangeEnd: number;
+    undatedX: number | null;
     singleDateDomain: boolean;
     yAxisField: string;
     yAxisGroups: TimelineYAxisGroup[];
@@ -92,6 +101,38 @@ export class TransmissionChainExplorerComponent extends BaseComponentDirective i
     toolBtnContainer: ElementRef<HTMLElement>;
     // Cytoscape core instance
     cy: Core;
+    @ViewChild('chartStack') chartStack: ElementRef<HTMLElement>;
+    @ViewChildren('secondaryChartCanvas') secondaryChartCanvases: QueryList<ElementRef<HTMLElement>>;
+    readonly chartDefinitions: { kind: TransmissionChainChartId; label: string; order: number }[] = [
+        { kind: 'first', label: 'Chart 1', order: 0 },
+        { kind: 'second', label: 'Chart 2', order: 1 }
+    ];
+    chartTitle(kind: TransmissionChainChartId): string {
+        return transmissionChainChartTitle(this.widgets.charts[kind].categories);
+    }
+    readonly linkCategoryOptions: { value: TransmissionChainLinkCategory; label: string }[] = [
+        { value: 'contact', label: 'Contact tracing' },
+        { value: 'genetic', label: 'Genetic distance' },
+        { value: 'duo', label: 'Duo-links' }
+    ];
+    private distanceOrigins = new Set<string>();
+    private renderLinkCandidates: any[] = [];
+    private secondaryCores = new Map<TransmissionChainChartId, Core>();
+    private secondaryRefreshTimer: ReturnType<typeof setTimeout> | null = null;
+    private syncingChartViewports = false;
+    private hoveredChartNodeId: string | null = null;
+    private applyingChartHover = false;
+    private syncingChartSelection = false;
+    get primaryChart() { return this.chartDefinitions.find(chart => this.widgets.charts[chart.kind].visible) || this.chartDefinitions[0]; }
+    get secondaryCharts() { return this.chartDefinitions.filter(chart => chart.kind !== this.primaryChart.kind && this.widgets.charts[chart.kind].visible); }
+    get visibleChartCount(): number { return this.chartDefinitions.filter(chart => this.widgets.charts[chart.kind].visible).length; }
+    get chartGridRows(): string { return `repeat(${this.visibleChartCount || 1}, minmax(0, 1fr))`; }
+    getChartCore(kind: TransmissionChainChartId): Core | undefined { return kind === this.primaryChart.kind ? this.cy : this.secondaryCores.get(kind); }
+    @ViewChild('layoutSettingsTab') layoutSettingsTab: TabDirective;
+    @ViewChild('undatedPositionSelect') undatedPositionSelect: Select;
+    @ViewChild('connectionDetailsPanel') connectionDetailsPanel: ElementRef<HTMLElement>;
+    private focusUndatedSettingsPending = false;
+    private adjacentLinkPathsKeys = new WeakMap<Core, string>();
     rendererAccessibleFeatureSummary = '0 network nodes; 0 mixed-value nodes';
     rendererAccessibleFeatureItems: Array<{
         id: string;
@@ -314,6 +355,15 @@ export class TransmissionChainExplorerComponent extends BaseComponentDirective i
     ];
     SelectedNetworkNeighborTypeVariable: string = "Normal";
     SelectedNetworkTimelineDateFieldVariable: string = 'None';
+    TransmissionChainUndatedPositionOptions: SelectItem[] = [
+        { label: 'Hide', value: 'Hide' },
+        { label: 'Start / left', value: 'Start' },
+        { label: 'End / right', value: 'End' }
+    ];
+    TransmissionChainLinkPlacementOptions: SelectItem[] = [
+        { label: 'Overlapping', value: 'Overlapping' },
+        { label: 'Adjacent', value: 'Adjacent' }
+    ];
     SelectedTransmissionChainYAxisFieldVariable: string = 'None';
     TransmissionChainLinkOriginOptions: SelectItem[] = [];
     TransmissionChainLineStyleOptions: SelectItem[] = [
@@ -350,6 +400,15 @@ export class TransmissionChainExplorerComponent extends BaseComponentDirective i
         value: string;
     }[] = [];
     private contextMenuNodeId: string | null = null;
+    showConnectionExplanation = false;
+    explainedNodeId: string | null = null;
+    explainedNodeLabel = '';
+    includeHiddenConnections = false;
+    expandedConnectionId: string | null = null;
+    connectionRows: TransmissionChainConnection[] = [];
+    connectionCounts = { contact: 0, genetic: 0, duo: 0 };
+    readonly connectionEvidenceLabels = TRANSMISSION_CHAIN_EVIDENCE_LABELS;
+    private allConnectionRows: TransmissionChainConnection[] = [];
     networkUpdatedSubscription: any;
     settingsLoadedSubscription: any;
     private styleFileSub: any;
@@ -361,6 +420,9 @@ export class TransmissionChainExplorerComponent extends BaseComponentDirective i
         domainEnd: null,
         rangeStart: 0,
         rangeEnd: 0,
+        dateRangeStart: 0,
+        dateRangeEnd: 0,
+        undatedX: null,
         singleDateDomain: false,
         yAxisField: 'None',
         yAxisGroups: []
@@ -473,51 +535,67 @@ export class TransmissionChainExplorerComponent extends BaseComponentDirective i
             label: origin,
             value: origin
         }));
-        const selected = this.widgets['transmission-chain-link-origins'];
-        if (!Array.isArray(selected)) {
-            this.widgets['transmission-chain-link-origins'] = [...origins];
+        this.distanceOrigins = transmissionChainDistanceOrigins(this.commonService.session.data.links || [],
+            link => this.commonService.getLinkDistanceOrigins(link));
+        for (const { kind } of this.chartDefinitions) {
+            const chart = this.widgets.charts[kind];
+            const available = origins;
+            // Keep null until data arrives; [] is an explicit empty selection.
+            if (!Array.isArray(chart.origins)) {
+                if (origins.length) chart.origins = [...available];
+            } else chart.origins = chart.origins.filter(origin => available.includes(origin));
         }
-        else {
-            this.widgets['transmission-chain-link-origins'] = selected
-                .map(origin => String(origin || '').trim())
-                .filter(origin => origins.includes(origin));
-        }
+        this.widgets['transmission-chain-link-origins'] = this.widgets.charts.first.origins;
         this.SelectedTransmissionChainLinkOriginVariables = [
             ...(this.widgets['transmission-chain-link-origins'] || [])
         ];
     }
-    private filterTransmissionChainLinks(links: any[]): any[] {
+    onChartSettingsChange(): void {
+        this.hoveredChartNodeId = null;
+        this.setCytoscapeNodeHover(null);
+        this.cdref.detectChanges();
+        void this.updateLayout();
+    }
+    onChartOriginChange(kind: TransmissionChainChartId, origin: string, event: Event): void {
+        const selected = new Set(this.widgets.charts[kind].origins || []);
+        if ((event.target as HTMLInputElement).checked) selected.add(origin);
+        else selected.delete(origin);
+        this.widgets.charts[kind].origins = [...selected];
+        this.onChartSettingsChange();
+    }
+    selectChartOrigins(kind: TransmissionChainChartId, all: boolean): void {
+        const selected = new Set(this.widgets.charts[kind].origins || []);
+        this.TransmissionChainLinkOriginOptions.forEach(option => { if (all) selected.add(option.value); else selected.delete(option.value); });
+        this.widgets.charts[kind].origins = [...selected];
+        this.onChartSettingsChange();
+    }
+    onChartCategoryChange(kind: TransmissionChainChartId, category: TransmissionChainLinkCategory, event: Event): void {
+        const selected = new Set(this.widgets.charts[kind].categories);
+        if ((event.target as HTMLInputElement).checked) selected.add(category);
+        else selected.delete(category);
+        this.widgets.charts[kind].categories = [...selected];
+        this.onChartSettingsChange();
+    }
+    private filterTransmissionChainLinks(links: any[], kind = this.primaryChart.kind): any[] {
         this.syncTransmissionChainLinkOriginOptions();
-        const selectedOrigins = new Set(this.SelectedTransmissionChainLinkOriginVariables);
-        if (selectedOrigins.size === 0) {
-            return [];
-        }
-        return links.flatMap(link => {
-            const linkOrigins = Array.isArray(link?.origin)
-                ? link.origin
-                : link?.origin
-                    ? [link.origin]
-                    : [];
-            const selectedLinkOrigins = linkOrigins.filter(origin => selectedOrigins.has(String(origin || '').trim()));
-            if (selectedLinkOrigins.length === 0) {
-                return [];
-            }
-            if (selectedLinkOrigins.length === linkOrigins.length) {
-                return [link];
-            }
-            return [{
-                    ...link,
-                    origin: selectedLinkOrigins
-                }];
-        });
+        return transmissionChainChartLinks(links, this.widgets.charts[kind], this.distanceOrigins);
     }
     private getTimelineAwareEdgeRoutingStyle(): any {
         if (!this.isTimelineLayoutActive()) return { 'curve-style': 'straight' };
         const lineStyle = this.getTransmissionChainLineStyle();
         if (lineStyle === 'Stepped') {
+            if (this.widgets['transmission-chain-link-placement'] === 'Adjacent') {
+                return {
+                    'curve-style': 'segments',
+                    'edge-distances': 'node-position',
+                    'segment-weights': (edge: cytoscape.EdgeSingular) => edge.data('transmissionChainSegmentWeights') || [0.5],
+                    'segment-distances': (edge: cytoscape.EdgeSingular) => edge.data('transmissionChainSegmentDistances') || [0]
+                };
+            }
             return {
                 'curve-style': 'taxi',
                 'taxi-direction': 'vertical',
+                'edge-distances': 'intersection',
                 'taxi-turn': (edge: any) => edge.data('transmissionChainTaxiTurn') || '0px',
                 'taxi-turn-min-distance': 10,
                 'taxi-radius': 0
@@ -534,10 +612,43 @@ export class TransmissionChainExplorerComponent extends BaseComponentDirective i
     private updateEdgeRoutingStyles(): void {
         if (!this.cy)
             return;
+        this.updateAdjacentLinkPaths();
         this.cy.style()
             .selector('edge')
             .style(this.getTimelineAwareEdgeRoutingStyle())
             .update();
+    }
+    private updateAdjacentLinkPaths(core: Core = this.cy): void {
+        if (!core || !this.isTimelineLayoutActive()
+            || this.getTransmissionChainLineStyle() !== 'Stepped'
+            || this.widgets['transmission-chain-link-placement'] !== 'Adjacent') return;
+        const paths = new Map<string, TransmissionChainPath>();
+        core.edges().forEach(edge => {
+            // Multiple origin colors belong to one link and retain the same path.
+            const id = String(edge.data('transmissionChainPathId') || edge.id());
+            const width = Math.max(0, Number(edge.data('width')) || 0);
+            const existing = paths.get(id);
+            paths.set(id, {
+                id,
+                source: { ...edge.source().position() },
+                target: { ...edge.target().position() },
+                sourceHalfWidth: edge.source().outerWidth() / 2,
+                sourceHalfHeight: edge.source().outerHeight() / 2,
+                targetHalfWidth: edge.target().outerWidth() / 2,
+                targetHalfHeight: edge.target().outerHeight() / 2,
+                width: Math.max(width, existing?.width || 0)
+            });
+        });
+        const gap = this.widgets['transmission-chain-link-gap'];
+        const key = JSON.stringify({ gap, paths: [...paths.values()].sort((a, b) => a.id.localeCompare(b.id)) });
+        if (key === this.adjacentLinkPathsKeys.get(core)
+            && core.edges().every(edge => !!edge.data('transmissionChainSegmentWeights'))) return;
+        this.adjacentLinkPathsKeys.set(core, key);
+        const routing = getAdjacentTransmissionChainPaths([...paths.values()], gap);
+        core.batch(() => core.edges().forEach(edge => {
+            const path = routing.get(String(edge.data('transmissionChainPathId') || edge.id()));
+            edge.data({ transmissionChainSegmentWeights: path.weights, transmissionChainSegmentDistances: path.distances });
+        }));
     }
     private refreshRenderedSizeStyles(): void {
         if (!this.cy)
@@ -818,7 +929,7 @@ export class TransmissionChainExplorerComponent extends BaseComponentDirective i
     }
     private excludeTransmissionChainNodesWithoutDates(nodes: any[]): any[] {
         const field = this.getNetworkTimelineDateField();
-        if (field === 'None') {
+        if (field === 'None' || this.widgets['transmission-chain-undated-position'] !== 'Hide') {
             this.updateNodesWithoutTimelineDate([]);
             return nodes;
         }
@@ -846,6 +957,7 @@ export class TransmissionChainExplorerComponent extends BaseComponentDirective i
     } {
         // Explorer uses the complete graph allowed by ordinary filters. The
         // global timeline player controls other views' node visibility only.
+        this.renderLinkCandidates = [];
         const nodes = this.excludeTransmissionChainNodesWithoutDates(this.commonService.getVisibleNodesIgnoringTimeline(true)).map(node => {
             const position = this.nodePositions.get(this.getNodeId(node));
             // Canonical node coordinates belong to other views. Only reuse this Explorer's coordinates.
@@ -859,7 +971,13 @@ export class TransmissionChainExplorerComponent extends BaseComponentDirective i
         if (this.shouldShowBlankTransmissionChainView())
             return { nodes: [], links: [] };
         const ids = new Set(nodes.map(node => this.getNodeId(node)));
-        const links = this.filterTransmissionChainLinks(this.commonService.getVisibleLinksIgnoringTimeline(true)).filter(link => ids.has(this.getLinkEndpointId(link.source)) && ids.has(this.getLinkEndpointId(link.target)));
+        this.syncTransmissionChainLinkOriginOptions();
+        this.renderLinkCandidates = this.commonService.getVisibleLinksIgnoringTimeline(true)
+            .filter(link => ids.has(this.getLinkEndpointId(link.source)) && ids.has(this.getLinkEndpointId(link.target)))
+            .map(link => ({ ...link, source: this.getLinkEndpointId(link.source), target: this.getLinkEndpointId(link.target) }));
+        // Use one shared arrangement. Showing a comparison chart does not add its
+        // edges to the primary chart's chain grouping or rearrange its neighbors.
+        const links = this.filterTransmissionChainLinks(this.renderLinkCandidates);
         return { nodes, links };
     }
     private normalizeNetworkDataForCytoscape(networkData: {
@@ -1237,6 +1355,9 @@ export class TransmissionChainExplorerComponent extends BaseComponentDirective i
             domainEnd: null,
             rangeStart: 0,
             rangeEnd: 0,
+            dateRangeStart: 0,
+            dateRangeEnd: 0,
+            undatedX: null,
             singleDateDomain: false,
             yAxisField: 'None',
             yAxisGroups: []
@@ -1274,8 +1395,22 @@ export class TransmissionChainExplorerComponent extends BaseComponentDirective i
         const rangeEnd = timelineWidth / 2;
         const hasDateDomain = domainStart !== null && domainEnd !== null;
         const singleDateDomain = hasDateDomain && domainStart === domainEnd;
+        const undatedPosition = this.widgets['transmission-chain-undated-position'];
+        const hasUndatedNodes = undatedPosition !== 'Hide'
+            && nodes.some(node => this.getTimelineLayoutTimestamp(node, field) === null);
+        const undatedX = hasUndatedNodes
+            ? hasDateDomain ? undatedPosition === 'Start' ? rangeStart : rangeEnd : 0
+            : null;
+        // Reserve a separate column outside the continuous date scale.
+        const undatedGap = hasUndatedNodes ? timelineWidth * 0.15 : 0;
+        let dateRangeStart = rangeStart + (undatedPosition === 'Start' ? undatedGap : 0);
+        let dateRangeEnd = rangeEnd - (undatedPosition === 'End' ? undatedGap : 0);
+        if (singleDateDomain && hasUndatedNodes) {
+            dateRangeStart = dateRangeEnd = undatedPosition === 'Start' ? rangeEnd : rangeStart;
+        }
+        const singleDateX = (dateRangeStart + dateRangeEnd) / 2;
         const dateScale = hasDateDomain && !singleDateDomain
-            ? d3.scaleTime().domain([new Date(domainStart), new Date(domainEnd)]).range([rangeStart, rangeEnd])
+            ? d3.scaleTime().domain([new Date(domainStart), new Date(domainEnd)]).range([dateRangeStart, dateRangeEnd])
             : null;
         const nodeIdSet = new Set(nodes.map(node => {
             const nodeId = this.getNodeId(node);
@@ -1285,8 +1420,9 @@ export class TransmissionChainExplorerComponent extends BaseComponentDirective i
         nodes.forEach((node, index) => {
             const nodeId = this.getNodeId(node);
             const timestamp = this.getTimelineLayoutTimestamp(node, field);
-            // Undated nodes are excluded before layout.
-            const timelineX = singleDateDomain ? 0 : Number(dateScale(new Date(timestamp)));
+            const timelineX = timestamp === null
+                ? undatedX ?? 0
+                : singleDateDomain ? singleDateX : Number(dateScale(new Date(timestamp)));
             const cachedY = this.nodePositions.get(nodeId)?.y;
             const existingY = Number(node.y);
             node.x = timelineX;
@@ -1317,14 +1453,15 @@ export class TransmissionChainExplorerComponent extends BaseComponentDirective i
             delete node.vy;
         });
         const tickTarget = Math.max(2, Math.min(8, Math.floor(containerWidth / 130)));
-        const ticksForAxis = hasDateDomain
+        const ticksForAxis: TimelineLayoutTick[] = hasDateDomain
             ? singleDateDomain
-                ? [{ x: 0, label: this.formatTimelineTickLabel(domainStart, domainStart, domainEnd) }]
+                ? [{ x: singleDateX, label: this.formatTimelineTickLabel(domainStart, domainStart, domainEnd) }]
                 : dateScale.ticks(tickTarget).map((date: Date) => ({
                     x: Number(dateScale(date)),
                     label: this.formatTimelineTickLabel(date.getTime(), domainStart, domainEnd)
                 }))
             : [];
+        if (undatedX !== null) ticksForAxis.push({ x: undatedX, label: 'No date', undated: true });
         this.timelineLayoutMetadata = {
             active: true,
             field,
@@ -1333,6 +1470,9 @@ export class TransmissionChainExplorerComponent extends BaseComponentDirective i
             domainEnd,
             rangeStart,
             rangeEnd,
+            dateRangeStart,
+            dateRangeEnd,
+            undatedX,
             singleDateDomain: !!singleDateDomain,
             yAxisField: this.getTransmissionChainYAxisField(),
             yAxisGroups: this.getTransmissionChainYAxisGroups(nodes)
@@ -1431,6 +1571,26 @@ export class TransmissionChainExplorerComponent extends BaseComponentDirective i
         if (!exportElement) {
             return;
         }
+        if (this.chartStack?.nativeElement) {
+            // The grid owns chart heights; pane-based sizing would cover the charts below.
+            // Golden Layout can retain an old host height while the window shrinks,
+            // so bound the stack by both its pane and the visible application area.
+            const stack = this.chartStack.nativeElement;
+            const stackTop = stack.getBoundingClientRect().top;
+            const warning = this.getRect(document.getElementById('url-warning-div'));
+            const bottoms = [this.getRect(this.rootHtmlElement)?.bottom, this.getRect(this.container?.element)?.bottom,
+                warning?.height ? warning.top : undefined, window.innerHeight]
+                .filter((bottom): bottom is number => Number.isFinite(bottom) && bottom > stackTop + 40);
+            if (bottoms.length) {
+                this.setElementStyle(stack, 'bottom', 'auto');
+                this.setElementStyle(stack, 'height', `${Math.floor(Math.min(...bottoms) - stackTop)}px`);
+            }
+            if (cyElement) {
+                this.setElementStyle(cyElement, 'height', '100%');
+                this.setElementStyle(cyElement, 'width', '100%');
+            }
+            return;
+        }
         const exportRect = this.getRect(exportElement);
         const hostRect = this.getRect(this.rootHtmlElement);
         const containerRect = this.getRect(this.container?.element);
@@ -1473,7 +1633,9 @@ export class TransmissionChainExplorerComponent extends BaseComponentDirective i
         }
         this.timelineAxisUpdateTimeout = setTimeout(() => {
             this.timelineAxisUpdateTimeout = null;
+            this.updateAdjacentLinkPaths();
             this.updateTimelineAxisOverlay();
+            this.syncSecondaryChartAxes();
         }, 0);
     }
     private getTimelineAxisTicks(screenWidth: number, zoom: number): TimelineLayoutTick[] {
@@ -1483,19 +1645,19 @@ export class TransmissionChainExplorerComponent extends BaseComponentDirective i
         }
         if (metadata.singleDateDomain) {
             return [{
-                    x: (metadata.rangeStart + metadata.rangeEnd) / 2,
+                    x: (metadata.dateRangeStart + metadata.dateRangeEnd) / 2,
                     label: this.formatTimelineTickLabel(metadata.domainStart, metadata.domainStart, metadata.domainEnd)
-                }];
+                }, ...metadata.ticks.filter(tick => tick.undated)];
         }
-        const renderedTimelineWidth = Math.abs(metadata.rangeEnd - metadata.rangeStart) * Math.max(zoom, 0.01);
+        const renderedTimelineWidth = Math.abs(metadata.dateRangeEnd - metadata.dateRangeStart) * Math.max(zoom, 0.01);
         const tickTarget = Math.max(2, Math.min(20, Math.floor(Math.max(screenWidth, renderedTimelineWidth) / 120)));
         const dateScale = d3.scaleTime()
             .domain([new Date(metadata.domainStart), new Date(metadata.domainEnd)])
-            .range([metadata.rangeStart, metadata.rangeEnd]);
+            .range([metadata.dateRangeStart, metadata.dateRangeEnd]);
         return dateScale.ticks(tickTarget).map((date: Date) => ({
             x: Number(dateScale(date)),
             label: this.formatTimelineTickLabel(date.getTime(), metadata.domainStart, metadata.domainEnd)
-        }));
+        })).concat(metadata.ticks.filter(tick => tick.undated));
     }
     private estimateTimelineAxisLabelWidth(label: string, fontSize: number): number {
         return Math.max(34, (label.length * fontSize * 0.62) + 12);
@@ -1524,10 +1686,17 @@ export class TransmissionChainExplorerComponent extends BaseComponentDirective i
         if (label.length <= maxCharacters) return label;
         return maxCharacters === 1 ? '…' : `${label.slice(0, maxCharacters - 1)}…`;
     }
-    private filterTimelineAxisLabelCollisions<T extends { renderedX: number; label: string }>(ticks: T[]): T[] {
+    private filterTimelineAxisLabelCollisions<T extends { renderedX: number; label: string; undated?: boolean }>(ticks: T[]): T[] {
         const fontSize = this.getTimelineAxisLabelSize();
         const accepted: T[] = [];
+        const undatedTick = ticks.find(tick => tick.undated);
         [...ticks].sort((a, b) => a.renderedX - b.renderedX).forEach(tick => {
+            // Keep the categorical label readable even when dates are dense.
+            if (undatedTick && !tick.undated) {
+                const halfWidth = (this.estimateTimelineAxisLabelWidth(undatedTick.label, fontSize)
+                    + this.estimateTimelineAxisLabelWidth(tick.label, fontSize)) / 2;
+                if (Math.abs(tick.renderedX - undatedTick.renderedX) < halfWidth + 14) return;
+            }
             const previous = accepted[accepted.length - 1];
             if (previous) {
                 const halfWidth = (this.estimateTimelineAxisLabelWidth(previous.label, fontSize)
@@ -1792,6 +1961,7 @@ export class TransmissionChainExplorerComponent extends BaseComponentDirective i
                         // Include any additional edge-specific data properties
                         ...link,
                         id: index > 0 ? `${edgeId}-${index + 1}` : edgeId,
+                        transmissionChainPathId: edgeId,
                         source: link.source,
                         target: link.target,
                         lineSelectedColor: this.widgets['selected-color'],
@@ -1814,6 +1984,7 @@ export class TransmissionChainExplorerComponent extends BaseComponentDirective i
                         // Include any additional edge-specific data properties
                         ...link,
                         id: edgeId,
+                        transmissionChainPathId: edgeId,
                         source: link.source,
                         target: link.target,
                         lineSelectedColor: this.widgets['selected-color'],
@@ -1866,7 +2037,136 @@ export class TransmissionChainExplorerComponent extends BaseComponentDirective i
     }
     getCytoscapeStyles(): cytoscape.StylesheetCSS[] { return createNetworkCytoscapeStyles(this.widgets, { explorer: true, linkWidth: edge => this.getRenderedLinkWidth(edge), edgeRouting: this.getTimelineAwareEdgeRoutingStyle() }); }
     private setCytoscapeNodeHover(node: cytoscape.NodeSingular | null): void {
-        setNetworkNeighborHover(this.cy, node, Boolean(this.widgets['node-highlight']), true);
+        this.hoveredChartNodeId = node?.empty() === false ? node.id() : null;
+        this.applyingChartHover = true;
+        try {
+            setNetworkNeighborHover(this.cy, node, Boolean(this.widgets['node-highlight']), true);
+            this.secondaryCores.forEach(core => setNetworkNeighborHover(core,
+                this.hoveredChartNodeId ? core.getElementById(this.hoveredChartNodeId) : null, Boolean(this.widgets['node-highlight']), true));
+        } finally { this.applyingChartHover = false; }
+    }
+    private scheduleSecondaryChartRefresh(): void {
+        if (this.isDestroyed || this.secondaryRefreshTimer || this.applyingChartHover) return;
+        this.secondaryRefreshTimer = setTimeout(() => {
+            this.secondaryRefreshTimer = null;
+            if (!this.rendering) void this.refreshSecondaryCharts();
+        }, 0);
+    }
+    private async refreshSecondaryCharts(): Promise<void> {
+        if (this.isDestroyed || !this.cy) return;
+        const factory = await this.loadCytoscapeRenderer();
+        if (this.isDestroyed) return;
+        const canvases = new Map(this.secondaryChartCanvases.toArray().map(ref =>
+            [ref.nativeElement.dataset.chartKind as TransmissionChainChartId, ref.nativeElement]));
+        this.secondaryCores.forEach((core, kind) => {
+            if (!canvases.has(kind) || core.container() !== canvases.get(kind)) {
+                core.destroy();
+                this.secondaryCores.delete(kind);
+            }
+        });
+        for (const [kind, canvas] of canvases) {
+            const nodes = this.cy.nodes().map(node => ({ data: { ...node.data() }, position: { ...node.position() }, selected: node.selected() }));
+            const links = this.filterTransmissionChainLinks(this.renderLinkCandidates, kind);
+            const edges = this.mapLinksToCytoscapeElements({ nodes: this.data.nodes, links });
+            let core = this.secondaryCores.get(kind);
+            if (!core) {
+                core = factory({ container: canvas, elements: [], style: this.getCytoscapeStyles(), layout: { name: 'preset', fit: false }, minZoom: 0.01, maxZoom: 10, wheelSensitivity: 0.2, boxSelectionEnabled: true });
+                this.secondaryCores.set(kind, core);
+                this.attachSecondaryChartEvents(core);
+            }
+            this.syncingChartSelection = true;
+            try {
+                // Update by ID so dragging or changing styles keeps the other canvases'
+                // existing elements and pointer targets alive.
+                core.json({ elements: { nodes, edges } });
+                core.style(this.getCytoscapeStyles()).update();
+                this.scaleLinkWidth(core);
+                this.updateArrowStyles(core);
+                core.resize();
+            } finally { this.syncingChartSelection = false; }
+            setNetworkNeighborHover(core, this.hoveredChartNodeId ? core.getElementById(this.hoveredChartNodeId) : null,
+                Boolean(this.widgets['node-highlight']), true);
+        }
+        this.syncChartViewports();
+        this.syncSecondaryChartAxes();
+    }
+    private syncChartViewports(source: Core = this.cy): void {
+        if (!source || this.syncingChartViewports) return;
+        this.syncingChartViewports = true;
+        try {
+            const viewport = { zoom: source.zoom(), pan: { ...source.pan() } };
+            if (source !== this.cy) this.cy.viewport(viewport);
+            this.secondaryCores.forEach(core => {
+                if (core.width() !== core.container().clientWidth || core.height() !== core.container().clientHeight) core.resize();
+                if (core !== source) core.viewport(viewport);
+            });
+        } finally { this.syncingChartViewports = false; }
+        this.scheduleTimelineAxisOverlayUpdate();
+    }
+    private syncSecondaryChartAxes(): void {
+        const axis = this.timelineAxisOverlay?.nativeElement;
+        const grid = this.timelineGridOverlay?.nativeElement;
+        if (!axis || !grid) return;
+        this.secondaryCores.forEach((core, kind) => {
+            const body = core.container().parentElement;
+            for (const source of [axis, grid]) {
+                const target = body.querySelector<SVGSVGElement>(source === axis ? '.timeline-axis-overlay' : '.timeline-grid-overlay');
+                target.replaceChildren(...Array.from(source.childNodes).map(node => node.cloneNode(true)));
+                for (const attribute of ['class', 'style', 'width', 'height', 'viewBox']) {
+                    const value = source.getAttribute(attribute);
+                    if (value !== null) target.setAttribute(attribute, value);
+                }
+                // SVG clip IDs must stay unique across both charts.
+                target.querySelectorAll('[id]').forEach(element => { element.id = `${kind}-${element.id}`; });
+                target.querySelectorAll('[clip-path]').forEach(element => {
+                    element.setAttribute('clip-path', element.getAttribute('clip-path').replace('url(#', `url(#${kind}-`));
+                });
+            }
+            core.container().style.clipPath = this.cyContainer.nativeElement.style.clipPath;
+        });
+    }
+    private attachSecondaryChartEvents(core: Core): void {
+        core.on('pan zoom', () => this.syncChartViewports(core));
+        core.on('mouseover', 'node', event => this.zone.run(() => {
+            this.showNodeTooltip(this.getFullNodeDataForCyNode(event.target), event.originalEvent);
+            this.setCytoscapeNodeHover(this.cy.getElementById(event.target.id()));
+        }));
+        core.on('mouseout', 'node', () => this.zone.run(() => { this.hideTooltip(); this.setCytoscapeNodeHover(null); }));
+        core.on('mouseover', 'edge', event => this.zone.run(() => this.showLinkTooltip(event.target.data(), event.originalEvent)));
+        core.on('mouseout', 'edge', () => this.zone.run(() => this.hideTooltip()));
+        core.on('cxttap', 'node', event => this.zone.run(() => this.showContextMenu(this.getFullNodeDataForCyNode(event.target), event.originalEvent, event.target)));
+        core.on('select unselect', 'node', event => {
+            if (this.syncingChartSelection) return;
+            const master = this.cy.getElementById(event.target.id());
+            if (event.target.selected()) master.select(); else master.unselect();
+        });
+        core.on('position', 'node', event => {
+            if (this.syncingChartSelection) return;
+            const master = this.cy.getElementById(event.target.id());
+            master.position(event.target.position());
+            this.updateNodePos(master);
+        });
+        core.on('tap', event => { if (event.target === core) this.hideContextMenu(); });
+    }
+    onSecondaryChartKeydown(kind: TransmissionChainChartId, event: KeyboardEvent): void {
+        const core = this.getChartCore(kind);
+        if (!core || !['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'Enter', ' ', 'Escape'].includes(event.key)) return;
+        event.preventDefault();
+        const nodes = core.nodes().toArray().sort((a, b) => a.id().localeCompare(b.id()));
+        if (!nodes.length) return;
+        let index = nodes.findIndex(node => node.id() === this.rendererKeyboardFocusedNodeId);
+        if (event.key === 'Escape') { core.nodes().unselect(); this.setCytoscapeNodeHover(null); return; }
+        if (event.key === 'Enter' || event.key === ' ') {
+            const node = nodes[Math.max(0, index)];
+            if (node.selected()) node.unselect(); else node.select();
+            return;
+        }
+        index = event.key === 'Home' ? 0 : event.key === 'End' ? nodes.length - 1
+            : (Math.max(0, index) + (['ArrowLeft', 'ArrowUp'].includes(event.key) ? -1 : 1) + nodes.length) % nodes.length;
+        this.rendererKeyboardFocusedNodeId = nodes[index].id();
+        core.nodes().removeClass('renderer-keyboard-focus');
+        nodes[index].addClass('renderer-keyboard-focus');
+        this.setCytoscapeNodeHover(this.cy.getElementById(nodes[index].id()));
     }
     attachCytoscapeEvents() {
         this.ensureTimelineAxisResizeObserver();
@@ -1996,7 +2296,7 @@ export class TransmissionChainExplorerComponent extends BaseComponentDirective i
      */
     getRelativeMousePosition(event) {
         // Tooltips use coordinates relative to this Explorer's drawing area.
-        const rendererContainer = (this.cyContainer?.nativeElement) as HTMLElement | undefined;
+        const rendererContainer = this.rootHtmlElement;
         const rect = rendererContainer?.getBoundingClientRect();
         if (!rect)
             return [0, 0];
@@ -2012,9 +2312,90 @@ export class TransmissionChainExplorerComponent extends BaseComponentDirective i
         const rendererContainer = this.cyContainer;
         if (!rendererContainer?.nativeElement)
             return;
-        let height = Math.floor(rendererContainer.nativeElement.offsetHeight * this.SelectedNetworkExportScaleVariable);
+        const charts = this.chartDefinitions.filter(chart => this.widgets.charts[chart.kind].visible);
+        let height = Math.floor(charts.reduce((sum, chart) => sum + (this.getChartCore(chart.kind)?.height() || 0) + 26, 0) * this.SelectedNetworkExportScaleVariable);
         let width = Math.floor(rendererContainer.nativeElement.offsetWidth * this.SelectedNetworkExportScaleVariable);
         this.CalculatedResolution = `${width} x ${height}`;
+    }
+    private composeChartExport(): { svg: string; width: number; height: number } {
+        const ns = 'http://www.w3.org/2000/svg';
+        const doc = document.implementation.createDocument(ns, 'svg', null);
+        const root = doc.documentElement;
+        let width = 0;
+        let height = 0;
+        for (const chart of this.chartDefinitions.filter(item => this.widgets.charts[item.kind].visible)) {
+            const core = this.getChartCore(chart.kind);
+            if (!core) continue;
+            const panel = doc.createElementNS(ns, 'svg');
+            const panelWidth = core.width();
+            const panelHeight = core.height();
+            panel.setAttribute('y', String(height + 26));
+            panel.setAttribute('width', String(panelWidth));
+            panel.setAttribute('height', String(panelHeight));
+            const background = doc.createElementNS(ns, 'rect');
+            background.setAttribute('width', String(panelWidth));
+            background.setAttribute('height', String(panelHeight));
+            background.setAttribute('fill', this.widgets['background-color'] || '#fff');
+            panel.appendChild(background);
+            const area = this.getTimelineViewportArea();
+            if (area) {
+                const defs = doc.createElementNS(ns, 'defs');
+                const clip = doc.createElementNS(ns, 'clipPath');
+                clip.id = 'plot-clip';
+                const rect = doc.createElementNS(ns, 'rect');
+                for (const [name, value] of Object.entries({ x: area.left, y: area.top, width: area.width, height: area.height })) rect.setAttribute(name, String(value));
+                clip.appendChild(rect);
+                defs.appendChild(clip);
+                panel.appendChild(defs);
+            }
+            const body = core.container().parentElement;
+            const appendOverlay = (selector: string): void => {
+                const source = body.querySelector<SVGSVGElement>(selector);
+                if (!source || source.classList.contains('hidden')) return;
+                const group = doc.createElementNS(ns, 'g');
+                group.innerHTML = source.innerHTML;
+                if (area && selector === '.timeline-grid-overlay') group.setAttribute('clip-path', 'url(#plot-clip)');
+                const originals = source.querySelectorAll('*');
+                group.querySelectorAll('*').forEach((element, index) => {
+                    const computed = getComputedStyle(originals[index]);
+                    for (const property of ['fill', 'stroke', 'stroke-width', 'font-size', 'font-family', 'font-weight', 'text-anchor', 'paint-order']) {
+                        (element as SVGElement).style.setProperty(property, computed.getPropertyValue(property));
+                    }
+                });
+                panel.appendChild(group);
+            };
+            appendOverlay('.timeline-grid-overlay');
+            const network = new DOMParser().parseFromString((core as any).svg({ scale: 1, full: false }), 'image/svg+xml').documentElement;
+            if (area) network.setAttribute('clip-path', 'url(#plot-clip)');
+            panel.appendChild(doc.importNode(network, true));
+            appendOverlay('.timeline-axis-overlay');
+            panel.querySelectorAll('[id]').forEach(element => { element.id = `${chart.kind}-${element.id}`; });
+            panel.querySelectorAll('*').forEach(element => Array.from(element.attributes).forEach(attribute => {
+                if (attribute.value.includes('url(#')) element.setAttribute(attribute.name, attribute.value.split('url(#').join(`url(#${chart.kind}-`));
+                else if (attribute.value.startsWith('#') && ['href', 'xlink:href'].includes(attribute.name)) element.setAttribute(attribute.name, `#${chart.kind}-${attribute.value.slice(1)}`);
+            }));
+            const heading = doc.createElementNS(ns, 'text');
+            heading.setAttribute('x', '12');
+            heading.setAttribute('y', String(height + 18));
+            heading.setAttribute('font-size', '13');
+            heading.setAttribute('font-family', 'sans-serif');
+            heading.setAttribute('font-weight', '600');
+            heading.setAttribute('fill', '#39424e');
+            heading.textContent = this.chartTitle(chart.kind);
+            root.append(heading, panel);
+            width = Math.max(width, panelWidth);
+            height += panelHeight + 26;
+        }
+        if (!width || !height) throw new Error('No charts are visible');
+        root.setAttribute('width', String(width));
+        root.setAttribute('height', String(height));
+        root.setAttribute('viewBox', `0 0 ${width} ${height}`);
+        const background = doc.createElementNS(ns, 'rect');
+        background.setAttribute('width', '100%');
+        background.setAttribute('height', '100%');
+        background.setAttribute('fill', this.widgets['background-color'] || '#fff');
+        root.insertBefore(background, root.firstChild);
+        return { svg: new XMLSerializer().serializeToString(doc), width, height };
     }
     /**
      * Opens Global Setting Dialog
@@ -2031,34 +2412,27 @@ export class TransmissionChainExplorerComponent extends BaseComponentDirective i
         this.exportService.beginExport('Preparing transmission chain image', 5);
         await this.exportService.waitForUiPaint();
         try {
+            await this.refreshSecondaryCharts();
+            const { svg, width, height } = this.composeChartExport();
             if (this.SelectedNetworkExportFileTypeListVariable === 'svg') {
-                const content = (this.cy as any).svg({ scale: 1, full: false });
-                const doc = new DOMParser().parseFromString(content, 'image/svg+xml');
-                const root = doc.documentElement;
-                const pixelScale = Number(root.getAttribute('width')) / this.cy.width() || 1;
-                const background = doc.createElementNS('http://www.w3.org/2000/svg', 'rect');
-                background.setAttribute('width', '100%');
-                background.setAttribute('height', '100%');
-                background.setAttribute('fill', this.widgets['background-color'] || '#ffffff');
-                root.insertBefore(background, root.firstChild);
-                const grid = this.timelineGridOverlay?.nativeElement;
-                const axis = this.timelineAxisOverlay?.nativeElement;
-                if (grid && !grid.classList.contains('hidden')) {
-                    const layer = doc.createElementNS('http://www.w3.org/2000/svg', 'g');
-                    layer.innerHTML = grid.innerHTML;
-                    layer.setAttribute('transform', 'scale(' + pixelScale + ')');
-                    root.insertBefore(layer, background.nextSibling);
-                }
-                if (axis && !axis.classList.contains('hidden')) {
-                    const layer = doc.createElementNS('http://www.w3.org/2000/svg', 'g');
-                    layer.innerHTML = axis.innerHTML;
-                    layer.setAttribute('transform', 'scale(' + pixelScale + ')');
-                    root.appendChild(layer);
-                }
-                this.exportService.requestSVGExport([], new XMLSerializer().serializeToString(doc), true, true, true);
+                this.exportService.requestSVGExport([], svg, true, true, true);
+            } else {
+                const image = new Image();
+                const url = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml;charset=utf-8' }));
+                try {
+                    await new Promise<void>((resolve, reject) => {
+                        image.onload = () => resolve();
+                        image.onerror = () => reject(new Error('Could not render the chart image'));
+                        image.src = url;
+                    });
+                    const scale = Math.max(0.1, Number(this.SelectedNetworkExportScaleVariable) || 1);
+                    const canvas = document.createElement('canvas');
+                    canvas.width = Math.ceil(width * scale);
+                    canvas.height = Math.ceil(height * scale);
+                    canvas.getContext('2d').drawImage(image, 0, 0, canvas.width, canvas.height);
+                    this.exportService.requestRendererRasterExport(canvas, width, height, [], true, true, true);
+                } finally { URL.revokeObjectURL(url); }
             }
-            else
-                this.exportService.requestExport([this.exportContainer.nativeElement], true, true, true);
         }
         catch (error) {
             this.exportService.failExport('Export could not be completed');
@@ -2098,7 +2472,7 @@ export class TransmissionChainExplorerComponent extends BaseComponentDirective i
         this.hideContextMenu();
     }
     /**
-     * Upon right clicking a node, d, the context menu will appear, which allows the user to option to copy id, copy sequence, or view attributes
+     * Show the node menu for zooming, copying data, or viewing attributes.
      * @param d the node right clicked
      */
     showContextMenu(d, event: MouseEvent, node?) {
@@ -2145,6 +2519,90 @@ export class TransmissionChainExplorerComponent extends BaseComponentDirective i
         $('#transmission-chain-context-menu').stop(true, true).animate({ 'opacity': 0 }, 80, function () {
             $(this).css({ 'z-index': -1, display: 'none' });
         });
+    }
+    explainContextNodeConnections(): void {
+        this.explainedNodeId = this.contextMenuNodeId;
+        this.hideContextMenu();
+        if (!this.explainedNodeId || !this.cy?.getElementById(this.explainedNodeId).isNode()) return;
+        this.explainedNodeLabel = String(this.getContextMenuNodeData()?.ID ?? this.explainedNodeId);
+        this.includeHiddenConnections = false;
+        this.expandedConnectionId = null;
+        this.showConnectionExplanation = true;
+        this.refreshConnectionExplanation();
+        this.cdref.markForCheck();
+    }
+    private refreshConnectionExplanation(): void {
+        if (!this.showConnectionExplanation) return;
+        if (!this.cy?.getElementById(this.explainedNodeId).isNode()) {
+            this.closeConnectionExplanation();
+            return;
+        }
+        const labels = new Map<string, string>(this.cy.nodes().map(node =>
+            [node.id(), String(this.nodeDataById.get(node.id())?.ID ?? node.id())]));
+        this.allConnectionRows = explainTransmissionChainConnections(this.explainedNodeId, this.renderLinkCandidates, labels,
+            this.chartDefinitions.filter(chart => this.widgets.charts[chart.kind].visible).map(chart => ({
+                ...chart, title: this.chartTitle(chart.kind), settings: this.widgets.charts[chart.kind]
+            })), this.distanceOrigins);
+        this.updateConnectionVisibility();
+    }
+    updateConnectionVisibility(): void {
+        this.connectionRows = this.allConnectionRows.filter(row => this.includeHiddenConnections || row.visible);
+        this.connectionCounts = { contact: 0, genetic: 0, duo: 0 };
+        this.connectionRows.forEach(row => this.connectionCounts[row.category]++);
+        if (!this.connectionRows.some(row => row.nodeId === this.expandedConnectionId)) this.expandedConnectionId = null;
+    }
+    toggleConnectionDetails(nodeId: string): void {
+        this.expandedConnectionId = this.expandedConnectionId === nodeId ? null : nodeId;
+        if (this.expandedConnectionId) {
+            this.cdref.detectChanges();
+            window.requestAnimationFrame(() => {
+                if (!this.isDestroyed && this.showConnectionExplanation && this.expandedConnectionId === nodeId) {
+                    const panel = this.connectionDetailsPanel?.nativeElement;
+                    // Keep the clicked row's Hide button beside the newly revealed details.
+                    const row = panel?.closest('tr')?.previousElementSibling;
+                    (row || panel)?.scrollIntoView({ block: 'start', inline: 'nearest' });
+                }
+            });
+        }
+    }
+    closeConnectionExplanation(): void {
+        this.showConnectionExplanation = false;
+        this.explainedNodeId = null;
+        this.expandedConnectionId = null;
+        this.allConnectionRows = [];
+        this.connectionRows = [];
+    }
+    zoomToContextNode(): void {
+        const nodeId = this.contextMenuNodeId;
+        this.hideContextMenu();
+        if (!nodeId || !this.cy) return;
+
+        let bounds: ExplorerViewportBounds | null = null;
+        for (const chart of this.chartDefinitions.filter(chart => this.widgets.charts[chart.kind].visible)) {
+            const core = this.getChartCore(chart.kind);
+            const node = core?.getElementById(nodeId);
+            if (!node?.isNode() || !node.visible() || node.hasClass('hidden')) continue;
+            const links = node.connectedEdges(':visible').filter(edge => !edge.hasClass('hidden')
+                && edge.connectedNodes().not(':visible').empty() && edge.connectedNodes('.hidden').empty());
+            // Each chart has its own relationships. Fit their union, including
+            // routed paths, so both charts can use exactly the same viewport.
+            const relatedBounds = node.union(links).union(links.connectedNodes())
+                .boundingBox({ includeLabels: true, includeOverlays: false });
+            bounds = bounds ? {
+                x1: Math.min(bounds.x1, relatedBounds.x1),
+                y1: Math.min(bounds.y1, relatedBounds.y1),
+                x2: Math.max(bounds.x2, relatedBounds.x2),
+                y2: Math.max(bounds.y2, relatedBounds.y2)
+            } : relatedBounds;
+        }
+        if (!bounds) return;
+        this.syncNetworkContainerBounds();
+        this.cy.resize();
+        const viewport = this.getTimelineViewportTransform(bounds);
+        if (viewport) {
+            this.cy.viewport(viewport);
+            this.syncChartViewports();
+        }
     }
     private getContextMenuNodeData() {
         if (!this.contextMenuNodeId) {
@@ -2639,7 +3097,7 @@ export class TransmissionChainExplorerComponent extends BaseComponentDirective i
             this.getLinkEndpointId(link.source),
             this.getLinkEndpointId(link.target)
         ]).sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
-        return JSON.stringify({ dateField, yAxisField: this.getTransmissionChainYAxisField(), nodes, links });
+        return JSON.stringify({ dateField, undatedPosition: this.widgets['transmission-chain-undated-position'], yAxisField: this.getTransmissionChainYAxisField(), nodes, links });
     }
     private async _rerender(recalculateLayout = false): Promise<void> {
         if (this.isDestroyed || !this.cyContainer?.nativeElement)
@@ -2681,9 +3139,9 @@ export class TransmissionChainExplorerComponent extends BaseComponentDirective i
             }
             if (this.isDestroyed)
                 return;
-            this.data = graph;
+            this.data = { nodes: graph.nodes, links: this.filterTransmissionChainLinks(this.renderLinkCandidates) };
             this.cacheNodeDataById(graph.nodes);
-            const elements = this.mapDataToCytoscapeElements(graph);
+            const elements = this.mapDataToCytoscapeElements(this.data);
             if (!this.cy) {
                 const factory = await this.loadCytoscapeRenderer();
                 if (this.isDestroyed)
@@ -2691,6 +3149,8 @@ export class TransmissionChainExplorerComponent extends BaseComponentDirective i
                 this.cy = factory({ container: this.cyContainer.nativeElement, elements: [...elements.nodes, ...elements.edges], style: this.getCytoscapeStyles(), layout: { name: 'preset', fit: false }, minZoom: 0.01, maxZoom: 10, wheelSensitivity: 0.2, boxSelectionEnabled: true });
                 this.attachCytoscapeEvents();
                 this.cy.on('pan zoom', () => this.scheduleRendererViewStatePersistence());
+                this.cy.on('pan zoom', () => this.syncChartViewports());
+                this.cy.on('style data position select unselect', () => this.scheduleSecondaryChartRefresh());
             }
             else {
                 this.cy.batch(() => { this.cy.elements().remove(); this.cy.add([...elements.nodes, ...elements.edges]); });
@@ -2727,6 +3187,8 @@ export class TransmissionChainExplorerComponent extends BaseComponentDirective i
             }
             this.scheduleTimelineAxisOverlayUpdate();
             this.openTransmissionChainInitialSettingsIfNeeded();
+            this.refreshConnectionExplanation();
+            this.scheduleSecondaryChartRefresh();
             this.cdref.markForCheck();
         }
         finally {
@@ -2857,8 +3319,8 @@ export class TransmissionChainExplorerComponent extends BaseComponentDirective i
     * - Per-edge directionality (edge.data().directed)
     * - Optional bidirectional toggle + per-edge flag (widgets['link-bidirectional'] + edge.data().bidirectional)
     */
-    private updateArrowStyles(): void {
-        if (!this.cy)
+    private updateArrowStyles(core: Core = this.cy): void {
+        if (!core)
             return;
         const isTruthy = (v: any): boolean => {
             if (v === true)
@@ -2885,7 +3347,7 @@ export class TransmissionChainExplorerComponent extends BaseComponentDirective i
                 return false;
             return isTruthy(data?.bidirectional);
         };
-        this.cy.style()
+        core.style()
             .selector('edge')
             .style({
             'target-arrow-shape': (ele) => {
@@ -2989,6 +3451,20 @@ export class TransmissionChainExplorerComponent extends BaseComponentDirective i
         }
         this.updateEdgeRoutingStyles();
         this.updateLayout();
+    }
+    onTransmissionChainUndatedPositionChange(value: TransmissionChainUndatedPosition): void {
+        this.widgets['transmission-chain-undated-position'] = value;
+        void this.updateLayout();
+    }
+    onTransmissionChainLinkPlacementChange(value: TransmissionChainLinkPlacement): void {
+        this.widgets['transmission-chain-link-placement'] = value;
+        this.updateEdgeRoutingStyles();
+        this.fit();
+    }
+    onTransmissionChainLinkGapChange(value: number): void {
+        const gap = Number(value);
+        this.widgets['transmission-chain-link-gap'] = Number.isFinite(gap) ? Math.max(0, Math.min(12, gap)) : 3;
+        this.updateEdgeRoutingStyles();
     }
     onTransmissionChainAxisLabelSizeChange(value: number): void {
         const size = Number(value);
@@ -3205,6 +3681,7 @@ export class TransmissionChainExplorerComponent extends BaseComponentDirective i
         this.SelectedTransmissionChainLinkOriginVariables = [
             ...(this.widgets['transmission-chain-link-origins'] || [])
         ];
+        this.widgets.charts.first.origins = this.widgets['transmission-chain-link-origins'];
         this.updateLayout();
     }
     isTransmissionChainLinkOriginSelected(origin: string): boolean {
@@ -3267,31 +3744,33 @@ export class TransmissionChainExplorerComponent extends BaseComponentDirective i
     /**
     * Scales link widths based on the selected variable and updates Cytoscape styles.
     */
-    scaleLinkWidth() {
+    scaleLinkWidth(core: Core = this.cy) {
         const variable = this.widgets['link-width-variable'];
-        if (!this.cy)
+        if (!core)
             return;
         if (variable === 'None') {
             const width = this.getConfiguredLinkWidth();
-            this.cy.edges().forEach(edge => {
+            core.edges().forEach(edge => {
                 edge.data('width', width);
             });
             // Apply a default width to all links
-            this.cy.style().selector('edge').style({
+            core.style().selector('edge').style({
                 'width': (edge: cytoscape.EdgeSingular) => this.getRenderedLinkWidth(edge)
             }).update();
+            this.updateAdjacentLinkPaths(core);
             return;
         }
         const scaleValues = this.calculateLinkWidthScale();
         if (!scaleValues) {
             const width = this.getConfiguredLinkWidth();
-            this.cy.edges().forEach(edge => {
+            core.edges().forEach(edge => {
                 edge.data('width', width);
             });
             // If scaling isn't applicable, set a default width
-            this.cy.style().selector('edge').style({
+            core.style().selector('edge').style({
                 'width': (edge: cytoscape.EdgeSingular) => this.getRenderedLinkWidth(edge)
             }).update();
+            this.updateAdjacentLinkPaths(core);
             return;
         }
         const { min, max } = scaleValues;
@@ -3300,7 +3779,7 @@ export class TransmissionChainExplorerComponent extends BaseComponentDirective i
         const minWidth = this.widgets['link-width-min'];
         const reciprocal = this.widgets['link-width-reciprocal'];
         // Iterate over each edge and set the scaled width
-        this.cy.edges().forEach(edge => {
+        core.edges().forEach(edge => {
             let dataValue = edge.data(variable) as unknown as number;
             if (variable == 'distance' && edge.data('distanceOrigin') && !edge.data('origin').includes(edge.data('distanceOrigin'))) {
                 dataValue = 0;
@@ -3315,9 +3794,10 @@ export class TransmissionChainExplorerComponent extends BaseComponentDirective i
             }
         });
         // Update Cytoscape stylesheet to use the scaledWidth data
-        this.cy.style().selector('edge').style({
+        core.style().selector('edge').style({
             'width': (edge: cytoscape.EdgeSingular) => this.getRenderedLinkWidth(edge)
         }).update();
+        this.updateAdjacentLinkPaths(core);
     }
     private resizeActiveRenderer(): void { this.redrawTimelineAxisForResize(); }
     private getVisibleTimelineLeafNodes(): any {
@@ -3338,7 +3818,7 @@ export class TransmissionChainExplorerComponent extends BaseComponentDirective i
             const rect = this.getRect(element);
             return rect ? Math.ceil(rect.bottom - screenTop + TIMELINE_TOOLBAR_GAP) : 0;
         }));
-        const top = Math.max(TIMELINE_VIEWPORT_PADDING.top, toolbarBottom);
+        const top = this.chartStack ? TIMELINE_VIEWPORT_PADDING.top : Math.max(TIMELINE_VIEWPORT_PADDING.top, toolbarBottom);
         const left = hasCategoricalYAxis
             ? this.getTimelineYAxisLabelX() + this.getTimelineYAxisLabelWidth(width) + 12
             : Math.max(TIMELINE_VIEWPORT_PADDING.left, this.getTimelineAxisLabelSize() + 20);
@@ -3566,14 +4046,18 @@ export class TransmissionChainExplorerComponent extends BaseComponentDirective i
             ...metadata,
             rangeStart: start,
             rangeEnd: end,
+            dateRangeStart: scaleX(metadata.dateRangeStart),
+            dateRangeEnd: scaleX(metadata.dateRangeEnd),
+            undatedX: metadata.undatedX === null ? null : scaleX(metadata.undatedX),
             ticks: metadata.ticks.map(tick => ({ ...tick, x: scaleX(tick.x) }))
         };
         this.widgets['transmission-chain-timeline-width'] = span;
         this.widgets.positions = Object.fromEntries(this.nodePositions);
+        this.updateAdjacentLinkPaths();
     }
     private expandTransmissionChainTimelineToViewport(): void {
         if (!this.cy || !this.isTimelineLayoutActive() || this.widgets.pinned
-            || this.timelineLayoutMetadata.singleDateDomain) return;
+            || (this.timelineLayoutMetadata.singleDateDomain && this.timelineLayoutMetadata.undatedX === null)) return;
         const area = this.getTimelineViewportArea();
         const nodes = this.getVisibleTimelineLeafNodes();
         if (!area || nodes.length < 2) return;
@@ -3675,6 +4159,23 @@ export class TransmissionChainExplorerComponent extends BaseComponentDirective i
         }
     }
     openSettings(): void { this.loadSettings(); this.settingsDialog.setVisibility(!this.settingsDialog.isVisible); this.updateLinkWidthRows(this.SelectedLinkWidthByVariable); }
+    openUndatedNodeSettings(): void {
+        this.showExcludedTimelineNodesDialog = false;
+        this.focusUndatedSettingsPending = true;
+        this.loadSettings();
+        if (this.settingsDialog.isVisible) this.onSettingsDialogShow();
+        else this.settingsDialog.setVisibility(true);
+        this.cdref.markForCheck();
+    }
+    onSettingsDialogShow(): void {
+        if (!this.focusUndatedSettingsPending) return;
+        this.focusUndatedSettingsPending = false;
+        this.layoutSettingsTab.active = true;
+        this.cdref.detectChanges();
+        window.requestAnimationFrame(() => {
+            if (!this.isDestroyed && this.settingsDialog.isVisible) this.undatedPositionSelect?.focus();
+        });
+    }
     private openTransmissionChainInitialSettingsIfNeeded(): void {
         if (!this.transmissionChainInitialSettingsOpened &&
             this.getNetworkTimelineDateField() === 'None') {
@@ -3741,6 +4242,9 @@ export class TransmissionChainExplorerComponent extends BaseComponentDirective i
             if (timer)
                 clearTimeout(timer);
         this.timelineAxisResizeObserver?.disconnect();
+        if (this.secondaryRefreshTimer) clearTimeout(this.secondaryRefreshTimer);
+        this.secondaryCores.forEach(core => core.destroy());
+        this.secondaryCores.clear();
         this.cy?.destroy();
         if (this.cyContainer?.nativeElement) $(this.cyContainer.nativeElement).off('.transmissionChainExplorer');
         this.cy = null;

@@ -6198,7 +6198,7 @@ ${warnings.join('\n')}`,
                     }
 
                     editor.scrollIntoView({ block: 'center', inline: 'nearest' });
-                    editor.querySelector<HTMLElement>('select:not([disabled]), input:not([disabled]), button:not([disabled])')
+                    editor.querySelector<HTMLElement>('[role="combobox"]:not([aria-disabled="true"]), select:not([disabled]), input:not([disabled]), button:not([disabled])')
                         ?.focus({ preventScroll: true });
                 });
             });
@@ -7415,7 +7415,7 @@ ${warnings.join('\n')}`,
                 : -1;
             const recommendationIndex = constrainedIndex >= 0 ? constrainedIndex : summary.recommendedIndex;
             this.thresholdScoreRecommendationNote = constrainedIndex >= 0
-                ? `Highest composite score within the ${Number(smartLaunchRecommendation.hardLimit).toLocaleString()}-link browser limit. The overall score leader exceeds that limit.`
+                ? `Highest composite score within the recommended ${Number(smartLaunchRecommendation.hardLimit).toLocaleString()}-link All-links display limit. The overall score leader exceeds that recommendation.`
                 : '';
             this.thresholdScoreRecommendation = recommendationIndex >= 0
                 ? this.getThresholdSweepSnapshotAtThreshold(

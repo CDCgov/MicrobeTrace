@@ -31,7 +31,8 @@ describe('Journey Flow - Threshold Stability Panel', () => {
         // This fixture has 14 links at the default 0.015 threshold and 11 at
         // its composite recommendation, so 12 distinguishes the two paths.
         newickVisibleLinkWarningThreshold: 12,
-        newickVisibleLinkHardLimit: 12,
+        newickAllLinksRecommendedLimit: 12,
+        newickVisibleLinkEmergencyLimit: 200,
       };
     });
   };
@@ -404,7 +405,7 @@ describe('Journey Flow - Threshold Stability Panel', () => {
     });
   });
 
-  it('applies the composite Newick recommendation from Global Settings after a guardrailed load', () => {
+  it('applies the composite Newick recommendation after an initial network exceeds the All-links recommendation', () => {
     visitAppAndAcceptEula();
     cy.loadFiles(newickProfile.files);
     applyPreLaunchFileSettings(newickProfile);
@@ -417,13 +418,15 @@ describe('Journey Flow - Threshold Stability Panel', () => {
       expect(win.commonService.session.style.widgets['default-distance-metric']).to.equal('tn93');
       expect(Number(win.commonService.session.style.widgets['link-threshold'])).to.equal(0.015);
       expect(
-        win.commonService.session.meta.performance.patristic.edgeGeneration.guardrail.hardLimitHit,
-        'default threshold hits the test guardrail',
+        win.commonService.session.meta.performance.patristic.edgeGeneration.guardrail.recommendedLimitExceeded,
+        'default threshold exceeds the test recommendation',
       ).to.equal(true);
+      expect(
+        win.commonService.session.meta.performance.patristic.edgeGeneration.guardrail.hardLimitHit,
+        'default threshold is not blocked',
+      ).to.equal(false);
     });
-    cy.get('#network-guardrail-warning', { timeout: 15000 })
-      .should('be.visible')
-      .and('contain', 'Newick threshold 0.015');
+    cy.get('#network-guardrail-warning').should('not.exist');
 
     openGlobalFilteringTab();
     cy.get('#link-threshold-sparkline .bar rect', { timeout: 15000 })
@@ -450,7 +453,7 @@ describe('Journey Flow - Threshold Stability Panel', () => {
       });
     waitForProcessingDialogToClear();
 
-    cy.get('#network-guardrail-warning', { timeout: 15000 }).should('not.exist');
+    cy.get('#network-guardrail-warning').should('not.exist');
     cy.window().should((win: any) => {
       const commonService = win.commonService;
       const metric = commonService.session.style.widgets['link-sort-variable'];
@@ -466,9 +469,12 @@ describe('Journey Flow - Threshold Stability Panel', () => {
 
       expect(selectedThreshold, 'Global Settings applies the recommended threshold')
         .to.equal(recommendedThreshold);
-      expect(Number(edgeGeneration.threshold), 'Global Settings re-queries Newick edges at the recommendation')
-        .to.equal(recommendedThreshold);
-      expect(edgeGeneration.guardrail, 'recommended threshold clears the guardrail').to.equal(undefined);
+      expect(Number(edgeGeneration.threshold), 'cached Newick query covers the recommendation')
+        .to.be.at.least(recommendedThreshold);
+      expect(
+        edgeGeneration.guardrail?.recommendedLimitExceeded,
+        'generation telemetry retains the advisory state for the larger cached graph',
+      ).to.equal(true);
       expect(generatedEdges.length, 'complete recommended-threshold Newick edge set')
         .to.equal(expectedEdges.length);
       expect(

@@ -145,6 +145,10 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Mic
     sigmaRecoveryMessage: string | null = null;
     sigmaLoading = false;
     sigmaLoadingMessage = 'Preparing the network';
+    showAllLinksConfirmation = false;
+    pendingSigmaEdgeDetailMode: SigmaEdgeDetailMode | null = null;
+    private sigmaAllLinksPreviousMode: SigmaEdgeDetailMode = 'detail';
+    private confirmedAllLinksSignature: string | null = null;
     rendererAccessibleFeatureSummary = 'No renderer feature data is available.';
     rendererAccessibleFeatureItems: Array<{
         id: string;
@@ -1847,6 +1851,20 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Mic
             const sigmaGroupingNodes = networkData.nodes;
             networkData = this.applyNodeCollapseToNetworkData(networkData);
             this.normalizeNetworkDataForCytoscape(networkData, false);
+            const nextAllLinksSignature = this.buildAllLinksConfirmationSignature(
+                networkData.nodes.length,
+                networkData.links.length
+            );
+            if (
+                networkData.links.length > this.sigmaRecommendedAllLinksLimit
+                && this.confirmedAllLinksSignature !== nextAllLinksSignature
+                && this.sigmaRenderer?.getSummary().edgeDetailMode === 'all'
+            ) {
+                // A threshold, filter, or collapse change produced a new large
+                // graph. Return to Detailed until the user confirms the new cost.
+                this.sigmaRenderer.setEdgeDetailMode('detail');
+                this.widgets['network-edge-detail-mode'] = 'detail';
+            }
 
             networkData.nodes.forEach(node => {
                 node.nodeSize = Number(this.getNodeSize(node));
@@ -2031,6 +2049,19 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Mic
             this.sigmaRenderer.setNodeDraggingEnabled(!this.commonService.session.network.allPinned);
             this.sigmaRenderer.setNeighborHighlighting(Boolean(this.widgets['node-highlight']));
             if (creatingSigmaRenderer) {
+                if (
+                    sigmaLinks.length > this.sigmaRecommendedAllLinksLimit
+                    && this.confirmedAllLinksSignature !== nextAllLinksSignature
+                ) {
+                    this.widgets['network-edge-detail-mode'] = 'detail';
+                    const rendererViewState = (this.commonService.session?.meta as any)?.rendererViewState;
+                    if (rendererViewState?.edgeDetailMode === 'all') {
+                        (this.commonService.session.meta as any).rendererViewState = {
+                            ...rendererViewState,
+                            edgeDetailMode: 'detail',
+                        };
+                    }
+                }
                 if (!this.restoreRendererViewState()) {
                     this.sigmaRenderer.setEdgeDetailMode(this.resolveSavedSigmaEdgeDetailMode());
                 }
@@ -2062,9 +2093,104 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Mic
         }
     }
 
+    get sigmaRecommendedAllLinksLimit(): number {
+        const guardrails = (this.commonService.session?.meta as any)?.guardrails || {};
+        const configured = Number(
+            guardrails.newickAllLinksRecommendedLimit ?? guardrails.newickVisibleLinkHardLimit
+        );
+        return Number.isFinite(configured) && configured > 0 ? Math.floor(configured) : 100000;
+    }
+
+    get sigmaAllLinksExceedsRecommendedLimit(): boolean {
+        return this.sigmaSummary.residentLinkCount > this.sigmaRecommendedAllLinksLimit;
+    }
+
+    get sigmaAllLinksLabel(): string {
+        return this.isNodeCollapseEnabled() ? 'All group links' : 'All links';
+    }
+
+    get sigmaPriorDetailModeLabel(): string {
+        return this.sigmaSummary.edgeDetailMode === 'overview' ? 'Overview' : 'Detailed';
+    }
+
+    private buildAllLinksConfirmationSignature(nodeCount: number, linkCount: number): string {
+        return [
+            nodeCount,
+            linkCount,
+            this.commonService.session?.style?.widgets?.['link-threshold'],
+            this.isNodeCollapseEnabled(),
+            this.getNodeCollapseThresholdRaw(),
+        ].join('|');
+    }
+
+    private getAllLinksConfirmationSignature(): string {
+        return this.buildAllLinksConfirmationSignature(
+            this.sigmaSummary.residentNodeCount,
+            this.sigmaSummary.residentLinkCount
+        );
+    }
+
     setSigmaEdgeDetailMode(mode: SigmaEdgeDetailMode): void {
+        if (
+            mode === 'all'
+            && this.sigmaAllLinksExceedsRecommendedLimit
+            && this.confirmedAllLinksSignature !== this.getAllLinksConfirmationSignature()
+        ) {
+            this.sigmaAllLinksPreviousMode = this.sigmaSummary.edgeDetailMode;
+            this.pendingSigmaEdgeDetailMode = mode;
+            this.showAllLinksConfirmation = true;
+            this.cdref.markForCheck();
+            return;
+        }
+
+        this.applySigmaEdgeDetailMode(mode);
+    }
+
+    confirmSigmaAllLinks(): void {
+        if (this.pendingSigmaEdgeDetailMode !== 'all') return;
+        this.showAllLinksConfirmation = false;
+        this.pendingSigmaEdgeDetailMode = null;
+        this.confirmedAllLinksSignature = this.getAllLinksConfirmationSignature();
+        this.sigmaLoading = true;
+        this.sigmaLoadingMessage = `Preparing ${this.sigmaSummary.residentLinkCount.toLocaleString()} links`;
+        this.cdref.markForCheck();
+
+        // Yield once so the warning dialog closes and the preparation state is
+        // painted before Graphology builds the complete display projection.
+        setTimeout(() => {
+            if (this.isDestroyed || !this.sigmaActive) {
+                this.sigmaLoading = false;
+                this.cdref.markForCheck();
+                return;
+            }
+            try {
+                this.applySigmaEdgeDetailMode('all');
+            } catch (error) {
+                console.error('Unable to show all network links.', error);
+                this.confirmedAllLinksSignature = null;
+                try {
+                    this.applySigmaEdgeDetailMode(this.sigmaAllLinksPreviousMode);
+                } catch (recoveryError) {
+                    console.error('Unable to restore the prior link detail level.', recoveryError);
+                }
+                this.sigmaRecoveryMessage = 'All links could not be displayed; keeping the prior link detail level.';
+            } finally {
+                this.sigmaLoading = false;
+                this.cdref.markForCheck();
+            }
+        }, 0);
+    }
+
+    cancelSigmaAllLinks(): void {
+        this.showAllLinksConfirmation = false;
+        this.pendingSigmaEdgeDetailMode = null;
+        this.cdref.markForCheck();
+    }
+
+    private applySigmaEdgeDetailMode(mode: SigmaEdgeDetailMode): void {
         this.sigmaRenderer?.setEdgeDetailMode(mode);
         this.sigmaSummary = this.sigmaRenderer?.getSummary() || this.sigmaSummary;
+        this.sigmaRecoveryMessage = null;
         this.widgets['network-edge-detail-mode'] = mode;
         this.persistRendererViewState();
         this.cdref.markForCheck();
@@ -2707,7 +2833,20 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Mic
             component.nodeIds.forEach(nodeId => renderedNodeIdByOriginalId.set(nodeId, aggregateNode.id));
         });
 
-        const renderedLinks = (networkData.links || []).reduce((acc, link, index) => {
+        const directedLinks = Boolean(this.widgets?.['link-directed'] || this.widgets?.['link-bidirected']);
+        const renderedLinkByEndpoints = new Map<string, any>();
+        const normalizeOrigins = (origin: unknown): string[] => {
+            if (Array.isArray(origin)) {
+                return origin
+                    .filter(value => value !== null && value !== undefined && String(value).length > 0)
+                    .map(String);
+            }
+            return origin === null || origin === undefined || String(origin).length === 0
+                ? []
+                : [String(origin)];
+        };
+
+        (networkData.links || []).forEach((link, index) => {
             const source = this.getLinkEndpointId(link.source);
             const target = this.getLinkEndpointId(link.target);
             const collapsedSource = renderedNodeIdByOriginalId.get(source) || source;
@@ -2718,17 +2857,58 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Mic
                 !renderedNodeIds.has(collapsedSource) ||
                 !renderedNodeIds.has(collapsedTarget)
             ) {
-                return acc;
+                return;
             }
 
-            acc.push({
-                ...link,
-                id: link.id ?? `collapsed-link-${index}`,
-                source: collapsedSource,
-                target: collapsedTarget
-            });
-            return acc;
-        }, [] as any[]);
+            const endpointKey = directedLinks
+                ? `${collapsedSource}\u0000${collapsedTarget}`
+                : [collapsedSource, collapsedTarget].sort().join('\u0000');
+            const numericDistance = this.getNumericNodeCollapseDistanceValue(link, metric);
+            const existing = renderedLinkByEndpoints.get(endpointKey);
+
+            if (!existing) {
+                renderedLinkByEndpoints.set(endpointKey, {
+                    ...link,
+                    id: `collapsed-link-${index}`,
+                    source: collapsedSource,
+                    target: collapsedTarget,
+                    collapsedLinkCount: 1,
+                    collapsedLinkMinimumDistance: numericDistance,
+                    collapsedLinkMaximumDistance: numericDistance,
+                    collapsedLinkDistanceTotal: numericDistance ?? 0,
+                    collapsedLinkDistanceCount: numericDistance === null ? 0 : 1,
+                });
+                return;
+            }
+
+            existing.collapsedLinkCount += 1;
+            if (numericDistance !== null) {
+                existing.collapsedLinkMinimumDistance = existing.collapsedLinkMinimumDistance === null
+                    ? numericDistance
+                    : Math.min(existing.collapsedLinkMinimumDistance, numericDistance);
+                existing.collapsedLinkMaximumDistance = existing.collapsedLinkMaximumDistance === null
+                    ? numericDistance
+                    : Math.max(existing.collapsedLinkMaximumDistance, numericDistance);
+                existing.collapsedLinkDistanceTotal += numericDistance;
+                existing.collapsedLinkDistanceCount += 1;
+                // The shortest constituent link is the most useful representative
+                // for layout, labels, and threshold-aware styling.
+                existing[metric] = existing.collapsedLinkMinimumDistance;
+            }
+
+            const origins = new Set<string>([
+                ...normalizeOrigins(existing.origin),
+                ...normalizeOrigins(link.origin),
+            ]);
+            if (origins.size) existing.origin = Array.from(origins);
+        });
+
+        const renderedLinks = Array.from(renderedLinkByEndpoints.values()).map(link => ({
+            ...link,
+            collapsedLinkMeanDistance: link.collapsedLinkDistanceCount > 0
+                ? link.collapsedLinkDistanceTotal / link.collapsedLinkDistanceCount
+                : null,
+        }));
 
         return {
             nodes: renderedNodes,

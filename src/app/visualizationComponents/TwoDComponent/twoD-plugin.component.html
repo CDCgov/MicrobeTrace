@@ -44,7 +44,7 @@
           </p>
           <p><strong>Overview</strong> uses a link allowance based on network size and zoom. When links need to be reduced, it keeps a stable shortest-link backbone, then favors short links that connect nodes and groups in the current view, nearby links per node, and links just outside the view. Zoom in to reveal more; zoom out to show fewer.</p>
           <p><strong>Detailed</strong> uses the same selection rules with a higher link allowance and more nearby connections per node. Zoom still adjusts what is shown.</p>
-          <p><strong>All links</strong> draws every link remaining after your filters and Link Threshold. Zoom and camera position do not hide links. Large networks may look crowded and respond more slowly.</p>
+          <p><strong>All links</strong> draws every link remaining after your filters and Link Threshold. Zoom and camera position do not hide links. Above the recommended 100,000-link display limit, MicrobeTrace shows the expected link count and asks before drawing the complete network.</p>
           <p class="network-detail-control__tooltip-note">
             In Overview or Detailed, selecting nodes shows all links connected to any selected node. Hovering also shows that node's links when <strong>Highlight neighbors</strong> is enabled.
           </p>
@@ -74,10 +74,25 @@
         (click)="setSigmaEdgeDetailMode('detail')">Detailed</button>
       <button type="button" data-testid="network-detail-all"
         [class.active]="sigmaSummary.edgeDetailMode === 'all'"
+        [class.network-detail-control__segment--warning]="sigmaAllLinksExceedsRecommendedLimit && sigmaSummary.edgeDetailMode !== 'all'"
         [attr.aria-pressed]="sigmaSummary.edgeDetailMode === 'all'"
+        [attr.aria-label]="sigmaAllLinksExceedsRecommendedLimit ? sigmaAllLinksLabel + ', large network warning' : sigmaAllLinksLabel"
         title="Draw every link remaining after filters and Link Threshold."
-        (click)="setSigmaEdgeDetailMode('all')">All links</button>
+        (click)="setSigmaEdgeDetailMode('all')">
+        {{ sigmaAllLinksLabel }}
+        @if (sigmaAllLinksExceedsRecommendedLimit) {
+          <span class="network-detail-control__warning-mark" aria-hidden="true">!</span>
+        }
+      </button>
     </div>
+    @if (!sigmaLoading && sigmaAllLinksExceedsRecommendedLimit) {
+      <div class="network-detail-control__guidance" data-testid="network-all-links-guidance" role="status">
+        {{ sigmaAllLinksLabel }} {{ sigmaSummary.edgeDetailMode === 'all' ? 'is drawing' : 'would draw' }}
+        <strong>{{ sigmaSummary.residentLinkCount.toLocaleString() }}</strong> links.
+        Networks above the recommended
+        <strong>{{ sigmaRecommendedAllLinksLimit.toLocaleString() }}</strong>-link display limit may respond more slowly.
+      </div>
+    }
     @if (!sigmaLoading) {
       <div class="network-detail-control__metrics" data-testid="network-render-summary"
         aria-live="polite" aria-atomic="true">
@@ -94,6 +109,36 @@
     }
   </div>
 }
+
+<p-dialog
+  data-testid="network-all-links-confirmation"
+  [header]="'Draw ' + sigmaAllLinksLabel.toLowerCase() + '?'"
+  [(visible)]="showAllLinksConfirmation"
+  [modal]="true"
+  [closable]="true"
+  [style]="{ width: '440px', maxWidth: '92vw' }"
+  appendTo="body"
+  (onHide)="cancelSigmaAllLinks()">
+  <div class="network-all-links-dialog__content">
+    <p>
+      {{ sigmaAllLinksLabel }} would draw
+      <strong>{{ sigmaSummary.residentLinkCount.toLocaleString() }}</strong> links.
+    </p>
+    <p>
+      This exceeds the recommended
+      {{ sigmaRecommendedAllLinksLimit.toLocaleString() }}-link display limit and may make the network slower to navigate.
+      Your data, filters, and Link Threshold will not change.
+    </p>
+  </div>
+  <ng-template #footer>
+    <button type="button" class="btn btn-sm btn-outline-secondary"
+      data-testid="network-all-links-cancel"
+      (click)="cancelSigmaAllLinks()">Keep {{ sigmaPriorDetailModeLabel }}</button>
+    <button type="button" class="btn btn-sm btn-primary"
+      data-testid="network-all-links-confirm"
+      (click)="confirmSigmaAllLinks()">Draw {{ sigmaAllLinksLabel.toLowerCase() }}</button>
+  </ng-template>
+</p-dialog>
 
     <!-- <div #cy id="cy" style="width: 100%; height: 100%;"></div> -->
 
@@ -506,7 +551,7 @@
             <div id="polygon-color-value-row" class="form-group row" title="What color should the groups be?">
               <div class="col-5"><label for="polygon-color">Group Color</label></div>
               <div class="col-7">
-                <input type="color" id="polygon-color" class="form-control form-control-sm" value="#1f77b4" [(ngModel)]="commonService.session.style.widgets['polygon-color']" (ngModelChange)="onPolygonColorChanged($event)">
+                <input type="color" id="polygon-color" class="form-control form-control-sm" value="#1f77b4" [ngModel]="commonService.session.style.widgets['polygon-color']" (change)="onPolygonColorChanged($any($event.target).value)">
               </div>
             </div>
           }

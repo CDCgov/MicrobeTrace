@@ -1,0 +1,8 @@
+ID,Date,Cases,Total,Group
+one,2025-01-01,3,100,A
+two,2025-01-02,4,110,B
+three,2025-01-03,5,,A
+four,2025-01-04,6,130,B
+five,2025-01-05,7,0,A
+six,2025-01-06,8,not-reported,B
+seven,2025-01-07,9,160,A
