@@ -35,6 +35,7 @@ import { FEATURE_FLAGS } from '@app/feature-flags';
 import { DEFAULT_ALLELIC_MISSING_TOKENS } from '@app/features/tree-analytics/analysis/allelic-analysis';
 import { AllelicTreeComputeService } from '@app/features/tree-analytics/services/allelic-tree-compute.service';
 import { AllelicTreeSessionService } from '@app/features/tree-analytics/services/allelic-tree-session.service';
+import { looksLikeMapleAlignment, parseMapleAlignment } from '@app/helperClasses/maple-format';
 
 interface FileTableOption {
   label: string;
@@ -181,6 +182,7 @@ export class FilesComponent extends BaseComponentDirective implements OnInit {
     ...(FEATURE_FLAGS.allelicTree ? [{ label: 'Allele profile', value: 'allele' }] : []),
     { label: 'Matrix', value: 'matrix' },
     { label: 'FASTA', value: 'fasta' },
+    { label: 'MAPLE', value: 'maple' },
     { label: 'Newick', value: 'newick' },
     { label: 'Auspice', value: 'auspice' },
     { label: 'GeoJSON', value: 'geojson' },
@@ -506,11 +508,13 @@ export class FilesComponent extends BaseComponentDirective implements OnInit {
       return;
     }
 
-    const sourceHeaders = type === 'node' ? ['ID', 'Id', 'id'] : ['SOURCE', 'Source', 'source'];
+    const sourceHeaders = type === 'node'
+      ? ['id']
+      : ['source', 'src', 'from', 'sequence1', 'seq1', 'sample1'];
     const targetHeaders = type === 'node'
-      ? ['SEQUENCE', 'SEQ', 'Sequence', 'sequence', 'seq']
-      : ['TARGET', 'Target', 'target'];
-    const distanceHeaders = ['length', 'Length', 'distance', 'Distance', 'snps', 'SNPs', 'tn93', 'TN93'];
+      ? ['sequence', 'seq']
+      : ['target', 'tgt', 'to', 'sequence2', 'seq2', 'sample2'];
+    const distanceHeaders = ['length', 'distance', 'dist', 'snps', 'snpdistance', 'geneticdistance', 'tn93'];
     const explicitSelections = [row.file?.field1, row.file?.field2, row.file?.field3];
     [sourceHeaders, targetHeaders, distanceHeaders].forEach((list, index) => {
       const existingSelection = explicitSelections[index];
@@ -521,11 +525,9 @@ export class FilesComponent extends BaseComponentDirective implements OnInit {
 
       let selectedValue = 'None';
 
-      list.forEach(title => {
-        if (this.commonService.includes(row.headers, title)) {
-          selectedValue = title;
-        }
-      });
+      const normalizedOptions = new Set(list.map(title => this.normalizeFileTypeSignal(title)));
+      const matchedHeader = row.headers.find(header => normalizedOptions.has(this.normalizeFileTypeSignal(header)));
+      if (matchedHeader) selectedValue = matchedHeader;
 
       if (selectedValue === 'None' &&
         !(index === 1 && type === 'node') &&
@@ -1215,11 +1217,12 @@ export class FilesComponent extends BaseComponentDirective implements OnInit {
     const widgets = this.commonService.session.style.widgets;
     const datasetName = launch?.datasetName ?? metadataDatasetName;
 
-    if (datasetName) {
+    if (datasetName || launch?.networkDistanceSource) {
       const meta = this.commonService.session.meta as any;
       meta.partnerEmbed = {
         ...(meta.partnerEmbed || {}),
-        datasetName,
+        ...(datasetName ? { datasetName } : {}),
+        ...(launch?.networkDistanceSource ? { networkDistanceSource: launch.networkDistanceSource } : {}),
       };
     }
 
@@ -1317,6 +1320,16 @@ export class FilesComponent extends BaseComponentDirective implements OnInit {
       microbeTrace.syncThresholdDisplayFromStoredValue?.();
       microbeTrace.cdref?.markForCheck?.();
     }
+  }
+
+  private getNetworkDistanceSource(): NonNullable<EmbedLaunchOptionsV1['networkDistanceSource']> {
+    const source = (this.commonService.session.meta as any)?.partnerEmbed?.networkDistanceSource;
+    return source === 'sequences' || source === 'links' || source === 'newick' ? source : 'auto';
+  }
+
+  private shouldUseNetworkDistanceSource(source: Exclude<NonNullable<EmbedLaunchOptionsV1['networkDistanceSource']>, 'auto'>): boolean {
+    const selectedSource = this.getNetworkDistanceSource();
+    return selectedSource === 'auto' || selectedSource === source;
   }
 
   private applyEmbedVariableColorScale(
@@ -1732,7 +1745,7 @@ export class FilesComponent extends BaseComponentDirective implements OnInit {
   }
 
   /**
-   * Processes all files in following order (auspice, newick, matrix, link, node, fasta).
+   * Processes all files in following order (auspice, newick, matrix, link, node, MAPLE, FASTA).
    * Adds/Updates nodes and links. After processing all files, calls processData.
    */
   private getAllelicProfileText(file: any): string {
@@ -1871,12 +1884,12 @@ export class FilesComponent extends BaseComponentDirective implements OnInit {
 
     // GeoJSON location files are merged in processData() after node-producing inputs
     // have populated session.data.nodes.
-    const hierarchy = ['geojson', 'auspice', 'newick', 'matrix', 'network', 'graphml', 'link', 'node', 'fasta', 'allele'];
+    const hierarchy = ['geojson', 'auspice', 'newick', 'matrix', 'network', 'graphml', 'link', 'node', 'maple', 'fasta', 'allele'];
     this.commonService.session.files.sort((a, b) => hierarchy.indexOf(a.format) - hierarchy.indexOf(b.format));
 
 
     this.commonService.session.meta.anySequences = this.commonService.session.files.some(file => (
-      file.format === "fasta" ||
+      file.format === "fasta" || file.format === "maple" ||
       (file.format === "node" && !!file.field2 && file.field2 !== "None")
     ));
 
@@ -1974,15 +1987,26 @@ export class FilesComponent extends BaseComponentDirective implements OnInit {
         if(this.commonService.debugMode) {
           console.log(this.commonService.session);
         }
-      } else if (file.format === 'fasta') {
+      } else if (file.format === 'fasta' || file.format === 'maple') {
 
-        this.showMessage(`Parsing ${file.name} as FASTA...`);
+        const sequenceFormat = file.format === 'maple' ? 'MAPLE' : 'FASTA';
+        this.showMessage(`Parsing ${file.name} as ${sequenceFormat}...`);
         let newNodes = 0;
         const parseStart = Date.now();
-        this.commonService.parseFASTA(file.contents).then(seqs => {
+        const parseSequences = file.format === 'maple'
+          ? Promise.resolve().then(() => {
+              const parsed = parseMapleAlignment(file.contents);
+              if (!this.commonService.session.data.reference) {
+                this.commonService.session.data.reference = parsed.reference;
+              }
+              return parsed.sequences;
+            })
+          : this.commonService.parseFASTA(file.contents);
+
+        parseSequences.then(seqs => {
           if (!isCurrentLoad()) return;
 
-          this.commonService.recordPerformanceTiming('ingestion', 'parseFasta', parseStart, {
+          this.commonService.recordPerformanceTiming('ingestion', file.format === 'maple' ? 'parseMaple' : 'parseFasta', parseStart, {
             file: file.name,
             sequences: seqs.length,
             bytes: typeof file.contents === 'string' ? file.contents.length : null
@@ -1998,15 +2022,19 @@ export class FilesComponent extends BaseComponentDirective implements OnInit {
               origin: origin
             }, check);
           }
-          this.commonService.recordPerformanceTiming('ingestion', 'mergeFastaNodes', mergeStart, {
+          this.commonService.recordPerformanceTiming('ingestion', file.format === 'maple' ? 'mergeMapleNodes' : 'mergeFastaNodes', mergeStart, {
             file: file.name,
             newNodes,
             totalSequences: seqs.length
           });
 
-          console.log('FASTA Merge time:', (Date.now() - start).toLocaleString(), 'ms');
-          this.showMessage(` - Parsed ${newNodes} New, ${seqs.length} Total Nodes from FASTA.`);
+          console.log(`${sequenceFormat} Merge time:`, (Date.now() - start).toLocaleString(), 'ms');
+          this.showMessage(` - Parsed ${newNodes} New, ${seqs.length} Total Nodes from ${sequenceFormat}.`);
           if (fileNum === nFiles) this.processData(loadGeneration);
+        }).catch(error => {
+          console.error(`Unable to parse ${sequenceFormat} file ${file.name}:`, error);
+          this.showMessage(` - Unable to parse ${file.name} as ${sequenceFormat}: ${error?.message || error}`);
+          this.commonService.session.network.isFullyLoaded = false;
         });
 
       } else if (file.format === 'network' || file.format === 'graphml') {
@@ -2695,7 +2723,10 @@ export class FilesComponent extends BaseComponentDirective implements OnInit {
             timings: treeReady.timings
           });
 
-          this.applyPatristicDistanceDefaults(treeReady.maxDistance);
+          const useNewickForNetwork = this.shouldUseNetworkDistanceSource('newick');
+          if (useNewickForNetwork) {
+            this.applyPatristicDistanceDefaults(treeReady.maxDistance);
+          }
           const leafNames = treeReady.leafNames?.length
             ? treeReady.leafNames.map(this.commonService.filterXSS)
             : this.workerComputeService.getPatristicLeafNames().map(this.commonService.filterXSS);
@@ -2713,57 +2744,74 @@ export class FilesComponent extends BaseComponentDirective implements OnInit {
             totalLeaves: leafNames.length
           });
 
-          const analysisStart = Date.now();
-          const analysisResult = await this.workerComputeService.collectPatristicDistanceAnalysisEdges(
-            this.commonService.session
-          );
-          if (!isCurrentLoad()) return;
+          let activeThreshold = Number(this.commonService.session.style.widgets['link-threshold']);
+          let newLinks = 0;
+          let links = 0;
+          let guardrail: any = null;
 
-          if (!analysisResult.skipped && analysisResult.edges.length > 0) {
-            this.commonService.setPatristicThresholdAnalysisEdges('distance', leafNames, analysisResult.edges);
-          }
-          this.commonService.recordPerformanceTiming('ingestion', 'buildNewickThresholdAnalysis', analysisStart, {
-            file: file.name,
-            totalPairs: analysisResult.totalPairs,
-            sampledPairs: analysisResult.edges.length,
-            method: analysisResult.method,
-            skipped: analysisResult.skipped,
-            skipReason: analysisResult.skipReason
-          });
+          if (useNewickForNetwork) {
+            const analysisStart = Date.now();
+            const analysisResult = await this.workerComputeService.collectPatristicDistanceAnalysisEdges(
+              this.commonService.session
+            );
+            if (!isCurrentLoad()) return;
 
-          // Newick threshold analysis must be available before the first edge
-          // query so Smart Launch cannot generate a guardrailed partial network
-          // with the pre-launch default and apply its recommendation afterward.
-          await this.applySmartLaunchRecommendation(loadGeneration);
-          if (!isCurrentLoad()) return;
-          const activeThreshold = Number(this.commonService.session.style.widgets['link-threshold']);
-          const requeryStart = Date.now();
-          const patristicResult = await this.workerComputeService.ensurePatristicEdgesForThreshold(
-            activeThreshold,
-            this.commonService.addLink.bind(this.commonService),
-            this.commonService.filterXSS,
-            this.commonService.session,
-            {
-              origin,
-              distanceOrigin: file.name,
-              check,
-              newickString: normalizedNewick,
+            if (!analysisResult.skipped && analysisResult.edges.length > 0) {
+              this.commonService.setPatristicThresholdAnalysisEdges('distance', leafNames, analysisResult.edges);
             }
-          );
+            this.commonService.recordPerformanceTiming('ingestion', 'buildNewickThresholdAnalysis', analysisStart, {
+              file: file.name,
+              totalPairs: analysisResult.totalPairs,
+              sampledPairs: analysisResult.edges.length,
+              method: analysisResult.method,
+              skipped: analysisResult.skipped,
+              skipReason: analysisResult.skipReason
+            });
 
-          if (!isCurrentLoad()) return;
+            // Newick threshold analysis must be available before the first edge
+            // query so Smart Launch cannot generate a guardrailed partial network
+            // with the pre-launch default and apply its recommendation afterward.
+            await this.applySmartLaunchRecommendation(loadGeneration);
+            if (!isCurrentLoad()) return;
+            activeThreshold = Number(this.commonService.session.style.widgets['link-threshold']);
+            const requeryStart = Date.now();
+            const patristicResult = await this.workerComputeService.ensurePatristicEdgesForThreshold(
+              activeThreshold,
+              this.commonService.addLink.bind(this.commonService),
+              this.commonService.filterXSS,
+              this.commonService.session,
+              {
+                origin,
+                distanceOrigin: file.name,
+                check,
+                newickString: normalizedNewick,
+              }
+            );
 
-          this.commonService.recordPerformanceTiming('ingestion', 'computeNewickPatristicEdges', requeryStart, {
-            file: file.name,
-            leaves: leafNames.length,
-            threshold: activeThreshold,
-            totalLinks: patristicResult?.totalLinks ?? 0,
-            newLinks: patristicResult?.newLinks ?? 0
-          });
+            if (!isCurrentLoad()) return;
 
-          let newLinks = patristicResult?.newLinks ?? 0;
-          let links = patristicResult?.totalLinks ?? 0;
-          let guardrail = patristicResult?.guardrail;
+            this.commonService.recordPerformanceTiming('ingestion', 'computeNewickPatristicEdges', requeryStart, {
+              file: file.name,
+              leaves: leafNames.length,
+              threshold: activeThreshold,
+              totalLinks: patristicResult?.totalLinks ?? 0,
+              newLinks: patristicResult?.newLinks ?? 0
+            });
+
+            newLinks = patristicResult?.newLinks ?? 0;
+            links = patristicResult?.totalLinks ?? 0;
+            guardrail = patristicResult?.guardrail;
+          } else {
+            this.commonService.recordPerformanceTiming('ingestion', 'computeNewickPatristicEdges', Date.now(), {
+              file: file.name,
+              leaves: leafNames.length,
+              threshold: activeThreshold,
+              totalLinks: 0,
+              newLinks: 0,
+              skipped: true,
+              reason: `network-distance-source-${this.getNetworkDistanceSource()}`
+            });
+          }
 
           if (!isCurrentLoad()) return;
 
@@ -2784,7 +2832,11 @@ export class FilesComponent extends BaseComponentDirective implements OnInit {
           if (guardrail?.message) {
             this.showMessage(` - ${guardrail.message}`);
           }
-          this.showMessage(` - Parsed ${newLinks} New, ${links} Total Links from Newick Tree.`);
+          if (useNewickForNetwork) {
+            this.showMessage(` - Parsed ${newLinks} New, ${links} Total Links from Newick Tree.`);
+          } else {
+            this.showMessage(` - Kept ${file.name} for the Phylogenetic Tree without generating network links.`);
+          }
           if (fileNum === nFiles) this.processData(loadGeneration);
         }).catch((error: any) => {
           if (!isCurrentLoad()) return;
@@ -2850,7 +2902,11 @@ export class FilesComponent extends BaseComponentDirective implements OnInit {
     let renderLimit: number | null = null;
     let noRenderableThreshold = false;
 
-    if (recommendedIndex >= 0 && this.commonService.session.data.newickSource === 'newick') {
+    if (
+      recommendedIndex >= 0
+      && this.commonService.session.data.newickSource === 'newick'
+      && this.shouldUseNetworkDistanceSource('newick')
+    ) {
       const renderable = await this.workerComputeService.findMaxRenderablePatristicThresholdIndex(
         summary.thresholds,
         this.commonService.session,
@@ -2914,6 +2970,17 @@ export class FilesComponent extends BaseComponentDirective implements OnInit {
         skipped: true,
         reason: 'no-sequences'
       });
+      await this.applySmartLaunchRecommendation(loadGeneration);
+      if (!isCurrentLoad()) return;
+      return this.commonService.runHamsters();
+    }
+
+    if (!this.shouldUseNetworkDistanceSource('sequences')) {
+      this.commonService.recordPerformanceTiming('sequence', 'processSequenceTotal', processSequenceStart, {
+        skipped: true,
+        reason: `network-distance-source-${this.getNetworkDistanceSource()}`
+      });
+      this.showMessage(` - Kept sequence data without recomputing network links; using ${this.getNetworkDistanceSource()} distances.`);
       await this.applySmartLaunchRecommendation(loadGeneration);
       if (!isCurrentLoad()) return;
       return this.commonService.runHamsters();
@@ -3231,13 +3298,13 @@ export class FilesComponent extends BaseComponentDirective implements OnInit {
   private inferTabularFileFormat(
     file: any,
     headers: any[] = [],
-    hints: { isFasta?: boolean; isNewick?: boolean; isAuspice?: boolean; isNetworkDocument?: boolean; isNetworkXml?: boolean } = {}
+    hints: { isFasta?: boolean; isMaple?: boolean; isNewick?: boolean; isAuspice?: boolean; isNetworkDocument?: boolean; isNetworkXml?: boolean } = {}
   ): string {
     const explicitFormat = String(file?.format ?? '').toLowerCase();
     if (explicitFormat === 'network' || explicitFormat === 'graphml') {
       return 'network';
     }
-    const knownFormats = ['link', 'node', 'allele', 'matrix', 'fasta', 'newick', 'auspice', 'geojson'];
+    const knownFormats = ['link', 'node', 'allele', 'matrix', 'fasta', 'maple', 'newick', 'auspice', 'geojson'];
     if (knownFormats.includes(explicitFormat)) {
       return explicitFormat;
     }
@@ -3251,6 +3318,9 @@ export class FilesComponent extends BaseComponentDirective implements OnInit {
     if (hints.isFasta) {
       return 'fasta';
     }
+    if (hints.isMaple) {
+      return 'maple';
+    }
     if (hints.isNewick) {
       return 'newick';
     }
@@ -3262,8 +3332,8 @@ export class FilesComponent extends BaseComponentDirective implements OnInit {
     const fileNameIncludes = (signals: string[]) => signals.some(signal => normalizedFileName.includes(this.normalizeFileTypeSignal(signal)));
 
     const hasLinkHeaders = hasHeaderPair(
-      ['source', 'src', 'from', 'id1', 'node1', 'nodea', 'sample1', 'case1'],
-      ['target', 'dst', 'to', 'id2', 'node2', 'nodeb', 'sample2', 'case2']
+      ['source', 'src', 'from', 'id1', 'node1', 'nodea', 'sample1', 'case1', 'sequence1', 'seq1'],
+      ['target', 'dst', 'to', 'id2', 'node2', 'nodeb', 'sample2', 'case2', 'sequence2', 'seq2']
     );
 
     if (hasLinkHeaders) {
@@ -3276,7 +3346,7 @@ export class FilesComponent extends BaseComponentDirective implements OnInit {
       return 'allele';
     }
 
-    if (fileNameIncludes(['link', 'links', 'linklist', 'edge', 'edges', 'edgelist', 'contacttracing', 'contacttrace'])) {
+    if (fileNameIncludes(['link', 'links', 'linklist', 'edge', 'edges', 'edgelist', 'contacttracing', 'contacttrace', 'molten'])) {
       return 'link';
     }
 
@@ -3315,7 +3385,8 @@ export class FilesComponent extends BaseComponentDirective implements OnInit {
 
     //debugger;
     const extension = file.extension ? file.extension : this.commonService.filterXSS(file.name).split('.').pop().toLowerCase();
-    const isFasta = extension.indexOf('fas') > -1;
+    const isFasta = ['fa', 'faa', 'fasta', 'fas', 'fna'].includes(extension);
+    const isMaple = extension === 'maple' || looksLikeMapleAlignment(file.contents);
     const isNewick = extension.indexOf('nwk') > -1 || extension.indexOf('newick') > -1;
     // Some network formats are uploaded as generic XML/JSON/text, so detect by
     // extension first and then by document shape.
@@ -3338,7 +3409,7 @@ export class FilesComponent extends BaseComponentDirective implements OnInit {
       }
     }
 
-    const tableFormatHints = { isFasta, isNewick, isAuspice, isNetworkDocument };
+    const tableFormatHints = { isFasta, isMaple, isNewick, isAuspice, isNetworkDocument };
     if (isXL) {
       try {
         const workbook = XLSX.read(file.contents, { type: 'array', cellDates: true, dateNF: 'mm/dd/yyyy' });
@@ -3425,6 +3496,15 @@ export class FilesComponent extends BaseComponentDirective implements OnInit {
 
         this.nodeEdgeCheck();
 
+    } else if (isMaple) {
+      try {
+        parseMapleAlignment(file.contents);
+        addTableTile(["id", "seq"], this);
+        this.nodeEdgeCheck();
+      } catch (error) {
+        console.error('Unable to read MAPLE file: ', file.name, error);
+        addTableTile(["id", "seq"], this);
+      }
     } else if (isFasta) {
       //let that = this;
       this.commonService.parseFASTA(file.contents).then((output) => {
@@ -3623,19 +3703,24 @@ export class FilesComponent extends BaseComponentDirective implements OnInit {
   }
 
   /**
-   * Async function that reads sequencing data from fasta files or from csv/excel files with sequence data
+   * Async function that reads sequencing data from FASTA/MAPLE files or from csv/excel files with sequence data
    * 
    * @returns An array of sequencing objects [{id, seq},]
    */
   async readFastas() {
-    const fastas = this.commonService.session.files.filter(f => this.commonService.includes(f.extension, 'fas'));
+    const fastas = this.commonService.session.files.filter(f => f.format === 'fasta');
+    const maples = this.commonService.session.files.filter(f => f.format === 'maple');
     const nodeFilesWithSeqs = this.commonService.session.files.filter(f => f.format === "node" && !!f.field2 && f.field2 != "None" && f.field2 != "");
-    if (fastas.length === 0 && nodeFilesWithSeqs.length === 0) return [];
+    if (fastas.length === 0 && maples.length === 0 && nodeFilesWithSeqs.length === 0) return [];
     let data = [];
     for (let i = 0; i < fastas.length; i++) {
       let fasta = fastas[i];
       let nodes = await this.commonService.parseFASTA(fasta.contents);
       data = data.concat(nodes);
+    }
+
+    for (let i = 0; i < maples.length; i++) {
+      data = data.concat(parseMapleAlignment(maples[i].contents).sequences);
     }
     
     for(let j = 0; j < nodeFilesWithSeqs.length; j++){

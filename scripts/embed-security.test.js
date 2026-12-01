@@ -5,10 +5,26 @@ const test = require('node:test');
 const vm = require('node:vm');
 const { TextEncoder } = require('node:util');
 const { validatePartnerAllowlist } = require('./validate-partner-allowlist');
+const { getRouteHeaders } = require('./serve-partner-embed-demo');
 
 const repoRoot = path.resolve(__dirname, '..');
 const sdkCode = fs.readFileSync(path.join(repoRoot, 'src/assets/embed/microbetrace-embed.js'), 'utf8');
 const receiverCode = fs.readFileSync(path.join(repoRoot, 'src/assets/embed/receiver.js'), 'utf8');
+
+test('isolated partner demo limits COOP and COEP to the analysis route', () => {
+  assert.deepEqual(getRouteHeaders('/isolated.html'), {
+    'Cross-Origin-Opener-Policy': 'same-origin',
+    'Cross-Origin-Embedder-Policy': 'require-corp',
+    'Cross-Origin-Resource-Policy': 'same-origin',
+  });
+  assert.deepEqual(getRouteHeaders('/isolated-export.js'), {
+    'Cross-Origin-Opener-Policy': 'same-origin',
+    'Cross-Origin-Embedder-Policy': 'require-corp',
+    'Cross-Origin-Resource-Policy': 'same-origin',
+  });
+  assert.deepEqual(getRouteHeaders('/microbetrace-export.html'), {});
+  assert.deepEqual(getRouteHeaders('/microbetrace-export.js'), {});
+});
 
 test('SDK fails closed without Web Crypto', () => {
   const context = createSdkContext({ crypto: undefined });
@@ -33,6 +49,39 @@ test('SDK infers target from its script source', () => {
     context.__openedUrl,
     'https://microbetrace.cdc.gov/MicrobeTrace/assets/embed/receiver.html?partnerId=local-dev&nonce=nonce-test&openerOrigin=https%3A%2F%2Fpartner.example'
   );
+});
+
+test('SDK opens a new tab by default and retains popup mode as an opt-in', () => {
+  const tabContext = createSdkContext();
+  tabContext.MicrobeTraceEmbed.open({
+    partnerId: 'local-dev',
+    files: [{ name: 'nodes.csv', contents: 'id\nA\n' }],
+  });
+
+  assert.equal(tabContext.__openedTarget, '_blank');
+  assert.equal(tabContext.__openedFeatures, undefined);
+
+  const popupContext = createSdkContext();
+  popupContext.MicrobeTraceEmbed.open({
+    openMode: 'popup',
+    partnerId: 'local-dev',
+    files: [{ name: 'nodes.csv', contents: 'id\nA\n' }],
+  });
+
+  assert.equal(popupContext.__openedTarget, '_blank');
+  assert.equal(popupContext.__openedFeatures, 'popup=yes,width=960,height=720');
+});
+
+test('SDK rejects unsupported open modes', () => {
+  const context = createSdkContext();
+
+  assert.throws(() => {
+    context.MicrobeTraceEmbed.open({
+      openMode: 'same-tab',
+      partnerId: 'local-dev',
+      files: [{ name: 'nodes.csv', contents: 'id\nA\n' }],
+    });
+  }, /openMode/);
 });
 
 test('SDK rejects mismatched target origins unless explicitly allowed', () => {
@@ -98,6 +147,7 @@ test('SDK forwards documented launch options to the receiver', () => {
     files: [{ name: 'nodes.csv', contents: 'id\nA\n' }],
     launch: {
       defaultView: 'Table',
+      networkDistanceSource: 'links',
       distanceMetric: 'tn93',
       linkThreshold: 0.02,
     },
@@ -116,6 +166,7 @@ test('SDK forwards documented launch options to the receiver', () => {
   assert.equal(context.__popupMessages.length, 1);
   assert.deepEqual(context.__popupMessages[0].message.launch, {
     defaultView: 'Table',
+    networkDistanceSource: 'links',
     distanceMetric: 'tn93',
     linkThreshold: 0.02,
   });
@@ -170,6 +221,7 @@ test('receiver stores normalized launch options and includes them in the receipt
       launch: {
         datasetName: ' Partner Launch ',
         defaultView: 'Table',
+        networkDistanceSource: 'LINKS',
         distanceMetric: 'TN93',
         linkThreshold: '0.02',
         ambiguityStrategy: 'resolve',
@@ -208,6 +260,7 @@ test('receiver stores normalized launch options and includes them in the receipt
   const expectedLaunch = {
     datasetName: 'Partner Launch',
     defaultView: 'Table',
+    networkDistanceSource: 'links',
     distanceMetric: 'tn93',
     linkThreshold: 0.02,
     ambiguityStrategy: 'RESOLVE',
@@ -259,6 +312,22 @@ test('receiver rejects invalid launch options before storage', async () => {
   assert.match(errorMessage.message.message, /defaultView/);
 });
 
+test('receiver rejects an unsupported network distance source', async () => {
+  const context = createReceiverContext();
+
+  await waitForReceiverReady(context);
+  await sendReceiverTransfer(context, `
+      launch: {
+        networkDistanceSource: 'combined'
+      },
+  `);
+  await settle();
+
+  const errorMessage = context.__openerMessages.find((message) => message.message.type === 'MT_HANDOFF_ERROR');
+  assert.equal(context.__store.has('handoff:handoff-test-id'), false);
+  assert.match(errorMessage.message.message, /networkDistanceSource/);
+});
+
 test('receiver rejects malformed continuous color scales before storage', async () => {
   const context = createReceiverContext();
 
@@ -298,6 +367,32 @@ test('receiver continues to reject full session payloads', async () => {
   const errorMessage = context.__openerMessages.find((message) => message.message.type === 'MT_HANDOFF_ERROR');
   assert.equal(context.__store.has('handoff:handoff-test-id'), false);
   assert.match(errorMessage.message.message, /Full session imports/);
+});
+
+test('receiver accepts MAPLE sparse alignment handoffs', async () => {
+  const context = createReceiverContext();
+
+  await waitForReceiverReady(context);
+  vm.runInContext(`__listeners.message({
+    source: opener,
+    origin: 'http://localhost:4200',
+    data: {
+      type: 'MT_HANDOFF_TRANSFER',
+      version: 1,
+      partnerId: 'local-dev',
+      nonce: 'nonce-test',
+      files: [{
+        name: 'syrup-result.maple',
+        kind: 'auto',
+        mimeType: 'text/x-maple',
+        contents: '>REF\\nAACCGG\\n>sample-a\\n>sample-b\\nT\\t2\\n'
+      }]
+    }
+  })`, context);
+  await settle();
+
+  const storedRecord = context.__store.get('handoff:handoff-test-id');
+  assert.equal(storedRecord.files[0].kind, 'maple');
 });
 
 test('partner allowlist validator rejects shared origins', () => {
@@ -341,8 +436,10 @@ function createSdkContext(overrides = {}) {
     crypto: Object.prototype.hasOwnProperty.call(overrides, 'crypto')
       ? overrides.crypto
       : { randomUUID: () => 'nonce-test' },
-    open(url) {
+    open(url, target, features) {
       context.__openedUrl = url;
+      context.__openedTarget = target;
+      context.__openedFeatures = features;
       return context.__popup;
     },
     setTimeout: () => 1,

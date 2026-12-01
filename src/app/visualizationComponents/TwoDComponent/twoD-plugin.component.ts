@@ -67,6 +67,7 @@ import {
 import {
     assignSigmaOverviewPositions,
     selectSigmaLayoutBackbone,
+    shouldComputeSigmaInitialLayout,
     SigmaNetworkRendererAdapter,
     THRESHOLD_SENSITIVITY_ADDED_COLOR,
     THRESHOLD_SENSITIVITY_CHANGED_COLOR,
@@ -999,6 +1000,8 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Aft
     private thresholdSensitivityRequestedPreviewIndex = 0;
     private thresholdSensitivityFrozenPositions = new Map<string, { x: number; y: number }>();
     private thresholdSensitivityFrozenViewState: NetworkRendererViewState | null = null;
+    /** The current layout is only the placeholder grid used while no links exist. */
+    private layoutUsedNoLinkGrid = false;
     networkUpdatedSubscription: any;
     settingsLoadedSubscription: any;
     private styleFileSub: any;
@@ -1963,8 +1966,12 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Aft
                 && !this.isTimelineFilteringActive();
             this.pendingThresholdIncreaseRelayout = false;
             const requestedLayout = this.sigmaLayoutRequested;
-            const needsInitialLayout = requestedLayout || !this.sigmaRenderer
-                || networkData.nodes.some(node => !this.hasFinitePosition(node));
+            const needsInitialLayout = requestedLayout || shouldComputeSigmaInitialLayout(
+                Boolean(this.sigmaRenderer),
+                this.layoutUsedNoLinkGrid,
+                networkData.links.length,
+                networkData.nodes.some(node => !this.hasFinitePosition(node))
+            );
             this.sigmaLayoutRequested = false;
             const previousGraph = this.sigmaRenderer?.getGraph();
             const topologyChanged = previousGraph && !this.isTimelineFilteringActive() && (
@@ -1976,6 +1983,7 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Aft
             if ((needsInitialLayout || settleMergedClusters || (topologyChanged && !preserveCommittedThresholdLayout))
                 && !this.commonService.session.network.allPinned) {
                 this.sigmaLoadingMessage = 'Computing the network layout';
+                if (networkData.links.length > 0) this.layoutUsedNoLinkGrid = false;
                 this.cdref.markForCheck();
                 const preserveCenters = networkData.nodes.every(node => this.nodePositions.has(this.getNodeId(node)));
                 const ticks = networkData.nodes.length > 2500 ? 90 : 180;
@@ -3966,6 +3974,7 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Aft
             return { nodes, links, tickBatches: 0, ticksPerYield: 0 };
         }
         if (!links || links.length === 0) {
+            this.layoutUsedNoLinkGrid = true;
             this.assignNoLinkGridPositions(nodes, initial || nodes.some(node => !this.hasFinitePosition(node)));
 
             if (!nodes.some(node => node?.isCollapsedAggregate === true)) {
