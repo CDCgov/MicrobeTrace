@@ -58,8 +58,8 @@ describe('Journey Flow - Threshold Stability Panel', () => {
     cy.get('[data-testid="files-smart-launch-tooltip"]')
       .should('be.visible')
       .and('contain.text', 'highest Component Structure Score')
-      .and('contain.text', 'balanced cluster sizes')
-      .and('contain.text', 'epidemiologic context');
+      .and('contain.text', 'genetic-distance evidence only')
+      .and('contain.text', 'does not establish an optimal');
 
     cy.get('[data-testid="files-smart-launch-button"]').click({ force: true });
 
@@ -167,12 +167,21 @@ describe('Journey Flow - Threshold Stability Panel', () => {
         expect($content[0].scrollWidth, 'expanded recommendation horizontal overflow').to.be.at.most($content[0].clientWidth);
       });
 
-    cy.contains('[data-testid="threshold-stability-panel"]', 'Genetic-link analysis only.').should('be.visible');
+    cy.contains('[data-testid="threshold-stability-panel"]', 'Genetic evidence only.').should('be.visible');
+    cy.get('[data-testid="threshold-analysis-context"]')
+      .should('contain.text', 'Metric:')
+      .and('contain.text', 'nodes held fixed across the sweep');
+    cy.get('[data-testid="threshold-coverage-note"]')
+      .should('contain.text', 'possible node pairs');
+    cy.get('[data-testid="threshold-genetic-caution"]')
+      .should('contain.text', 'do not establish direct transmission')
+      .and('contain.text', 'not universal MicrobeTrace defaults');
     cy.get('[data-testid="threshold-score-recommendation"]')
       .should('be.visible')
+      .and('contain.text', 'Suggested threshold for exploration')
       .and('contain.text', 'Component Structure Score')
       .and('contain.text', 'Largest / median')
-      .and('contain.text', 'Highest composite score');
+      .and('contain.text', 'sweep');
 
     cy.get('[data-testid="threshold-score-explanation-toggle"]')
       .should('have.attr', 'aria-expanded', 'false')
@@ -182,7 +191,7 @@ describe('Journey Flow - Threshold Stability Panel', () => {
     cy.get('[data-testid="threshold-score-explanation"]')
       .should('be.visible')
       .and('contain.text', '100 × (')
-      .and('contain.text', 'Decision support only')
+      .and('contain.text', 'Structural decision support only')
       .and('not.contain.text', 'V1');
 
     cy.get('[data-testid="threshold-score-fragmentation-help"]')
@@ -210,7 +219,7 @@ describe('Journey Flow - Threshold Stability Panel', () => {
     cy.get('#current-score-tooltip')
       .should('have.class', 'threshold-metric-help__tooltip--visible')
       .and('contain.text', 'current threshold')
-      .and('contain.text', 'recommendation above')
+      .and('contain.text', 'suggestion above')
       .and('contain.text', '100 × (');
 
     cy.get('[data-testid="current-largest-fraction-help"]')
@@ -227,7 +236,7 @@ describe('Journey Flow - Threshold Stability Panel', () => {
       .should('have.attr', 'aria-expanded', 'false')
       .click()
       .should('have.attr', 'aria-expanded', 'true');
-    cy.get('[data-testid="threshold-stability-apply"]').its('length').should('be.greaterThan', 0);
+    cy.get('[data-testid="threshold-stability-preview"]').its('length').should('be.greaterThan', 0);
 
     cy.get('[data-testid="threshold-stability-panel"] .threshold-stability-stat__label')
       .each(($label) => {
@@ -264,7 +273,20 @@ describe('Journey Flow - Threshold Stability Panel', () => {
     cy.get<{ expectedThreshold: number; expectedScore: number }>('@scoreRecommendation').then((recommendation) => {
       cy.get('[data-testid="threshold-score-recommendation"]')
         .should('contain.text', recommendation.expectedScore.toFixed(1));
-      cy.get('[data-testid="threshold-score-apply"]')
+      cy.get('[data-testid="threshold-score-preview"]')
+        .should('have.attr', 'data-threshold', String(recommendation.expectedThreshold))
+        .click({ force: true });
+      cy.get('[data-testid="threshold-preview"]')
+        .should('be.visible')
+        .and('contain.text', 'Genetic links')
+        .and('contain.text', 'Isolates')
+        .and('contain.text', 'Non-singleton components')
+        .and('contain.text', 'Largest-component fraction')
+        .and('contain.text', 'No threshold has been changed');
+      cy.window().its('commonService.session.style.widgets.link-threshold').should((threshold) => {
+        expect(Number(threshold), 'preview does not apply the suggestion').not.to.equal(recommendation.expectedThreshold);
+      });
+      cy.get('[data-testid="threshold-preview-apply"]')
         .should('have.attr', 'data-threshold', String(recommendation.expectedThreshold))
         .click({ force: true });
     });
@@ -356,6 +378,49 @@ describe('Journey Flow - Threshold Stability Panel', () => {
     });
   });
 
+  it('recalculates the sweep for the active subset while holding its node set fixed', () => {
+    launchProfileToTwoD(mixedOriginProfile);
+
+    cy.window().then((win: any) => {
+      const commonService = win.commonService;
+      const app = commonService.visuals.microbeTrace;
+      const metric = commonService.session.style.widgets['link-sort-variable'];
+      const selectedNodeIds = commonService.session.data.nodes
+        .slice(0, 4)
+        .map((node: any) => String(node._id ?? node.id));
+
+      commonService.setNetworkSubsetFilterState({
+        node: {
+          enabled: true,
+          field: '_id',
+          operator: 'in',
+          value: selectedNodeIds.join(','),
+        },
+      }, false);
+
+      const summary = commonService.getThresholdSweepSummary(metric);
+      expect(summary.subsetActive).to.equal(true);
+      expect(summary.nodeCount).to.equal(selectedNodeIds.length);
+      expect(summary.componentMetrics.every((snapshot: any) => snapshot.nodeCount === selectedNodeIds.length), 'fixed node denominator')
+        .to.equal(true);
+      expect(summary.possiblePairCount).to.equal(selectedNodeIds.length * (selectedNodeIds.length - 1) / 2);
+      app.refreshThresholdStabilityPanel();
+    });
+
+    openGlobalFilteringTab();
+    cy.get('[data-testid="threshold-stability-toggle"]')
+      .scrollIntoView()
+      .click({ force: true });
+    cy.get('[data-testid="threshold-analysis-context"]')
+      .should('contain.text', 'Active subset:')
+      .and('contain.text', '4 nodes held fixed across the sweep');
+
+    cy.window().then((win: any) => {
+      win.commonService.clearNetworkSubsetFilter(false);
+      win.commonService.visuals.microbeTrace.refreshThresholdStabilityPanel();
+    });
+  });
+
   it('preserves a fractional generic-distance recommendation when the default metric is SNPs', () => {
     launchProfileToTwoD(mixedOriginProfile);
 
@@ -404,9 +469,12 @@ describe('Journey Flow - Threshold Stability Panel', () => {
       .should(($threshold) => {
         expect($threshold.text().trim(), 'recommended threshold label').to.equal('0.2');
       });
-    cy.get('[data-testid="threshold-score-apply"]')
+    cy.get('[data-testid="threshold-score-preview"]')
       .should('have.attr', 'data-threshold', '0.2')
-      .and('contain.text', 'Use threshold 0.2')
+      .and('contain.text', 'Preview threshold 0.2')
+      .click({ force: true });
+    cy.get('[data-testid="threshold-preview-apply"]')
+      .should('have.attr', 'data-threshold', '0.2')
       .click({ force: true });
     waitForProcessingDialogToClear();
 
@@ -453,9 +521,9 @@ describe('Journey Flow - Threshold Stability Panel', () => {
     cy.get('[data-testid="threshold-stability-panel"]')
       .scrollIntoView()
       .should('be.visible')
-      .and('contain', 'Genetic-link analysis only.');
+      .and('contain', 'Genetic evidence only.');
 
-    cy.get('[data-testid="threshold-score-apply"]')
+    cy.get('[data-testid="threshold-score-preview"]')
       .should('be.visible')
       .then(($button) => {
         expect(
@@ -464,6 +532,10 @@ describe('Journey Flow - Threshold Stability Panel', () => {
         ).to.equal(true);
         cy.wrap($button).click({ force: true });
       });
+    cy.get('[data-testid="threshold-preview-apply"]')
+      .scrollIntoView()
+      .should('be.visible')
+      .click({ force: true });
     waitForProcessingDialogToClear();
 
     cy.get('#network-guardrail-warning').should('not.exist');

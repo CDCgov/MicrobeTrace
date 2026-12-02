@@ -99,6 +99,7 @@ const UPDATES_LAST_VIEWED_VERSION_KEY = 'microbetrace_updates_last_viewed_versio
 type ThresholdSweepSnapshot = ComponentStructureMetrics & {
     threshold: number;
     sourceThreshold: number | null;
+    linkCount: number;
     maximumClusterCount: number;
     componentStructureScore: number;
     componentStructureScoreBreakdown: ComponentStructureScoreBreakdown;
@@ -379,7 +380,13 @@ export class MicrobeTraceNextHomeComponent extends AppComponentBase implements A
         { label: 'Percentage', value: 'percentage' }
     ];
     thresholdSweepMetricLabel: string = '';
+    thresholdSweepUnitsLabel: string = '';
+    thresholdSweepScopeLabel: string = '';
     thresholdSweepSampleCount: number = 0;
+    thresholdSweepNodeCount: number = 0;
+    thresholdSweepAvailablePairCount: number = 0;
+    thresholdSweepPossiblePairCount: number = 0;
+    thresholdSweepCompleteCoverage: boolean = false;
     thresholdScoreRecommendationNote: string = '';
     thresholdStabilityExpanded: boolean = false;
     thresholdScoreExplanationExpanded: boolean = false;
@@ -387,6 +394,7 @@ export class MicrobeTraceNextHomeComponent extends AppComponentBase implements A
     activeThresholdMetricHelp: string | null = null;
     thresholdStabilityCurrent: ThresholdSweepSnapshot | null = null;
     thresholdScoreRecommendation: ThresholdSweepSnapshot | null = null;
+    thresholdPreviewCandidate: ThresholdSweepSnapshot | null = null;
     thresholdStabilityRegions: ThresholdStabilityRegion[] = [];
     thresholdStabilityMessage: string = '';
 
@@ -5400,12 +5408,14 @@ ${warnings.join('\n')}`,
                 value: this.SelectedNetworkSubsetLinkValue
             }
         });
+        this.refreshThresholdStabilityPanel();
     }
 
     clearNetworkSubsetFilter(): void {
         this.commonService.clearNetworkSubsetFilter(false);
         this.loadNetworkSubsetFilterSettings();
         this.commonService.updateNetworkVisuals(false, true);
+        this.refreshThresholdStabilityPanel();
     }
 
     isNetworkSubsetFilterActive(): boolean {
@@ -7489,7 +7499,7 @@ ${warnings.join('\n')}`,
   }
 
     private getThresholdSweepSnapshotAtThreshold(summary: ThresholdSweepSummary, threshold: number): ThresholdSweepSnapshot {
-        const nodeCount = this.commonService.session.data.nodes.length;
+        const nodeCount = summary.nodeCount;
 
         if (summary.thresholds.length === 0 || threshold < summary.thresholds[0]) {
             const componentMetrics = computeComponentStructureMetrics(
@@ -7505,6 +7515,7 @@ ${warnings.join('\n')}`,
                 ...componentMetrics,
                 threshold,
                 sourceThreshold: null,
+                linkCount: 0,
                 maximumClusterCount: summary.maximumClusterCount,
                 componentStructureScore: scoreResult.score,
                 componentStructureScoreBreakdown: scoreResult.breakdown
@@ -7529,6 +7540,7 @@ ${warnings.join('\n')}`,
             ...summary.componentMetrics[matchIndex],
             threshold,
             sourceThreshold: summary.thresholds[matchIndex],
+            linkCount: summary.linkCounts[matchIndex],
             maximumClusterCount: summary.maximumClusterCount,
             componentStructureScore: summary.componentStructureScores[matchIndex],
             componentStructureScoreBreakdown: summary.componentStructureScoreBreakdowns[matchIndex]
@@ -7615,14 +7627,69 @@ ${warnings.join('\n')}`,
             .slice(0, 3);
     }
 
+    private getThresholdMetricDisplayName(metric: string): string {
+        const normalizedMetric = String(metric || 'distance').toLowerCase();
+        const defaultMetric = String(this.commonService.session.style.widgets['default-distance-metric'] || '').toLowerCase();
+
+        if (normalizedMetric === 'distance') {
+            if (defaultMetric === 'tn93') return 'TN93 genetic distance';
+            if (defaultMetric === 'mlst') return 'MLST distance';
+            if (defaultMetric === 'snps') return 'SNP distance';
+        }
+
+        return this.commonService.titleize(metric);
+    }
+
+    private getThresholdMetricUnits(metric: string): string {
+        const normalizedMetric = String(metric || 'distance').toLowerCase();
+        const defaultMetric = String(this.commonService.session.style.widgets['default-distance-metric'] || '').toLowerCase();
+        const resolvedMetric = normalizedMetric === 'distance' ? defaultMetric : normalizedMetric;
+
+        if (resolvedMetric === 'tn93') {
+            return this.usesPercentageThresholdDisplay() ? 'percent divergence' : 'substitutions per site';
+        }
+        if (resolvedMetric === 'snps' || resolvedMetric === 'snp') return 'SNP differences';
+        if (resolvedMetric === 'mlst') return 'allelic differences';
+        return 'numeric units supplied by the dataset';
+    }
+
+    private describeThresholdSuggestion(
+        current: ThresholdSweepSnapshot | null,
+        suggestion: ThresholdSweepSnapshot | null
+    ): string {
+        if (!current || !suggestion) return '';
+        if (Math.abs(current.threshold - suggestion.threshold) < 1e-12) {
+            return 'The current threshold already matches the highest-scoring observed component structure.';
+        }
+
+        if (suggestion.clusterCount < current.clusterCount) {
+            const difference = current.clusterCount - suggestion.clusterCount;
+            return `The sweep shows ${difference.toLocaleString()} ${difference === 1 ? 'component merger' : 'component mergers'} by this threshold, while the composite score balances clustering participation against dominance by the largest component.`;
+        }
+
+        if (suggestion.clusterCount > current.clusterCount) {
+            const difference = suggestion.clusterCount - current.clusterCount;
+            return `The sweep preserves ${difference.toLocaleString()} more non-singleton ${difference === 1 ? 'component' : 'components'} at this threshold while retaining the highest composite balance across the scored terms.`;
+        }
+
+        return 'The score peaks within a stable component-count plateau; the component count is unchanged, while participation, size balance, and largest-component dominance differ.';
+    }
+
     refreshThresholdStabilityPanel(markForCheck = true): void {
         const nodes = this.commonService.session.data.nodes;
 
         if (!nodes || nodes.length === 0) {
             this.thresholdSweepMetricLabel = '';
+            this.thresholdSweepUnitsLabel = '';
+            this.thresholdSweepScopeLabel = '';
             this.thresholdSweepSampleCount = 0;
+            this.thresholdSweepNodeCount = 0;
+            this.thresholdSweepAvailablePairCount = 0;
+            this.thresholdSweepPossiblePairCount = 0;
+            this.thresholdSweepCompleteCoverage = false;
             this.thresholdStabilityCurrent = null;
             this.thresholdScoreRecommendation = null;
+            this.thresholdPreviewCandidate = null;
             this.thresholdScoreRecommendationNote = '';
             this.thresholdStabilityRegions = [];
             this.thresholdStabilityMessage = '';
@@ -7636,8 +7703,17 @@ ${warnings.join('\n')}`,
         const threshold = Number(this.commonService.session.style.widgets["link-threshold"]);
         const summary = this.commonService.getThresholdSweepSummary(metric);
 
-        this.thresholdSweepMetricLabel = metric;
+        this.thresholdPreviewCandidate = null;
+        this.thresholdSweepMetricLabel = this.getThresholdMetricDisplayName(metric);
+        this.thresholdSweepUnitsLabel = this.getThresholdMetricUnits(metric);
+        this.thresholdSweepScopeLabel = summary.subsetActive
+            ? `Active subset: ${summary.subsetLabel}`
+            : 'Full network';
         this.thresholdSweepSampleCount = summary.thresholds.length;
+        this.thresholdSweepNodeCount = summary.nodeCount;
+        this.thresholdSweepAvailablePairCount = summary.availablePairCount;
+        this.thresholdSweepPossiblePairCount = summary.possiblePairCount;
+        this.thresholdSweepCompleteCoverage = summary.completePairwiseCoverage;
         this.thresholdStabilityCurrent = this.getThresholdSweepSnapshotAtThreshold(summary, threshold);
         if (this.componentStructureThresholdRecommendationEnabled) {
             const smartLaunchRecommendation = this.commonService.session.meta?.smartLaunchRecommendation;
@@ -7646,15 +7722,19 @@ ${warnings.join('\n')}`,
                 ? summary.thresholds.indexOf(smartLaunchRecommendation.threshold)
                 : -1;
             const recommendationIndex = constrainedIndex >= 0 ? constrainedIndex : summary.recommendedIndex;
-            this.thresholdScoreRecommendationNote = constrainedIndex >= 0
-                ? `Highest composite score within the recommended ${Number(smartLaunchRecommendation.hardLimit).toLocaleString()}-link All-links display limit. The overall score leader exceeds that recommendation.`
-                : '';
             this.thresholdScoreRecommendation = recommendationIndex >= 0
                 ? this.getThresholdSweepSnapshotAtThreshold(
                     summary,
                     summary.thresholds[recommendationIndex]
                 )
                 : null;
+            const structuralObservation = this.describeThresholdSuggestion(
+                this.thresholdStabilityCurrent,
+                this.thresholdScoreRecommendation
+            );
+            this.thresholdScoreRecommendationNote = constrainedIndex >= 0
+                ? `Highest composite score within the ${Number(smartLaunchRecommendation.hardLimit).toLocaleString()}-link browser limit; the overall score leader exceeds that limit. ${structuralObservation}`
+                : structuralObservation;
         } else {
             this.thresholdScoreRecommendation = null;
             this.thresholdScoreRecommendationNote = '';
@@ -7674,19 +7754,29 @@ ${warnings.join('\n')}`,
         }
     }
 
-    applyThresholdStabilitySuggestion(region: ThresholdStabilityRegion): void {
-        this.threshold = String(region.suggestedThreshold);
-        this.SelectedLinkThresholdVariable = region.suggestedThreshold;
-        this.commonService.GlobalSettingsModel.SelectedLinkThresholdVariable = this.SelectedLinkThresholdVariable;
-        this.executeThresholdChange(region.suggestedThreshold);
+    previewThresholdStabilitySuggestion(region: ThresholdStabilityRegion): void {
+        const metric = this.SelectedLinkSortVariable || this.commonService.session.style.widgets["link-sort-variable"];
+        const summary = this.commonService.getThresholdSweepSummary(metric);
+        this.thresholdPreviewCandidate = this.getThresholdSweepSnapshotAtThreshold(summary, region.suggestedThreshold);
     }
 
-    applyThresholdScoreRecommendation(): void {
+    previewThresholdScoreSuggestion(): void {
         if (!this.componentStructureThresholdRecommendationEnabled || !this.thresholdScoreRecommendation) {
             return;
         }
 
-        const threshold = this.thresholdScoreRecommendation.threshold;
+        this.thresholdPreviewCandidate = this.thresholdScoreRecommendation;
+    }
+
+    cancelThresholdPreview(): void {
+        this.thresholdPreviewCandidate = null;
+    }
+
+    applyThresholdPreview(): void {
+        if (!this.thresholdPreviewCandidate) return;
+
+        const threshold = this.thresholdPreviewCandidate.threshold;
+        this.thresholdPreviewCandidate = null;
         this.threshold = String(threshold);
         this.SelectedLinkThresholdVariable = threshold;
         this.commonService.GlobalSettingsModel.SelectedLinkThresholdVariable = threshold;

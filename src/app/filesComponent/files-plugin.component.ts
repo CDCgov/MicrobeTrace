@@ -3052,7 +3052,7 @@ export class FilesComponent extends BaseComponentDirective implements OnInit, On
   }
 
   /**
-   * Applies the same highest Component Structure Score recommendation shown in
+   * Applies the same highest Component Structure Score suggestion shown in
    * Global Settings before the initial view is rendered.
    */
   private async applySmartLaunchRecommendation(loadGeneration = this.commonService.getDataLoadGeneration()): Promise<void> {
@@ -3093,7 +3093,7 @@ export class FilesComponent extends BaseComponentDirective implements OnInit, On
     const threshold = Number(summary.thresholds[recommendedIndex]);
 
     if (recommendedIndex < 0 || !Number.isFinite(threshold)) {
-      this.showMessage(' - Smart Launch found no genetic threshold recommendation; using the selected threshold.');
+      this.showMessage(' - Smart Launch found no genetic threshold suggestion; using the selected threshold.');
       return;
     }
 

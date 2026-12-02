@@ -1336,6 +1336,59 @@ label.disabled {
   color: #52606d;
 }
 
+.threshold-analysis-context,
+.threshold-coverage-note,
+.threshold-genetic-caution {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: 0.4rem;
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+.threshold-analysis-context {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  background: rgba(255, 255, 255, 0.82);
+  border: 1px solid rgba(82, 96, 109, 0.12);
+  color: #334e68;
+}
+
+.threshold-analysis-context span {
+  color: #52606d;
+}
+
+.threshold-coverage-note {
+  background: #edf7ed;
+  border: 1px solid rgba(27, 94, 32, 0.2);
+  color: #24552a;
+}
+
+.threshold-coverage-note--warning {
+  background: #fff4e5;
+  border-color: rgba(141, 79, 0, 0.25);
+  color: #714000;
+}
+
+.threshold-genetic-caution {
+  background: #eef5fb;
+  border-left: 3px solid #3478a8;
+  color: #334e68;
+}
+
+.threshold-genetic-caution p {
+  margin: 0;
+}
+
+.threshold-genetic-caution p + p {
+  margin-top: 5px;
+}
+
+.threshold-genetic-caution a {
+  font-weight: 600;
+}
+
 .threshold-score-recommendation {
   margin: 10px 0 12px;
   padding: 10px 12px;
@@ -1631,6 +1684,76 @@ label.disabled {
   color: #52606d;
 }
 
+.threshold-preview {
+  margin: 10px 0 12px;
+  padding: 10px 12px;
+  border: 1px solid rgba(29, 112, 214, 0.28);
+  border-radius: 0.5rem;
+  background: #f7fbff;
+  color: #334e68;
+}
+
+.threshold-preview__header,
+.threshold-preview__actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.threshold-preview__header strong {
+  display: block;
+  margin-top: 2px;
+  color: #102a43;
+  font-size: 16px;
+}
+
+.threshold-preview__header > span,
+.threshold-preview > p {
+  font-size: 10px;
+  color: #52606d;
+}
+
+.threshold-preview__table {
+  margin: 10px 0 8px;
+  border: 1px solid rgba(82, 96, 109, 0.14);
+  border-radius: 0.35rem;
+  overflow: hidden;
+}
+
+.threshold-preview__row {
+  display: grid;
+  grid-template-columns: minmax(150px, 1.4fr) repeat(2, minmax(80px, 1fr));
+}
+
+.threshold-preview__row + .threshold-preview__row {
+  border-top: 1px solid rgba(82, 96, 109, 0.1);
+}
+
+.threshold-preview__row span {
+  padding: 6px 8px;
+  font-size: 11px;
+}
+
+.threshold-preview__row span:not(:first-child) {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.threshold-preview__row--header {
+  background: #eaf3fb;
+  color: #234e70;
+  font-weight: 700;
+}
+
+.threshold-preview > p {
+  margin: 0 0 8px;
+}
+
+.threshold-preview__actions {
+  justify-content: flex-end;
+}
+
 .threshold-stability-panel__section-title {
   margin-top: 12px;
 }
@@ -1784,6 +1907,15 @@ label.disabled {
 
   .threshold-score-explanation__terms {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .threshold-analysis-context {
+    grid-template-columns: 1fr;
+  }
+
+  .threshold-preview__header {
+    align-items: flex-start;
+    flex-direction: column;
   }
 }
 

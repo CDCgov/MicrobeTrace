@@ -614,8 +614,8 @@
                       [attr.aria-expanded]="thresholdStabilityExpanded"
                       (click)="toggleThresholdStabilityPanel()">
                       <span class="threshold-stability-toggle__text">
-                        <span class="threshold-stability-toggle__title">Genetic Threshold Recommendation</span>
-                        <span class="threshold-stability-toggle__subtitle">Compare genetic component structure across thresholds.</span>
+                        <span class="threshold-stability-toggle__title">Genetic Threshold Exploration</span>
+                        <span class="threshold-stability-toggle__subtitle">Explore what candidate thresholds mean for network structure.</span>
                       </span>
                       <span class="threshold-stability-toggle__meta" title="Distinct threshold values drawn from the current distance data.">
                         @if (thresholdSweepSampleCount > 0) {
@@ -628,16 +628,34 @@
                     @if (thresholdStabilityExpanded) {
                       <div class="threshold-stability-panel" data-testid="threshold-stability-panel">
                         <div class="threshold-stability-panel__hint">
-                          Genetic-link analysis only.
+                          Genetic evidence only.
                           <i
                             class="pi pi-info-circle threshold-help-icon"
-                            title="Only links with genetic-distance values participate in this sweep. Epi/contact-only links do not affect the recommendation or metrics."></i>
+                            title="Only links with genetic-distance values participate in this sweep. Epidemiologic and contact links do not affect the suggestion or its metrics."></i>
+                        </div>
+                        <div class="threshold-analysis-context" data-testid="threshold-analysis-context">
+                          <div><strong>Metric:</strong> {{ thresholdSweepMetricLabel }} <span>({{ thresholdSweepUnitsLabel }})</span></div>
+                          <div><strong>Scope:</strong> {{ thresholdSweepScopeLabel }}; {{ thresholdSweepNodeCount.toLocaleString() }} nodes held fixed across the sweep.</div>
+                        </div>
+                        <div
+                          class="threshold-coverage-note"
+                          [class.threshold-coverage-note--warning]="!thresholdSweepCompleteCoverage"
+                          data-testid="threshold-coverage-note">
+                          @if (thresholdSweepCompleteCoverage) {
+                            Complete pairwise distance coverage: {{ thresholdSweepAvailablePairCount.toLocaleString() }} of {{ thresholdSweepPossiblePairCount.toLocaleString() }} possible node pairs have numeric values.
+                          } @else {
+                            Distance coverage is incomplete: {{ thresholdSweepAvailablePairCount.toLocaleString() }} of {{ thresholdSweepPossiblePairCount.toLocaleString() }} possible node pairs have numeric values. Missing pairs are not treated as distant, so thresholds beyond the supplied distances cannot be evaluated reliably.
+                          }
+                        </div>
+                        <div class="threshold-genetic-caution" data-testid="threshold-genetic-caution">
+                          <p>Genetic links indicate sequence similarity under the selected metric and threshold. They do not establish direct transmission or transmission direction. <a href="https://www.cdc.gov/hivpartners/php/cdr/index.html" target="_blank" rel="noopener noreferrer">CDC guidance</a></p>
+                          <p>Published thresholds are context-specific. For example, CDC HIV workflows use 0.5% with additional diagnosis-time criteria and also display 1.5%; these are not universal MicrobeTrace defaults. <a href="https://wwwnc.cdc.gov/eid/article/31/13/24-1143_article" target="_blank" rel="noopener noreferrer">CDC methods</a></p>
                         </div>
                         @if (thresholdScoreRecommendation) {
                           <div class="threshold-score-recommendation" data-testid="threshold-score-recommendation">
                             <div class="threshold-score-recommendation__header">
                               <div>
-                                <span class="threshold-score-recommendation__eyebrow">Recommended genetic threshold</span>
+                                <span class="threshold-score-recommendation__eyebrow">Suggested threshold for exploration</span>
                                 <span class="threshold-score-recommendation__threshold">
                                   {{ formatThresholdStabilityValue(thresholdScoreRecommendation.threshold) }}
                                 </span>
@@ -781,7 +799,7 @@
                                   </span>
                                 </div>
                                 <strong class="threshold-score-explanation__equation">{{ formatThresholdScoreEquation(thresholdScoreRecommendation) }}</strong>
-                                <span class="threshold-score-explanation__caution">Decision support only; review the network and epidemiologic context before applying it.</span>
+                                <span class="threshold-score-explanation__caution">Structural decision support only. This score does not establish epidemiologic validity.</span>
                               </div>
                             }
                             <div class="threshold-score-recommendation__footer">
@@ -789,11 +807,36 @@
                               <button
                                 type="button"
                                 class="btn btn-primary btn-sm"
-                                data-testid="threshold-score-apply"
+                                data-testid="threshold-score-preview"
                                 [attr.data-threshold]="thresholdScoreRecommendation.threshold"
-                                (click)="applyThresholdScoreRecommendation()">
-                                Use threshold {{ formatThresholdStabilityValue(thresholdScoreRecommendation.threshold) }}
+                                (click)="previewThresholdScoreSuggestion()">
+                                Preview threshold {{ formatThresholdStabilityValue(thresholdScoreRecommendation.threshold) }}
                               </button>
+                            </div>
+                          </div>
+                        }
+                        @if (thresholdPreviewCandidate && thresholdStabilityCurrent) {
+                          <div class="threshold-preview" data-testid="threshold-preview">
+                            <div class="threshold-preview__header">
+                              <div>
+                                <span class="threshold-score-recommendation__eyebrow">Preview before applying</span>
+                                <strong>{{ formatThresholdStabilityValue(thresholdStabilityCurrent.threshold) }} → {{ formatThresholdStabilityValue(thresholdPreviewCandidate.threshold) }}</strong>
+                              </div>
+                              <span>{{ thresholdSweepMetricLabel }} · {{ thresholdSweepUnitsLabel }}</span>
+                            </div>
+                            <div class="threshold-preview__table" role="table" aria-label="Current and suggested threshold comparison">
+                              <div class="threshold-preview__row threshold-preview__row--header" role="row">
+                                <span role="columnheader">Measure</span><span role="columnheader">Current</span><span role="columnheader">Suggested</span>
+                              </div>
+                              <div class="threshold-preview__row" role="row"><span role="cell">Genetic links</span><span role="cell">{{ thresholdStabilityCurrent.linkCount.toLocaleString() }}</span><span role="cell">{{ thresholdPreviewCandidate.linkCount.toLocaleString() }}</span></div>
+                              <div class="threshold-preview__row" role="row"><span role="cell">Isolates</span><span role="cell">{{ thresholdStabilityCurrent.singletonCount.toLocaleString() }}</span><span role="cell">{{ thresholdPreviewCandidate.singletonCount.toLocaleString() }}</span></div>
+                              <div class="threshold-preview__row" role="row"><span role="cell">Non-singleton components</span><span role="cell">{{ thresholdStabilityCurrent.clusterCount.toLocaleString() }}</span><span role="cell">{{ thresholdPreviewCandidate.clusterCount.toLocaleString() }}</span></div>
+                              <div class="threshold-preview__row" role="row"><span role="cell">Largest-component fraction</span><span role="cell">{{ formatThresholdMetricPercent(thresholdStabilityCurrent.largestClusterFraction) }}</span><span role="cell">{{ formatThresholdMetricPercent(thresholdPreviewCandidate.largestClusterFraction) }}</span></div>
+                            </div>
+                            <p>No threshold has been changed. Applying affects genetic threshold-controlled links only.</p>
+                            <div class="threshold-preview__actions">
+                              <button type="button" class="btn btn-light btn-sm" data-testid="threshold-preview-cancel" (click)="cancelThresholdPreview()">Cancel</button>
+                              <button type="button" class="btn btn-primary btn-sm" data-testid="threshold-preview-apply" [attr.data-threshold]="thresholdPreviewCandidate.threshold" (click)="applyThresholdPreview()">Apply suggested threshold</button>
                             </div>
                           </div>
                         }
@@ -804,6 +847,10 @@
                             <div class="threshold-stability-stat">
                               <span class="threshold-stability-stat__label">Threshold</span>
                               <span class="threshold-stability-stat__value">{{ formatThresholdStabilityValue(thresholdStabilityCurrent.threshold) }}</span>
+                            </div>
+                            <div class="threshold-stability-stat">
+                              <span class="threshold-stability-stat__label">Genetic links</span>
+                              <span class="threshold-stability-stat__value">{{ thresholdStabilityCurrent.linkCount.toLocaleString() }}</span>
                             </div>
                             <div class="threshold-stability-stat">
                               <span class="threshold-stability-stat__label">Genetic clusters</span>
@@ -821,7 +868,7 @@
                                     <i class="pi pi-info-circle" aria-hidden="true"></i>
                                   </button>
                                   <span id="current-score-tooltip" class="threshold-metric-help__tooltip" [class.threshold-metric-help__tooltip--visible]="activeThresholdMetricHelp === 'currentScore'" role="tooltip">
-                                    This is the Component Structure Score at the current threshold {{ formatThresholdStabilityValue(thresholdStabilityCurrent.threshold) }}. The recommendation above shows the score at threshold {{ formatThresholdStabilityValue(thresholdScoreRecommendation.threshold) }}, so the values can differ.
+                                    This is the Component Structure Score at the current threshold {{ formatThresholdStabilityValue(thresholdStabilityCurrent.threshold) }}. The suggestion above shows the score at threshold {{ formatThresholdStabilityValue(thresholdScoreRecommendation.threshold) }}, so the values can differ.
                                     <strong>{{ formatThresholdScoreEquation(thresholdStabilityCurrent) }}</strong>
                                   </span>
                                 </span>
@@ -925,10 +972,10 @@
                                   <button
                                     type="button"
                                     class="btn btn-light btn-sm threshold-stability-region__action"
-                                    data-testid="threshold-stability-apply"
+                                    data-testid="threshold-stability-preview"
                                     [attr.data-threshold]="region.suggestedThreshold"
-                                    (click)="applyThresholdStabilitySuggestion(region)">
-                                    Use midpoint {{ formatThresholdStabilityValue(region.suggestedThreshold) }}
+                                    (click)="previewThresholdStabilitySuggestion(region)">
+                                    Preview midpoint {{ formatThresholdStabilityValue(region.suggestedThreshold) }}
                                   </button>
                                 </div>
                               }

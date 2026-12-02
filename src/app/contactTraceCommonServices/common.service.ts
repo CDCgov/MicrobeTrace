@@ -1519,21 +1519,84 @@ export class CommonService extends AppComponentBase implements OnInit {
         analysis.thresholdSweepCache = {};
     }
 
+    private getThresholdAnalysisScopedDistanceCache(metric: string): {
+        cache: StoredDistanceEdgeCache;
+        subsetActive: boolean;
+        subsetLabel: string;
+    } {
+        const cache = this.getStoredDistanceEdgeCache(metric);
+        const resolvedFilter = this.resolveNetworkSubsetFilter();
+
+        if (!resolvedFilter.active) {
+            return {
+                cache,
+                subsetActive: false,
+                subsetLabel: ''
+            };
+        }
+
+        const nodeIds = cache.nodeIds.filter(nodeId => resolvedFilter.visibleNodeIds.has(nodeId));
+        const nodeIndexById: Record<string, number> = Object.create(null);
+        nodeIds.forEach((nodeId, index) => {
+            nodeIndexById[nodeId] = index;
+        });
+
+        const analysis = this.getAnalysisCache();
+        const isPatristicCache = analysis.patristicDistanceCache[metric] === cache;
+        const sortedEdges = cache.sortedEdges
+            .filter(edge => {
+                if (nodeIndexById[edge.sourceId] === undefined || nodeIndexById[edge.targetId] === undefined) {
+                    return false;
+                }
+
+                if (!resolvedFilter.linkRuleActive || isPatristicCache) {
+                    return true;
+                }
+
+                const link = this.session.data.links[edge.linkIndex];
+                return Boolean(link) && this.linkPassesNetworkSubset(link, edge.linkIndex, resolvedFilter);
+            })
+            .map(edge => ({
+                ...edge,
+                sourceIndex: nodeIndexById[edge.sourceId],
+                targetIndex: nodeIndexById[edge.targetId]
+            }));
+
+        return {
+            cache: {
+                metric: cache.metric,
+                version: cache.version,
+                nodeIds,
+                nodeIndexById,
+                sortedEdges,
+                sortedValues: sortedEdges.map(edge => edge.value)
+            },
+            subsetActive: true,
+            subsetLabel: this.getNetworkSubsetFilterLabel()
+        };
+    }
+
     public getThresholdSweepSummary(metric = this.session.style.widgets["link-sort-variable"]): ThresholdSweepSummary {
         const analysis = this.getAnalysisCache();
         const showNN = Boolean(this.session.style.widgets["link-show-nn"]);
-        const cacheKey = `${metric}|policy:genetic|nn:${showNN ? 1 : 0}`;
+        const subsetKey = JSON.stringify(this.ensureNetworkSubsetFilterState());
+        const cacheKey = `${metric}|policy:genetic|nn:${showNN ? 1 : 0}|subset:${subsetKey}`;
         const cached = analysis.thresholdSweepCache[cacheKey] as ThresholdSweepSummary | undefined;
 
         if (cached && cached.version === analysis.version) {
             return cached;
         }
 
-        const distanceCache = this.getStoredDistanceEdgeCache(metric);
+        const scopedDistanceCache = this.getThresholdAnalysisScopedDistanceCache(metric);
         const summary = buildThresholdSweepSummary(
-            distanceCache,
+            scopedDistanceCache.cache,
             [],
-            this.getThresholdAnalysisExcludedLinkIndexes(metric)
+            this.getThresholdAnalysisExcludedLinkIndexes(metric),
+            undefined,
+            {
+                subsetActive: scopedDistanceCache.subsetActive,
+                subsetLabel: scopedDistanceCache.subsetLabel
+            }
         );
         analysis.thresholdSweepCache[cacheKey] = summary;
         return summary;
