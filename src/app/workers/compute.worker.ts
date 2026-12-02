@@ -13,6 +13,7 @@ import {
   getTn93PairwiseDiagnostics,
   normalizeTn93MinimumOverlap,
 } from './tn93-pairwise-policy';
+import { snpDistance } from './snp-distance';
 
 function postBufferResponse(
   field: string,
@@ -162,17 +163,6 @@ function handleAmbiguityCounts(payload: any, jobId: number): void {
   });
 }
 
-function snps(s1: Uint8Array, s2: Uint8Array): number {
-  const n = Math.min(s1.length, s2.length);
-  let sum = 0;
-  for (let i = 0; i < n; i++) {
-    const c1 = s1[i];
-    const c2 = s2[i];
-    sum += c1 !== c2 && c1 !== 17 && c2 !== 17 ? 1 : 0;
-  }
-  return sum;
-}
-
 function handleLinks(payload: any, jobId: number): void {
   const computeStart = Date.now();
   const subset = payload.nodes;
@@ -189,7 +179,7 @@ function handleLinks(payload: any, jobId: number): void {
     for (let i = 0; i < n; i++) {
       const source = subset[i];
       for (let j = 0; j < i; j++) {
-        output[t++] = snps(source._seqInt, subset[j]._seqInt);
+        output[t++] = snpDistance(source._seqInt, subset[j]._seqInt);
       }
     }
   } else {
