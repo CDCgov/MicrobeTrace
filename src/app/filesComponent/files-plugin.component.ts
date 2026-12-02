@@ -1,4 +1,4 @@
-import { Component, Output, EventEmitter, OnInit, Inject, ElementRef, ChangeDetectionStrategy, ChangeDetectorRef, NgZone, HostListener } from '@angular/core';
+import { Component, Output, EventEmitter, OnInit, OnDestroy, Inject, ElementRef, ChangeDetectionStrategy, ChangeDetectorRef, NgZone, HostListener } from '@angular/core';
 import { CommonService } from '../contactTraceCommonServices/common.service';
 import * as XLSX from 'xlsx';
 import * as Papa from 'papaparse';
@@ -36,6 +36,14 @@ import { DEFAULT_ALLELIC_MISSING_TOKENS } from '@app/features/tree-analytics/ana
 import { AllelicTreeComputeService } from '@app/features/tree-analytics/services/allelic-tree-compute.service';
 import { AllelicTreeSessionService } from '@app/features/tree-analytics/services/allelic-tree-session.service';
 import { looksLikeMapleAlignment, parseMapleAlignment } from '@app/helperClasses/maple-format';
+import {
+  buildUncertaintyMissingnessLayer,
+  describeEvidenceValueState,
+  EVIDENCE_VALUE_STATES,
+  type EvidenceScopeState,
+  type EvidenceValueState,
+  type UncertaintyMissingnessLayerState
+} from '@app/contactTraceCommonServices/uncertainty-missingness.model';
 
 interface FileTableOption {
   label: string;
@@ -77,6 +85,12 @@ interface AllelicImportPreview {
   duplicateIds: string[];
 }
 
+interface EvidenceReviewScope {
+  key: 'node' | 'link';
+  label: string;
+  state: EvidenceScopeState;
+}
+
 
 @Component({
     selector: 'FilesComponent',
@@ -86,7 +100,7 @@ interface AllelicImportPreview {
     standalone: false
 })
 
-export class FilesComponent extends BaseComponentDirective implements OnInit {
+export class FilesComponent extends BaseComponentDirective implements OnInit, OnDestroy {
 
   @Output() LoadDefaultVisualizationEvent = new EventEmitter();
 
@@ -169,11 +183,138 @@ export class FilesComponent extends BaseComponentDirective implements OnInit {
   allelicDistanceMethod: 'mismatch-count' | 'normalized-mismatch' = 'mismatch-count';
   allelicMinimumComparablePercent = 80;
   allelicImportPreview: AllelicImportPreview | null = null;
+  displayEvidenceReview: boolean = false;
   handoffError: string | null = null;
   private smartLaunchRequested: boolean = false;
 
   get hasLaunchableFiles(): boolean {
     return !this.isLoadingFiles && (this.commonService.session?.files?.length ?? 0) > 0;
+  }
+
+  get uncertaintyLayer(): UncertaintyMissingnessLayerState {
+    return this.commonService.session?.data?.uncertainty;
+  }
+
+  get evidenceReviewScopes(): EvidenceReviewScope[] {
+    const layer = this.uncertaintyLayer;
+    if (!layer) {
+      return [];
+    }
+
+    return [
+      { key: 'node', label: 'Node evidence', state: layer.node },
+      { key: 'link', label: 'Link evidence', state: layer.link }
+    ].filter(scope => scope.state?.summary?.mappedFieldCount > 0) as EvidenceReviewScope[];
+  }
+
+  get hasEvidenceReview(): boolean {
+    return this.evidenceReviewScopes.length > 0;
+  }
+
+  get evidenceMappedFieldCount(): number {
+    return this.evidenceReviewScopes.reduce(
+      (total, scope) => total + scope.state.summary.mappedFieldCount,
+      0
+    );
+  }
+
+  get evidenceAttentionCount(): number {
+    return this.evidenceReviewScopes.reduce(
+      (total, scope) => total + scope.state.summary.attentionCount,
+      0
+    );
+  }
+
+  get evidenceIssueCount(): number {
+    return this.evidenceReviewScopes.reduce(
+      (total, scope) => total + scope.state.summary.issueCount,
+      0
+    );
+  }
+
+  private getEvidencePreviewRecords(file: any): any[] {
+    const extension = String(file?.extension || file?.name?.split('.').pop() || '').toLowerCase();
+
+    try {
+      if (extension === 'xlsx' || extension === 'xls') {
+        const workbook = XLSX.read(file.contents, { type: 'array', cellDates: true, dateNF: 'mm/dd/yyyy' });
+        return XLSX.utils.sheet_to_json(workbook.Sheets[workbook.SheetNames[0]], {
+          dateNF: 'mm/dd/yyyy',
+          raw: false
+        });
+      }
+
+      if (extension === 'json') {
+        const parsed = typeof file.contents === 'string' ? JSON.parse(file.contents) : file.contents;
+        return Array.isArray(parsed) ? parsed : [];
+      }
+
+      if (typeof file?.contents === 'string') {
+        const parsed = Papa.parse<Record<string, any>>(file.contents, {
+          header: true,
+          skipEmptyLines: true
+        });
+        return Array.isArray(parsed.data) ? parsed.data : [];
+      }
+    } catch (error) {
+      console.warn(`Unable to prepare evidence preview for ${file?.name || 'uploaded file'}.`, error);
+    }
+
+    return [];
+  }
+
+  /**
+   * Builds a lightweight evidence summary as soon as tabular files are staged.
+   * The launch pipeline replaces this preview with the normalized node/link
+   * layer after it has applied mappings, merges, and generated records.
+   */
+  private refreshPreLaunchEvidenceReview(): void {
+    if (this.commonService.session?.network?.launched) {
+      return;
+    }
+
+    const nodeRecords: any[] = [];
+    const linkRecords: any[] = [];
+    const nodeFields = new Set<string>();
+    const linkFields = new Set<string>();
+
+    (this.commonService.session?.files || []).forEach(file => {
+      const scope = file?.format === 'node' ? 'node' : file?.format === 'link' ? 'link' : null;
+      if (!scope) {
+        return;
+      }
+
+      const records = this.getEvidencePreviewRecords(file);
+      const targetRecords = scope === 'node' ? nodeRecords : linkRecords;
+      const targetFields = scope === 'node' ? nodeFields : linkFields;
+
+      records.forEach(record => {
+        if (!record || typeof record !== 'object') {
+          return;
+        }
+        targetRecords.push(record);
+        Object.keys(record).forEach(field => targetFields.add(field));
+      });
+    });
+
+    this.commonService.session.data.uncertainty = buildUncertaintyMissingnessLayer(
+      nodeRecords,
+      Array.from(nodeFields),
+      linkRecords,
+      Array.from(linkFields)
+    );
+  }
+
+  getEvidenceStateRows(scope: EvidenceScopeState): Array<{ state: EvidenceValueState; label: string; count: number }> {
+    return EVIDENCE_VALUE_STATES.map(state => ({
+      state,
+      label: describeEvidenceValueState(state),
+      count: scope.summary.stateCounts[state]
+    })).filter(row => row.count > 0);
+  }
+
+  openEvidenceReview(): void {
+    this.displayEvidenceReview = true;
   }
 
   readonly fileTableFormatOptions: FileTableOption[] = [
@@ -600,6 +741,7 @@ export class FilesComponent extends BaseComponentDirective implements OnInit {
     if (format === 'allele') {
       this.setDefaultView('Allelic Tree');
     }
+    this.refreshPreLaunchEvidenceReview();
     this.setLaunchButtonsDisabled(false, true);
   }
 
@@ -738,6 +880,7 @@ export class FilesComponent extends BaseComponentDirective implements OnInit {
 
     this.removeFile(row.fileName);
     this.fileTableRows = this.fileTableRows.filter(existingRow => existingRow !== row);
+    this.refreshPreLaunchEvidenceReview();
 
     if (this.commonService.session.files.length === 0) {
       this.setLaunchButtonsDisabled(true);
@@ -2870,6 +3013,7 @@ export class FilesComponent extends BaseComponentDirective implements OnInit {
       console.log(nodes);
     }
     this.commonService.session.data.nodeFilteredValues = nodes;
+    this.commonService.refreshUncertaintyMissingnessLayer();
     //Add links for nodes with no edges
     // TODO: This was here before but not sure why we needed this
     // this.uniqueNodes.forEach(x => {
@@ -3114,6 +3258,7 @@ export class FilesComponent extends BaseComponentDirective implements OnInit {
       await Promise.all(fileArray.map(file => this.processFile(file)));
     } finally {
       this.isLoadingFiles = false;
+      this.refreshPreLaunchEvidenceReview();
       this.refreshTemplateState();
     }
 

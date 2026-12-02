@@ -1,6 +1,30 @@
 <div class="m-content">
 
   <div id="file-panel" appDnd (fileDropped)="processFiles($event)" class="container-fluid files-drop-zone" style="padding-top: 60px;">
+    @if (hasEvidenceReview) {
+      <section class="evidence-review-card mx-auto" data-testid="evidence-review-summary" role="region" aria-labelledby="evidence-review-title">
+        <div class="evidence-review-card__icon" aria-hidden="true">
+          <i class="pi pi-info-circle"></i>
+        </div>
+        <div class="evidence-review-card__body">
+          <h2 id="evidence-review-title">Data quality and uncertainty</h2>
+          <p>
+            MicrobeTrace found evidence metadata for {{ evidenceMappedFieldCount }}
+            {{ evidenceMappedFieldCount === 1 ? 'field' : 'fields' }}.
+            {{ evidenceAttentionCount }} field observations are missing, uncertain, or need context.
+          </p>
+          <div class="evidence-review-card__badges" aria-label="Evidence review summary">
+            <span class="evidence-review-badge">{{ evidenceAttentionCount }} need context</span>
+            @if (evidenceIssueCount > 0) {
+              <span class="evidence-review-badge evidence-review-badge--warning">{{ evidenceIssueCount }} validation {{ evidenceIssueCount === 1 ? 'issue' : 'issues' }}</span>
+            }
+          </div>
+        </div>
+        <button type="button" class="btn btn-outline-primary btn-sm" data-testid="evidence-review-open" (click)="openEvidenceReview()">
+          Review details
+        </button>
+      </section>
+    }
     <div id="file-table" [style.display]="isLoadingFiles ? 'none' : 'block'" class="container">
       @for (row of fileTableRows; track row.rowId) {
         <div class="file-table-row" style="position: relative; z-index: 1; margin-bottom: 24px;">
@@ -295,6 +319,72 @@
             }
           </select>
         </div>
+      </div>
+    </p-dialog>
+
+    <p-dialog
+      id="evidence-review-dialog"
+      data-testid="evidence-review-dialog"
+      [(visible)]="displayEvidenceReview"
+      header="Data quality and uncertainty"
+      [modal]="true"
+      [style]="{width: 'min(760px, 92vw)'}"
+      appendTo="body">
+      <p class="evidence-review-intro">
+        Missing information remains distinct from a confirmed negative finding. Source values are preserved;
+        this review shows the normalized meaning MicrobeTrace uses for display and export.
+      </p>
+
+      @for (scope of evidenceReviewScopes; track scope.key) {
+        <section class="evidence-review-scope" [attr.data-testid]="'evidence-review-' + scope.key">
+          <div class="evidence-review-scope__heading">
+            <div>
+              <h3>{{ scope.label }}</h3>
+              <p>{{ scope.state.summary.recordCount }} records · {{ scope.state.summary.mappedFieldCount }} mapped fields</p>
+            </div>
+            @if (scope.state.summary.issueCount > 0) {
+              <span class="evidence-review-issue-count" role="status">
+                {{ scope.state.summary.issueCount }} validation {{ scope.state.summary.issueCount === 1 ? 'issue' : 'issues' }}
+              </span>
+            }
+          </div>
+
+          <div class="evidence-review-counts">
+            @for (row of getEvidenceStateRows(scope.state); track row.state) {
+              <div class="evidence-review-count" [attr.data-state]="row.state">
+                <span>{{ row.label }}</span>
+                <strong>{{ row.count }}</strong>
+              </div>
+            }
+            @if (scope.state.summary.uncertainCount > 0) {
+              <div class="evidence-review-count" data-state="uncertain">
+                <span>Uncertain or quality-tagged</span>
+                <strong>{{ scope.state.summary.uncertainCount }}</strong>
+              </div>
+            }
+          </div>
+
+          <div class="evidence-review-fields">
+            <strong>Mapped fields</strong>
+            <ul>
+              @for (mapping of scope.state.mappings; track mapping.baseField) {
+                <li>
+                  <code>{{ mapping.baseField }}</code>
+                  @if (mapping.statusField) { <span>status</span> }
+                  @if (mapping.lowerField || mapping.upperField) { <span>range</span> }
+                  @if (mapping.precisionField) { <span>precision</span> }
+                  @if (mapping.probabilityField) { <span>probability</span> }
+                  @if (mapping.qualityField) { <span>quality</span> }
+                </li>
+              }
+            </ul>
+          </div>
+        </section>
+      }
+
+      <div class="evidence-review-note" role="note">
+        Canonical value-state columns are available in Table. Blank values default to <strong>Unknown</strong>;
+        only an explicit status can produce <strong>Confirmed negative</strong>.
       </div>
     </p-dialog>
 

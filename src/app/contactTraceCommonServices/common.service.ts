@@ -55,6 +55,15 @@ import {
 import * as tn93 from 'tn93';
 import { normalizeHIVTraceNetwork } from './hivtrace-import';
 import type { ClusterGeneticEdge } from '../visualizationComponents/TwoDComponent/cluster-merge-layout';
+import {
+    buildUncertaintyMissingnessLayer,
+    createEmptyUncertaintyMissingnessLayer,
+    describeEvidenceValueState,
+    getEvidenceFieldState,
+    UNCERTAINTY_LAYER_VERSION,
+    type EvidenceFieldState,
+    type EvidenceScope
+} from './uncertainty-missingness.model';
 
 interface SequencePairwiseLinkGuardrails {
     warningThreshold: number;
@@ -446,6 +455,7 @@ export class CommonService extends AppComponentBase implements OnInit {
             nodeTableColumns: [],
             linkTableColumns: [],
             clusterTableColumns: [],
+            uncertainty: createEmptyUncertaintyMissingnessLayer(),
             geoJSON: null,
             geoJSONLayerName: '',
             floorplanImage: null,
@@ -3197,6 +3207,7 @@ export class CommonService extends AppComponentBase implements OnInit {
         }
 
         // TODO: See about this process data functionality.  DO we need this?
+        const savedUncertaintyLayer = oldSession.data?.uncertainty;
         this.processData();
 
         if (oldSession.network) this.session.network = oldSession.network;
@@ -3269,6 +3280,13 @@ export class CommonService extends AppComponentBase implements OnInit {
         //     }
         // }
         this.finishUp();
+        if (savedUncertaintyLayer?.version === UNCERTAINTY_LAYER_VERSION) {
+            // Session/style restoration can publish synchronous updates while
+            // finishUp prepares legacy views. Restore the serialized evidence
+            // sidecar last so source-era states (for example a sequence that
+            // was missing before gap padding) remain authoritative.
+            this.session.data.uncertainty = savedUncertaintyLayer;
+        }
 
     };
 
@@ -3284,6 +3302,7 @@ export class CommonService extends AppComponentBase implements OnInit {
         }
 
         this.session.data.nodeFilteredValues = nodes;
+        this.refreshUncertaintyMissingnessLayer();
 
         // TODO:: DO WE NEED THIS
         //Add links for nodes with no edges
@@ -3296,6 +3315,32 @@ export class CommonService extends AppComponentBase implements OnInit {
         //         distance: 0,
         //     }, 'generated'));
         // })
+    }
+
+    public refreshUncertaintyMissingnessLayer(): void {
+        this.session.data.uncertainty = buildUncertaintyMissingnessLayer(
+            this.session.data.nodes,
+            this.session.data.nodeFields,
+            this.session.data.links,
+            this.session.data.linkFields
+        );
+    }
+
+    public getEvidenceFieldState(
+        scope: EvidenceScope,
+        record: any,
+        baseField: string
+    ): EvidenceFieldState | null {
+        return getEvidenceFieldState(this.session.data.uncertainty, scope, record, baseField);
+    }
+
+    public getEvidenceValueStateLabel(
+        scope: EvidenceScope,
+        record: any,
+        baseField: string
+    ): string {
+        const fieldState = this.getEvidenceFieldState(scope, record, baseField);
+        return fieldState ? describeEvidenceValueState(fieldState.valueState) : '';
     }
 
     /**
