@@ -122,6 +122,7 @@ export class FilesComponent extends BaseComponentDirective implements OnInit, On
     'Sankey',
     'Table',
     'Network Statistics',
+    'Cluster Priorities',
     'Crosstab',
     'Map',
     'Bubble',

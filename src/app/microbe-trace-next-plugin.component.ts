@@ -29,6 +29,7 @@ import { LocalSessionLinkService } from './local-session-link.service';
 import { KeyTablesComponent } from './visualizationComponents/KeyTablesComponent/key-tables.component';
 import { KEY_TABLE_NAMES, KeyTableName, KeyTablesController } from './visualizationComponents/KeyTablesComponent/key-tables.controller';
 import { NetworkStatisticsComponent } from './visualizationComponents/NetworkStatisticsComponent/network-statistics-plugin.component';
+import { ClusterPrioritizationComponent } from './visualizationComponents/ClusterPrioritizationComponent/cluster-prioritization.component';
 import type { ThresholdSweepSummary } from './contactTraceCommonServices/threshold-analysis';
 import type {
     TemporalComparisonBaselineMode,
@@ -6292,7 +6293,7 @@ ${warnings.join('\n')}`,
                     void instance._rerender();
                 }
             } else if (
-                ['Table', NetworkStatisticsComponent.componentTypeName, 'Crosstab', 'Aggregate'].includes(viewName) &&
+                ['Table', NetworkStatisticsComponent.componentTypeName, ClusterPrioritizationComponent.componentTypeName, 'Crosstab', 'Aggregate'].includes(viewName) &&
                 instance.onLoadNewData
             ) {
                 instance.onLoadNewData();
@@ -6746,6 +6747,18 @@ ${warnings.join('\n')}`,
                 this.showRefresh = false;
                 this.showButtonGroup = true;
                 this.showSorting = true;
+
+                break;
+            }
+            case ClusterPrioritizationComponent.componentTypeName: {
+
+                this.showSettings = true;
+                this.showExport = true;
+                this.showCenter = false;
+                this.showPinAllNodes = false;
+                this.showRefresh = true;
+                this.showButtonGroup = false;
+                this.showSorting = false;
 
                 break;
             }

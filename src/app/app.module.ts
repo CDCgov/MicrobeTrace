@@ -55,6 +55,7 @@ import { AllelicTreeComponent } from './features/tree-analytics/components/allel
 import { ThresholdSensitivityPanelComponent } from './visualizationComponents/TwoDComponent/threshold-sensitivity-panel.component';
 import { TableComponent } from './visualizationComponents/TableComponent/table-plugin-component';
 import { NetworkStatisticsComponent } from './visualizationComponents/NetworkStatisticsComponent/network-statistics-plugin.component';
+import { ClusterPrioritizationComponent } from './visualizationComponents/ClusterPrioritizationComponent/cluster-prioritization.component';
 import { MapComponent } from './visualizationComponents/MapComponent/map-plugin.component';
 import { AlignmentViewComponent } from './visualizationComponents/AlignmentViewComponent/alignment-view-plugin-component';
 import { LeafletModule } from '@bluehalo/ngx-leaflet';
@@ -123,6 +124,7 @@ export class TestedComponent {
         ThresholdSensitivityPanelComponent,
         TableComponent,
         NetworkStatisticsComponent,
+        ClusterPrioritizationComponent,
         GoldenLayoutHostComponent,
         MapComponent,
         TestedComponent,

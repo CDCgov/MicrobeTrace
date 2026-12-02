@@ -5,6 +5,7 @@ import * as patristic from 'patristic';
 import * as tn93 from 'tn93';
 
 import { computeNetworkStatistics } from '../contactTraceCommonServices/network-statistics';
+import { computeClusterPriorities } from '../contactTraceCommonServices/cluster-prioritization';
 import type { ComputeWorkerRequest } from './compute-worker.types';
 import { clampNegativeBranchLengthsToZero } from './phylogenetic-tree-utils';
 
@@ -227,6 +228,11 @@ function handleTree(payload: any, jobId: number): void {
 function handleNetworkStatistics(payload: any, jobId: number): void {
   const result = computeNetworkStatistics(payload);
   postJsonResponse('networkStatistics', result, Date.now(), jobId);
+}
+
+function handleClusterPrioritization(payload: any, jobId: number): void {
+  const result = computeClusterPriorities(payload);
+  postJsonResponse('clusterPrioritization', result, Date.now(), jobId);
 }
 
 function handleDirectionality(payload: any, jobId: number): void {
@@ -564,6 +570,9 @@ addEventListener('message', ({ data }) => {
       break;
     case 'networkStatistics':
       handleNetworkStatistics(request.payload, request.jobId);
+      break;
+    case 'clusterPrioritization':
+      handleClusterPrioritization(request.payload, request.jobId);
       break;
     default:
       throw new Error(`Unknown compute worker task: ${(request as any).task}`);

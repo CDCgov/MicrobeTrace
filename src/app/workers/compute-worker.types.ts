@@ -9,7 +9,8 @@ export type ComputeWorkerTask =
   | 'nn'
   | 'triangulation'
   | 'parseFasta'
-  | 'networkStatistics';
+  | 'networkStatistics'
+  | 'clusterPrioritization';
 
 export interface ComputeWorkerRequest<T = any> {
   jobId: number;

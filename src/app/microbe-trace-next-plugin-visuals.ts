@@ -8,6 +8,7 @@ import { AllelicTreeComponent } from './features/tree-analytics/components/allel
 import { MapComponent } from "./visualizationComponents/MapComponent/map-plugin.component";
 import { TableComponent } from "./visualizationComponents/TableComponent/table-plugin-component";
 import { NetworkStatisticsComponent } from "./visualizationComponents/NetworkStatisticsComponent/network-statistics-plugin.component";
+import { ClusterPrioritizationComponent } from "./visualizationComponents/ClusterPrioritizationComponent/cluster-prioritization.component";
 import { PhylogeneticComponent } from "./visualizationComponents/PhylogeneticComponent/phylogenetic-plugin.component";
 import { TimelineComponent } from "./visualizationComponents/TimelineComponent/timeline-component.component";
 import { AlignmentViewComponent } from "./visualizationComponents/AlignmentViewComponent/alignment-view-plugin-component";
@@ -32,6 +33,7 @@ export class MicrobeTraceNextVisuals {
     public gisMap: MapComponent;
     public tableComp: TableComponent;
     public networkStatistics?: NetworkStatisticsComponent;
+    public clusterPrioritization?: ClusterPrioritizationComponent;
     public epiCurve: TimelineComponent;
     public phylogenetic: PhylogeneticComponent;
     public alignment: AlignmentViewComponent;

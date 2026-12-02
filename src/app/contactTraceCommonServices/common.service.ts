@@ -64,6 +64,7 @@ import {
     type EvidenceFieldState,
     type EvidenceScope
 } from './uncertainty-missingness.model';
+import { createDefaultClusterPrioritySessionState } from './cluster-prioritization.model';
 
 interface SequencePairwiseLinkGuardrails {
     warningThreshold: number;
@@ -165,6 +166,7 @@ export class CommonService extends AppComponentBase implements OnInit {
         'Map',
         'Table',
         'Network Statistics',
+        'Cluster Priorities',
         'Epi Curve',
         'Phylogenetic Tree',
         'Alignment View',
@@ -203,6 +205,9 @@ export class CommonService extends AppComponentBase implements OnInit {
         'network_statistics': 'Network Statistics',
         'networkstatistics': 'Network Statistics',
         'statistics': 'Network Statistics',
+        'cluster_priorities': 'Cluster Priorities',
+        'clusterpriorities': 'Cluster Priorities',
+        'cluster_priority': 'Cluster Priorities',
         'timeline': 'Epi Curve',
         'epi_curve': 'Epi Curve',
         'epicurve': 'Epi Curve',
@@ -784,7 +789,8 @@ export class CommonService extends AppComponentBase implements OnInit {
                 timeStart: null as Date | number | string | null,
                 timeEnd: new Date() as Date | number | string | null,
                 timeTarget: null as Date | number | string | null,
-                networkSubsetFilter: this.createDefaultNetworkSubsetFilterState()
+                networkSubsetFilter: this.createDefaultNetworkSubsetFilterState(),
+                clusterPrioritization: createDefaultClusterPrioritySessionState()
             },
             style: {
                 linkAlphas: [1],

@@ -32,6 +32,10 @@ import type {
   NetworkStatisticsRequest,
   NetworkStatisticsResult,
 } from './network-statistics';
+import type {
+  ClusterPriorityRequest,
+  ClusterPrioritySnapshot,
+} from './cluster-prioritization.model';
 
 interface ComputePatristicOptions {
   origin?: string[];
@@ -894,6 +898,33 @@ export class WorkerComputeService {
           statisticsWorker.terminate();
           sub.unsubscribe();
         }
+      });
+    });
+  }
+
+  public computeClusterPriorities(request: ClusterPriorityRequest): Promise<ClusterPrioritySnapshot> {
+    return new Promise<ClusterPrioritySnapshot>((resolve, reject) => {
+      const worker = this.computer.getClusterPrioritizationWorker() as unknown as Worker;
+      worker.postMessage(request);
+
+      const sub = this.fromWorker(worker).subscribe({
+        next: (response: MessageEvent<any>) => {
+          try {
+            const decoder = new TextDecoder('utf-8');
+            const result = JSON.parse(decoder.decode(new Uint8Array(response.data.clusterPrioritization)));
+            resolve(result);
+          } catch (error) {
+            reject(error);
+          } finally {
+            worker.terminate();
+            sub.unsubscribe();
+          }
+        },
+        error: (error) => {
+          reject(error);
+          worker.terminate();
+          sub.unsubscribe();
+        },
       });
     });
   }

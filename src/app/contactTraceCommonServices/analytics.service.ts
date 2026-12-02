@@ -28,6 +28,7 @@ const VIRTUAL_PAGES: Record<string, VirtualPageDefinition> = {
     'Map': { path: 'map', title: 'Map View' },
     'Table': { path: 'table', title: 'Table View' },
     'Network Statistics': { path: 'network-statistics', title: 'Network Statistics View' },
+    'Cluster Priorities': { path: 'cluster-priorities', title: 'Cluster Priorities View' },
     'Epi Curve': { path: 'epicurve', title: 'EpiCurve View' },
     'Phylogenetic Tree': { path: 'phylogenetic', title: 'Phylogenetic Tree View' },
     'Alignment View': { path: 'alignment', title: 'Alignment View' },
