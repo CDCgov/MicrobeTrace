@@ -953,10 +953,10 @@ export class SigmaNetworkRendererAdapter {
     this.emitSummary();
   }
 
-  fit(): void {
+  async fit(): Promise<void> {
     if (!this.renderer) return;
     this.renderer.resize();
-    void this.renderer.getCamera().reset({ duration: 250 });
+    await this.renderer.getCamera().reset({ duration: 250 });
   }
 
   resize(): void {

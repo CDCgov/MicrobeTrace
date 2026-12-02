@@ -193,6 +193,8 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Aft
     private sigmaSettingsReady = false;
     private sigmaViewSettingsGeneration = -1;
     private sigmaLayoutRequested = false;
+    private sigmaViewFitting = false;
+    private sigmaViewFitGeneration = 0;
     private sigmaStyleRefreshQueued = false;
     private sigmaStylesCaptured = false;
     private sigmaMemberLayouts = new Map<string, ClusterMemberLayout>();
@@ -1078,7 +1080,8 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Aft
     public isRendererReady(): boolean {
         if (this.sigmaActive) {
             return Boolean(this.sigmaRenderer && this.sigmaSettingsReady && !this.sigmaLoading && !this.sigmaRendering
-                && !this.sigmaRenderQueued && !this.sigmaLayoutRequested && !this.sigmaStyleRefreshQueued);
+                && !this.sigmaRenderQueued && !this.sigmaLayoutRequested && !this.sigmaViewFitting
+                && !this.sigmaStyleRefreshQueued);
         }
         return Boolean(this.cy && !(typeof this.cy.destroyed === 'function' && this.cy.destroyed()));
     }
@@ -1118,10 +1121,14 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Aft
         return true;
     }
 
-    private persistRendererViewState(stateValue?: NetworkRendererViewState | null): void {
-        // An explicit change supersedes camera updates still waiting to save.
+    private cancelRendererViewStatePersistence(): void {
         if (this.rendererViewStateTimer) clearTimeout(this.rendererViewStateTimer);
         this.rendererViewStateTimer = null;
+    }
+
+    private persistRendererViewState(stateValue?: NetworkRendererViewState | null): void {
+        // An explicit change supersedes camera updates still waiting to save.
+        this.cancelRendererViewStatePersistence();
         const state = normalizeNetworkRendererViewState(stateValue || this.getRendererViewState());
         if (!state) return;
         const sessionMeta = this.commonService.session.meta as any;
@@ -1129,11 +1136,17 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Aft
         this.widgets['network-edge-detail-mode'] = state.edgeDetailMode;
     }
 
-    private scheduleRendererViewStatePersistence(state?: NetworkRendererViewState): void {
-        if (this.rendererViewStateTimer) clearTimeout(this.rendererViewStateTimer);
+    public flushRendererViewStatePersistence(): void {
+        this.persistRendererViewState();
+    }
+
+    private scheduleRendererViewStatePersistence(): void {
+        this.cancelRendererViewStatePersistence();
         this.rendererViewStateTimer = setTimeout(() => {
             this.rendererViewStateTimer = null;
-            this.persistRendererViewState(state || this.getRendererViewState());
+            // Camera bounds can continue changing after the event that scheduled
+            // this debounce. Persist the live final view, not that earlier snapshot.
+            this.persistRendererViewState();
         }, 100);
     }
 
@@ -2214,8 +2227,8 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Aft
                             this.sigmaSummary = summary;
                             this.cdref.markForCheck();
                         }),
-                        onViewStateChange: state => this.zone.run(() => {
-                            this.scheduleRendererViewStatePersistence(state);
+                        onViewStateChange: () => this.zone.run(() => {
+                            this.scheduleRendererViewStatePersistence();
                         }),
                         onWebglContextLost: () => this.zone.run(() => {
                             this.recoverSigmaWebglContext();
@@ -6231,13 +6244,29 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Aft
         if (this.commonService.session.network.allPinned) return;
 
         if (this.sigmaActive) {
+            const fitGeneration = ++this.sigmaViewFitGeneration;
+            this.sigmaViewFitting = true;
+            this.cancelRendererViewStatePersistence();
+            this.cdref.markForCheck();
             this.captureSigmaNodePositions();
             this.sigmaLayoutRequested = true;
             this.sigmaLayoutGroupByNodeId.clear();
-            await this.renderSigma(false);
-            // Recalculation changes the graph bounds, so the saved camera can
-            // leave the new layout outside the viewport.
-            this.fit();
+            try {
+                await this.renderSigma(false);
+                // Recalculation changes the graph bounds, so wait for the fitted
+                // camera to finish before treating the renderer as ready or saved.
+                const renderer = this.sigmaRenderer;
+                await renderer?.fit();
+                if (!this.isDestroyed && renderer === this.sigmaRenderer
+                    && fitGeneration === this.sigmaViewFitGeneration) {
+                    this.persistRendererViewState();
+                }
+            } finally {
+                if (fitGeneration === this.sigmaViewFitGeneration) {
+                    this.sigmaViewFitting = false;
+                    this.cdref.markForCheck();
+                }
+            }
             return;
         }
         if (this.getNetworkLayout() === 'order-by-size') {
@@ -8754,8 +8783,7 @@ scaleLinkWidth() {
         this.container.off('resize', this.handleContainerResize);
         this.container.off('hide', this.handleContainerHide);
         this.container.off('show', this.handleContainerShow);
-        if (this.rendererViewStateTimer) clearTimeout(this.rendererViewStateTimer);
-        this.rendererViewStateTimer = null;
+        this.cancelRendererViewStatePersistence();
         if (this.containerResizeTimer) clearTimeout(this.containerResizeTimer);
         this.containerResizeTimer = null;
         if (this.containerShowTimer) clearTimeout(this.containerShowTimer);

@@ -5824,6 +5824,9 @@ ${warnings.join('\n')}`,
     }
 
     private buildSessionStash(): StashObjects {
+        // Debounced camera events may still be pending when the user saves.
+        // Serialize the renderer state that is visible at this exact moment.
+        this.commonService.visuals.twoD?.flushRendererViewStatePersistence();
         this.commonService.session.files.forEach(file => {
             if (file.extension === 'xlsx' || file.extension === 'xls') {
                 this.convertFileToCSV(file);

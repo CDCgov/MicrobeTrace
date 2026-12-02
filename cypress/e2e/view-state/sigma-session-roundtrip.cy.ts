@@ -155,4 +155,79 @@ describe('Sigma session round-trip', () => {
       expect(rendererResources, 'Cytoscape resources after Sigma session restore').to.deep.equal([]);
     });
   });
+
+  it('restores the final fitted camera after recalculating the layout', () => {
+    const sessionFileBase = `cypress_sigma_fitted_camera_${Date.now()}`;
+    const sessionFileName = `${sessionFileBase}.microbetrace`;
+    const sessionFilePath = `${Cypress.config('downloadsFolder')}/${sessionFileName}`;
+    let expectedState: RendererViewState;
+
+    cy.visit('/?skipEula=1');
+    loadSampleDataset();
+    installSaveAsCaptureHook();
+
+    cy.window().then(win => {
+      const twoD = (win as any).commonService.visuals.twoD;
+      const state = twoD.getRendererViewState() as RendererViewState;
+      twoD.setRendererViewState({
+        ...state,
+        centerX: state.centerX + state.graphUnitsPerPixel * 2000,
+        centerY: state.centerY - state.graphUnitsPerPixel * 1000,
+        graphUnitsPerPixel: state.graphUnitsPerPixel * 0.4,
+      });
+    });
+
+    cy.get('[data-testid="twod-recalculate-layout-button"]').click();
+    cy.window({ timeout: 30000 }).should(win => {
+      const twoD = (win as any).commonService.visuals.twoD;
+      expect(twoD.isRendererReady(), 'layout and fitted camera finished').to.equal(true);
+      const liveState = twoD.getRendererViewState() as RendererViewState;
+      const savedState = (win as any).commonService.session.meta.rendererViewState as RendererViewState;
+      expectCloseTo(savedState.centerX, liveState.centerX, 'saved fitted camera center x');
+      expectCloseTo(savedState.centerY, liveState.centerY, 'saved fitted camera center y');
+      expectCloseTo(
+        savedState.graphUnitsPerPixel,
+        liveState.graphUnitsPerPixel,
+        'saved fitted camera scale',
+      );
+    });
+    cy.window().then(win => {
+      expectedState = (win as any).commonService.visuals.twoD.getRendererViewState() as RendererViewState;
+    });
+
+    saveSessionFromFileMenu(sessionFileBase);
+    writeCapturedDownloadToDisk(sessionFileName, sessionFilePath);
+
+    cy.readFile(sessionFilePath, 'utf8', { timeout: 30000 }).then(savedSessionText => {
+      const saved = JSON.parse(String(savedSessionText));
+      const rendererState = saved.session.meta.rendererViewState as RendererViewState;
+      expectCloseTo(rendererState.centerX, expectedState.centerX, 'serialized fitted center x');
+      expectCloseTo(rendererState.centerY, expectedState.centerY, 'serialized fitted center y');
+      expectCloseTo(
+        rendererState.graphUnitsPerPixel,
+        expectedState.graphUnitsPerPixel,
+        'serialized fitted scale',
+      );
+    });
+
+    cy.visit('/?skipEula=1&skipDemoSession=1');
+    cy.get('#fileDropRef', { timeout: 15000 }).selectFile(sessionFilePath, { force: true });
+    cy.window({ timeout: 60000 })
+      .its('commonService.session.network.isFullyLoaded')
+      .should('equal', true);
+    assertTwoDNetworkSummary(33, 74);
+
+    cy.window({ timeout: 30000 }).should(win => {
+      const twoD = (win as any).commonService.visuals.twoD;
+      expect(twoD.isRendererReady(), 'restored renderer ready').to.equal(true);
+      const restoredState = twoD.getRendererViewState() as RendererViewState;
+      expectCloseTo(restoredState.centerX, expectedState.centerX, 'restored fitted center x');
+      expectCloseTo(restoredState.centerY, expectedState.centerY, 'restored fitted center y');
+      expectCloseTo(
+        restoredState.graphUnitsPerPixel,
+        expectedState.graphUnitsPerPixel,
+        'restored fitted scale',
+      );
+    });
+  });
 });
