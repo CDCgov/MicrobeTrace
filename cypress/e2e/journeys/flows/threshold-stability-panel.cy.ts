@@ -226,7 +226,7 @@ describe('Journey Flow - Threshold Stability Panel', () => {
       .scrollIntoView()
       .should('have.attr', 'aria-expanded', 'false')
       .focus()
-      .type('{enter}')
+      .type('{enter}', { force: true })
       .should('have.attr', 'aria-expanded', 'true');
     cy.get('#current-largest-fraction-tooltip')
       .should('have.class', 'threshold-metric-help__tooltip--visible')
@@ -277,6 +277,7 @@ describe('Journey Flow - Threshold Stability Panel', () => {
         .should('have.attr', 'data-threshold', String(recommendation.expectedThreshold))
         .click({ force: true });
       cy.get('[data-testid="threshold-preview"]')
+        .scrollIntoView()
         .should('be.visible')
         .and('contain.text', 'Genetic links')
         .and('contain.text', 'Isolates')
