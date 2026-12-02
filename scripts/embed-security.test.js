@@ -413,6 +413,23 @@ test('partner allowlist validator rejects shared origins', () => {
   assert.ok(errors.some((error) => error.includes('Use one partnerId per security boundary')));
 });
 
+test('partner allowlist validator requires HTTPS for production partners', () => {
+  const errors = validatePartnerAllowlist({
+    version: 1,
+    defaults: {
+      maxFiles: 10,
+      maxFileBytes: 100,
+      maxTotalBytes: 1000,
+      ttlMs: 900000,
+    },
+    partners: {
+      external: { origins: ['http://partner.example'] },
+    },
+  });
+
+  assert.ok(errors.some((error) => error.includes('must use HTTPS')));
+});
+
 function createSdkContext(overrides = {}) {
   const listeners = {};
   const popupMessages = [];

@@ -237,6 +237,7 @@ function assertHandoffLoadedAndUrlCleaned(handoffId: string, expected: ExpectedL
   cy.window({ timeout: 30000 }).should((win) => {
     const widgets = (win as any).commonService?.session?.style?.widgets;
     const meta = (win as any).commonService?.session?.meta;
+    const microbeTrace = (win as any).commonService?.visuals?.microbeTrace;
 
     expect(meta?.partnerEmbed?.datasetName).to.equal('Cypress Partner Dataset');
     expect(widgets?.['default-view']).to.equal('Table');
@@ -256,6 +257,15 @@ function assertHandoffLoadedAndUrlCleaned(handoffId: string, expected: ExpectedL
     if (expected.tn93DistanceDisplayFormat) {
       expect(widgets?.['tn93-distance-display-format']).to.equal(expected.tn93DistanceDisplayFormat);
     }
+
+    expect(microbeTrace?.SelectedColorNodesByVariable).to.equal(expected.nodeColorBy ?? 'group');
+    expect(microbeTrace?.SelectedColorLinksByVariable).to.equal('distance');
+    expect(microbeTrace?.SelectedNodeSymbolVariable).to.equal(expected.nodeShapeBy ?? 'seq');
+    expect(microbeTrace?.SelectedNodeColorVariable).to.equal('#123456');
+    expect(microbeTrace?.SelectedLinkColorVariable).to.equal('#654321');
+    expect(microbeTrace?.SelectedColorVariable).to.equal('#ff00aa');
+    expect(microbeTrace?.SelectedClusterMinimumSizeVariable).to.equal(3);
+    expect(microbeTrace?.SelectedBackgroundColorVariable).to.equal('#abcdef');
   });
 
   cy.location('href').should('not.contain', `handoff=${handoffId}`);
