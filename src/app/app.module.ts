@@ -90,6 +90,7 @@ import { KeyTablesComponent } from './visualizationComponents/KeyTablesComponent
 import { StyleKeyTableComponent } from './visualizationComponents/KeyTablesComponent/style-key-table.component';
 import { ContinuousColorRampComponent } from './visualizationComponents/KeyTablesComponent/continuous-color-ramp.component';
 import { UpdatesDialogComponent } from './updates/updates-dialog.component';
+import { ConnectionEvidencePanelComponent } from './visualizationComponents/shared/connection-evidence-panel.component';
 import * as PlotlyJS from 'plotly.js-dist-min';
 import { PlotlyModule } from 'angular-plotly.js';
 import { GlobalErrorHandler } from './runtime-security/global-error-handler';
@@ -144,6 +145,7 @@ export class TestedComponent {
         StyleKeyTableComponent,
         ContinuousColorRampComponent,
         UpdatesDialogComponent,
+        ConnectionEvidencePanelComponent,
     ],
     exports: [
         SelectButtonModule

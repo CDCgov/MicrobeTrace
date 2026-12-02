@@ -89,6 +89,11 @@ import {
     captureNetworkRendererComposite,
     type NetworkRendererCompositeExport
 } from './network-renderer-export';
+import { ConnectionEvidenceService } from '@app/contactTraceCommonServices/connection-evidence.service';
+import {
+    ConnectionEvidenceConfig,
+    ConnectionEvidenceExplanation
+} from '@app/contactTraceCommonServices/connection-evidence.model';
 
 interface CustomNodeSvgExportReplacement {
     exportHeight: number;
@@ -841,6 +846,11 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Aft
     FieldList: SelectItem[] = [];
     ToolTipFieldList: SelectItem[] = [];
     LinkToolTipList: SelectItem[] = [];
+    EvidenceLinkFieldList: SelectItem[] = [];
+    EvidenceNodeFieldList: SelectItem[] = [];
+    connectionEvidenceConfig: ConnectionEvidenceConfig;
+    selectedConnectionEvidence: ConnectionEvidenceExplanation | null = null;
+    private selectedConnectionLink: any = null;
 
     ctrlPressed: boolean = false;
     dragging: boolean = false;
@@ -1022,7 +1032,8 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Aft
         private clipboard: Clipboard,
         private store: CommonStoreService,
         private exportService: ExportService,
-        private zone: NgZone 
+        private zone: NgZone,
+        private connectionEvidenceService: ConnectionEvidenceService
     ) {
 
         super(elRef.nativeElement);
@@ -1030,6 +1041,7 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Aft
         // this.setExpanded(this.mainSite);
 
         this.widgets = this.commonService.session.style.widgets;
+        this.connectionEvidenceConfig = this.connectionEvidenceService.ensureSessionConfig(this.commonService.session);
         this.ensureNodeCollapseWidgetDefaults();
         this.ensureNetworkLayoutWidgetDefault();
 
@@ -2215,6 +2227,9 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Aft
                             if (link && event) this.showLinkTooltip(link.raw, event);
                             else this.hideTooltip();
                         }),
+                        onEdgeClick: link => this.zone.run(() => {
+                            this.openConnectionEvidence(link.raw);
+                        }),
                         onNodeContextMenu: (node, event) => this.zone.run(() => {
                             if (node.raw?.isCollapsedAggregate === true) return;
                             this.showContextMenu(node.raw, event);
@@ -3156,6 +3171,7 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Aft
         .pipe(takeUntil(this.destroy$))
         .subscribe(newPruned => {
             console.log('--- TwoD DATA network updated', newPruned);
+            this.refreshSelectedConnectionEvidence();
             // Sigma renders directly from visible session data and does not populate
             // the legacy Cytoscape `data` cache. Treat either renderer as initialized
             // so visibility-only changes (such as Minimum Cluster Size) are rendered.
@@ -3810,6 +3826,14 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Aft
                 this.hideTooltip();
             });  
         });
+
+        this.cy.on('tap', 'edge', (evt) => {
+            this.zone.run(() => {
+                this.cy.edges().unselect();
+                evt.target.select();
+                this.openConnectionEvidence(evt.target.data());
+            });
+        });
     
         this.cy.on('dragfree', 'node', (evt) => {
             const node = evt.target;
@@ -4219,6 +4243,7 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Aft
         }
         this.ensureNodeCollapseWidgetDefaults();
         this.ensureNetworkLayoutWidgetDefault();
+        this.connectionEvidenceConfig = this.connectionEvidenceService.ensureSessionConfig(this.commonService.session);
 
         // Subscribe to style file applied event
         this.styleFileSub = this.store.styleFileApplied$.subscribe(() => {
@@ -4291,6 +4316,24 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Aft
                         });
                 }
             });
+
+            this.EvidenceLinkFieldList = [{ label: 'None', value: 'None' }].concat(
+                this.commonService.session.data.linkFields
+                    .filter((field: string) => (
+                        String(field).trim().length > 0
+                        && !String(field).startsWith('evidence_')
+                        && !['index', 'source', 'target', 'visible', 'cluster', 'origin', 'nn', 'directed'].includes(field)
+                    ))
+                    .map((field: string) => ({ label: this.commonService.titleize(field), value: field }))
+            );
+            this.EvidenceNodeFieldList = [{ label: 'None', value: 'None' }].concat(
+                this.commonService.session.data.nodeFields
+                    .filter((field: string) => (
+                        String(field).trim().length > 0
+                        && !['index', 'selected', 'cluster', 'visible', 'degree', 'origin'].includes(field)
+                    ))
+                    .map((field: string) => ({ label: this.commonService.titleize(field), value: field }))
+            );
 
 
             this.halfWidth = $('#network').parent().width() / 2;
@@ -5925,6 +5968,77 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Aft
      * Gets data from current link needed for tooltip and displays it in the tooltip
      * @param d link
      */
+    openConnectionEvidence(link: any): void {
+        if (!link) return;
+        this.hideTooltip();
+        this.commonService.refreshConnectionEvidence();
+        this.connectionEvidenceConfig = this.connectionEvidenceService.ensureSessionConfig(this.commonService.session);
+        const canonicalLink = this.findCanonicalConnectionLink(link) || link;
+        this.selectedConnectionLink = canonicalLink;
+        this.selectedConnectionEvidence = this.connectionEvidenceService.assessLink(
+            canonicalLink,
+            this.commonService.session.data.nodes,
+            this.widgets,
+            this.connectionEvidenceConfig
+        );
+        if (this.sigmaActive && canonicalLink?.id !== undefined) {
+            this.sigmaRenderer?.setSelectedEdge(String(canonicalLink.id));
+        }
+        this.cdref.markForCheck();
+    }
+
+    closeConnectionEvidence(): void {
+        this.selectedConnectionEvidence = null;
+        this.selectedConnectionLink = null;
+        this.sigmaRenderer?.setSelectedEdge(null);
+        this.cy?.edges().unselect();
+        this.cdref.markForCheck();
+        setTimeout(() => {
+            const canvas = this.sigmaActive ? this.sigmaContainer?.nativeElement : this.cyContainer?.nativeElement;
+            canvas?.focus?.();
+        }, 0);
+    }
+
+    onEvidenceConfigurationChange(): void {
+        this.connectionEvidenceConfig = this.connectionEvidenceService.ensureSessionConfig(this.commonService.session);
+        this.commonService.refreshConnectionEvidence();
+        this.refreshSelectedConnectionEvidence();
+        if (
+            this.commonService.session.data.nodes.length > 0
+            && String(this.widgets?.['link-color-variable'] || '').startsWith('evidence_')
+        ) {
+            this._rerender(false);
+        }
+        this.cdref.markForCheck();
+    }
+
+    private refreshSelectedConnectionEvidence(): void {
+        if (!this.selectedConnectionLink) return;
+        const canonicalLink = this.findCanonicalConnectionLink(this.selectedConnectionLink) || this.selectedConnectionLink;
+        this.selectedConnectionLink = canonicalLink;
+        this.selectedConnectionEvidence = this.connectionEvidenceService.assessLink(
+            canonicalLink,
+            this.commonService.session.data.nodes,
+            this.widgets,
+            this.connectionEvidenceService.ensureSessionConfig(this.commonService.session)
+        );
+        this.cdref.markForCheck();
+    }
+
+    private findCanonicalConnectionLink(link: any): any {
+        const source = this.getLinkEndpointId(link?.source);
+        const target = this.getLinkEndpointId(link?.target);
+        const requestedId = link?.id === undefined || link?.id === null ? null : String(link.id);
+        const links = this.commonService.session.data.links || [];
+        return links.find(candidate => requestedId !== null && String(candidate?.id) === requestedId)
+            || links.find(candidate => {
+                const candidateSource = this.getLinkEndpointId(candidate?.source);
+                const candidateTarget = this.getLinkEndpointId(candidate?.target);
+                return (candidateSource === source && candidateTarget === target)
+                    || (candidateSource === target && candidateTarget === source);
+            });
+    }
+
     showLinkTooltip(d, event) {
         const tooltipElement = this.tooltipElement?.nativeElement;
         if (!tooltipElement) {
@@ -5979,6 +6093,17 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Aft
         } else {
             tooltipHtml = getData(d, tooltipVariables[0])
         }
+
+        const canonicalLink = this.findCanonicalConnectionLink(d) || d;
+        const evidence = this.connectionEvidenceService.assessLink(
+            canonicalLink,
+            this.commonService.session.data.nodes,
+            this.widgets,
+            this.connectionEvidenceService.ensureSessionConfig(this.commonService.session)
+        );
+        const classificationLabel = evidence.classification.charAt(0).toUpperCase() + evidence.classification.slice(1);
+        const confidenceLabel = evidence.confidence.charAt(0).toUpperCase() + evidence.confidence.slice(1);
+        tooltipHtml += `<div class="connection-evidence-tooltip-summary"><strong>${classificationLabel}</strong> · ${confidenceLabel} confidence<br><span>Click for full evidence</span></div>`;
 
         let [X, Y] = this.getRelativeMousePosition(event);
         d3.select(tooltipElement)
@@ -7525,6 +7650,17 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Aft
                         }
                     });
                 },
+                connectionEvidence: (action: 'show' | 'hide', linkId: string) => {
+                    this.zone.run(() => {
+                        if (action === 'hide') {
+                            this.closeConnectionEvidence();
+                            return;
+                        }
+                        const link = (this.commonService.session.data.links || [])
+                            .find(candidate => String(candidate?.id) === String(linkId));
+                        if (link) this.openConnectionEvidence(link);
+                    });
+                },
     
                 // New settings helpers
                 setNodeSize: (size: number) => {
@@ -8819,6 +8955,8 @@ scaleLinkWidth() {
         this.timelineFinalCollapsedAggregatePositionAnchors = [];
         this.rendererAccessibleFeatureItems = [];
         this.ContextSelectedNodeAttributes = [];
+        this.selectedConnectionEvidence = null;
+        this.selectedConnectionLink = null;
         this.graphData = { nodes: [], links: [] };
         this.cyContainer = null;
         this.sigmaContainer = null;

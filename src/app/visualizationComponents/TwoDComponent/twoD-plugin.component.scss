@@ -293,6 +293,39 @@
   position: relative;
 }
 
+.connection-evidence-settings__intro,
+.connection-evidence-settings__note {
+  color: #526174;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.connection-evidence-settings__intro {
+  margin: 0 0 14px;
+  padding: 9px 10px;
+  border: 1px solid #d8e0e8;
+  border-radius: 6px;
+  background: #f7f9fb;
+}
+
+.connection-evidence-settings__note {
+  margin: 8px 0 0;
+  font-style: italic;
+}
+
+:host ::ng-deep .connection-evidence-tooltip-summary {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid #d8e0e8;
+  color: #334155;
+  font-size: 11px;
+  line-height: 1.35;
+}
+
+:host ::ng-deep .connection-evidence-tooltip-summary span {
+  color: #64748b;
+}
+
 
 
 .network {

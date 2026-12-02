@@ -71,6 +71,8 @@ import {
     resolveDistanceThresholdPolicy
 } from './distance-threshold-policy';
 import { tn93DispositionLabel } from '../workers/tn93-pairwise-policy';
+import { ConnectionEvidenceService } from './connection-evidence.service';
+import { DEFAULT_CONNECTION_EVIDENCE_CONFIG } from './connection-evidence.model';
 
 interface SequencePairwiseLinkGuardrails {
     warningThreshold: number;
@@ -828,7 +830,8 @@ export class CommonService extends AppComponentBase implements OnInit {
                 timeEnd: new Date() as Date | number | string | null,
                 timeTarget: null as Date | number | string | null,
                 networkSubsetFilter: this.createDefaultNetworkSubsetFilterState(),
-                clusterPrioritization: createDefaultClusterPrioritySessionState()
+                clusterPrioritization: createDefaultClusterPrioritySessionState(),
+                connectionEvidence: { ...DEFAULT_CONNECTION_EVIDENCE_CONFIG }
             },
             style: {
                 linkAlphas: [1],
@@ -1635,7 +1638,8 @@ export class CommonService extends AppComponentBase implements OnInit {
         private http: HttpClient,
         private store: CommonStoreService,
         private colorMappingService: ColorMappingService,
-        private workerComputeService: WorkerComputeService
+        private workerComputeService: WorkerComputeService,
+        public connectionEvidenceService: ConnectionEvidenceService
         // private srv: GoldenLayoutService
     ) {
 
@@ -1653,6 +1657,20 @@ export class CommonService extends AppComponentBase implements OnInit {
 
     ngOnInit() {
         this.initialize();
+    }
+
+    refreshConnectionEvidence(): void {
+        const data = this.session?.data;
+        if (!data?.links || !data?.nodes || !this.session?.style?.widgets) return;
+        const config = this.connectionEvidenceService.ensureSessionConfig(this.session);
+        if (!Array.isArray(data.linkFields)) data.linkFields = [];
+        this.connectionEvidenceService.ensureLinkFields(data.linkFields);
+        this.connectionEvidenceService.assessLinks(
+            data.links,
+            data.nodes,
+            this.session.style.widgets,
+            config
+        );
     }
 
 
@@ -4448,6 +4466,8 @@ align(params): Promise<any> {
 
         console.log('----- finishUp -- node/link fields');
 
+        this.refreshConnectionEvidence();
+
         // cycles through each node and link and if variable in nodeFields/linkFields not a key for the node/link, it is added with value of null
         const fieldNormalizationStart = Date.now();
         ["node", "link"].forEach(v => {
@@ -5980,6 +6000,10 @@ align(params): Promise<any> {
             if (visible) visibleLinks++;
     
         } // End of loop
+
+        // Evidence status depends on the active genetic metric and threshold, so
+        // refresh the compact summaries after visibility inputs are finalized.
+        this.refreshConnectionEvidence();
     
         //log all links that are visible and their origin
         //console.log('--- visible links (End of setLinkVisibility): ', _.cloneDeep(links.filter(l => l.visible)));

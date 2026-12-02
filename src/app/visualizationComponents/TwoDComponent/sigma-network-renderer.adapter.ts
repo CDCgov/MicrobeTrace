@@ -254,6 +254,7 @@ export interface SigmaPocCallbacks {
   ) => void;
   onNodeHover?: (node: SigmaPocNode | null, event?: MouseEvent | TouchEvent) => void;
   onEdgeHover?: (link: SigmaPocLink | null, event?: MouseEvent | TouchEvent) => void;
+  onEdgeClick?: (link: SigmaPocLink, event?: MouseEvent | TouchEvent) => void;
   onNodeContextMenu?: (node: SigmaPocNode, event: MouseEvent) => void;
   onNodePositionChange?: (nodeId: string, position: { x: number; y: number }) => void;
   onGroupToggle?: (groupIdOrLabel: string) => void;
@@ -742,6 +743,7 @@ export class SigmaNetworkRendererAdapter {
   private edgeLabelSize = 12;
   private highlightNeighbors = false;
   private hoveredEdgeId: string | null = null;
+  private selectedEdgeId: string | null = null;
   private iconPathCache = new Map<string, Path2D>();
   private nodeImageCache = new Map<string, HTMLImageElement>();
   private thresholdSensitivityOverlay: NetworkThresholdSensitivityOverlay | null = null;
@@ -943,6 +945,11 @@ export class SigmaNetworkRendererAdapter {
     if (this.selectedColor === selectedColor) return;
     this.selectedColor = selectedColor;
     this.renderer?.refresh();
+  }
+
+  setSelectedEdge(edgeId: string | null): void {
+    this.selectedEdgeId = edgeId;
+    this.rebuildDisplayGraph();
   }
 
   setEdgeDetailMode(mode: SigmaEdgeDetailMode): void {
@@ -1292,6 +1299,7 @@ export class SigmaNetworkRendererAdapter {
           this.selectedNodeIds.has(String(attributes.sourceId)) ||
           this.selectedNodeIds.has(String(attributes.targetId))
         );
+        const selectedEdge = _key === this.selectedEdgeId;
         const routedOnCanvas = attributes.routing === 'orthogonal';
         const removedBySensitivity = this.thresholdSensitivityRemovedEdgeIds.has(String(attributes.raw.id));
         return {
@@ -1299,16 +1307,18 @@ export class SigmaNetworkRendererAdapter {
           visibility: 'visible',
           color: routedOnCanvas
             ? 'rgba(0, 0, 0, 0)'
-            : incidentToHover || incidentToSelection ? this.selectedColor : String(attributes.color),
+            : selectedEdge || incidentToHover || incidentToSelection ? this.selectedColor : String(attributes.color),
           opacity: routedOnCanvas
             ? 0
             : removedBySensitivity
               ? 0.04
-              : incidentToHover || incidentToSelection ? 0.9 : Number(attributes.opacity),
-          size: Number(attributes.size) * (incidentToHover || incidentToSelection || state.isHovered ? 1.75 : 1),
+              : selectedEdge
+                ? 1
+                : incidentToHover || incidentToSelection ? 0.9 : Number(attributes.opacity),
+          size: Number(attributes.size) * (selectedEdge ? 2.25 : incidentToHover || incidentToSelection || state.isHovered ? 1.75 : 1),
           head: attributes.head,
           tail: attributes.tail,
-          zIndex: incidentToHover || incidentToSelection ? 10 : 0,
+          zIndex: selectedEdge ? 20 : incidentToHover || incidentToSelection ? 10 : 0,
         };
       },
     };
@@ -1396,6 +1406,12 @@ export class SigmaNetworkRendererAdapter {
     this.renderer.on('leaveNode', payload => this.handleNodeHover(null, payload.event.original));
     this.renderer.on('enterEdge', payload => this.handleEdgeHover(payload.edge, payload.event.original));
     this.renderer.on('leaveEdge', payload => this.handleEdgeHover(null, payload.event.original));
+    this.renderer.on('clickEdge', payload => {
+      this.selectedEdgeId = payload.edge;
+      this.renderer?.refresh();
+      const link = this.graph.getEdgeAttribute(payload.edge, 'raw');
+      this.callbacks.onEdgeClick?.(link, payload.event.original);
+    });
     this.renderer.on('clickNode', payload => this.handleNodeClick(payload.node, payload.event.original));
     this.renderer.on('doubleClickNode', payload => {
       const raw = this.graph.getNodeAttribute(payload.node, 'raw')?.raw;
@@ -1954,6 +1970,7 @@ export class SigmaNetworkRendererAdapter {
       seeds.forEach(nodeId => {
         for (const edgeId of this.incidentEdgeIdsByNode.get(nodeId) || []) selectedIncidentEdges.add(edgeId);
       });
+      if (this.selectedEdgeId && this.graph.hasEdge(this.selectedEdgeId)) selectedIncidentEdges.add(this.selectedEdgeId);
       return selectedIncidentEdges;
     }
 
@@ -2035,6 +2052,7 @@ export class SigmaNetworkRendererAdapter {
       selected.add(edge.id);
     }
 
+    if (this.selectedEdgeId && this.graph.hasEdge(this.selectedEdgeId)) selected.add(this.selectedEdgeId);
     return selected;
   }
 
