@@ -289,12 +289,24 @@
       @if ((SelectedAmbiguityResolutionStrategyVariable=='HIVTRACE-G' || SelectedAmbiguityResolutionStrategyVariable=='RESOLVE') && SelectedDefaultDistanceMetricVariable=='tn93') {
         <div id="ambiguity-threshold-row" class="form-group row">
           <div class="col-6">
-            <label style="padding-left: 10px;" for="ambiguity-threshold" class="mr-2" title="What's the maximum proportion of ambiguities that should be resolved? (Ambiguities will be averaged rather than resolved in sequences with > this threshold.) Please note that this can be changed later.">
+            <label style="padding-left: 10px;" for="ambiguity-threshold" class="mr-2" [title]="SelectedAmbiguityResolutionStrategyVariable === 'HIVTRACE-G' ? 'Maximum per-sequence ambiguity fraction. Resolve is used when both sequences are at or below this threshold; otherwise Average is used.' : 'Maximum pairwise fraction of resolvable ambiguous sites. Resolve is used at or below this threshold; comparisons above it use Average.'">
               {{"Ambiguity Threshold" | localize}}
             </label>
           </div>
           <div class="col-6">
             <input type="number" id="ambiguity-threshold" class="form-control form-control-sm" min="0" value="0.015" step="0.001" [(ngModel)]="SelectedAmbiguityThresholdVariable" (ngModelChange)="onAmbiguityThresholdChanged()">
+          </div>
+        </div>
+      }
+      @if (SelectedDefaultDistanceMetricVariable=='tn93') {
+        <div id="tn93-minimum-overlap-row" class="form-group row">
+          <div class="col-6">
+            <label style="padding-left: 10px;" for="tn93-minimum-overlap" class="mr-2" title="Minimum number of pairwise sites where neither sequence has a gap. Comparisons below this overlap are excluded.">
+              {{"Minimum Overlap" | localize}}
+            </label>
+          </div>
+          <div class="col-6">
+            <input type="number" id="tn93-minimum-overlap" class="form-control form-control-sm" min="0" step="1" [(ngModel)]="SelectedTn93MinimumOverlapVariable" (ngModelChange)="onTn93MinimumOverlapChanged()">
           </div>
         </div>
       }
@@ -305,7 +317,7 @@
           </label>
         </div>
         <div class="col-6">
-          <input type="number" id="default-distance-threshold" class="form-control form-control-sm" min="0" value="0.015" step="0.001" [(ngModel)]="SelectedDefaultDistanceThresholdVariable" (ngModelChange)="onLinkThresholdChange($event)">
+          <input type="number" id="default-distance-threshold" class="form-control form-control-sm" min="0" value="0.015" [attr.step]="getDefaultDistanceThresholdInputStep()" [(ngModel)]="SelectedDefaultDistanceThresholdVariable" (ngModelChange)="onLinkThresholdChange($event)">
         </div>
       </div>
       <div class="form-group row">

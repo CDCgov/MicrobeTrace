@@ -384,6 +384,19 @@ describe('Journey Flow - Threshold Stability Panel', () => {
     });
 
     openGlobalFilteringTab();
+    cy.get('#link-threshold')
+      .should('have.attr', 'step', 'any')
+      .and(($input) => {
+        expect(($input.get(0) as HTMLInputElement).validity.valid, 'fractional generic threshold validity').to.equal(true);
+      });
+    cy.click_histogram_at('#link-threshold-sparkline', 0.43);
+    cy.window().its('commonService.session.style.widgets.link-threshold').should((threshold) => {
+      expect(Number(threshold), 'fractional histogram threshold').to.be.within(0.1, 0.4);
+      expect(Number.isInteger(Number(threshold)), 'fractional histogram threshold remains continuous').to.equal(false);
+    });
+    cy.get('#link-threshold').should(($input) => {
+      expect(($input.get(0) as HTMLInputElement).validity.valid, 'fractional histogram input validity').to.equal(true);
+    });
     cy.get('[data-testid="threshold-stability-toggle"]')
       .scrollIntoView()
       .click({ force: true });

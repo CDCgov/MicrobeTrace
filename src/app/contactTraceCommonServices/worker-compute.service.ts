@@ -36,6 +36,7 @@ import type {
   ClusterPriorityRequest,
   ClusterPrioritySnapshot,
 } from './cluster-prioritization.model';
+import { tn93DispositionLabel } from '../workers/tn93-pairwise-policy';
 
 interface ComputePatristicOptions {
   origin?: string[];
@@ -374,7 +375,8 @@ export class WorkerComputeService {
         nodes: subset,
         metric: metric,
         strategy: session.style.widgets["ambiguity-resolution-strategy"],
-        threshold: session.style.widgets["ambiguity-threshold"]
+        threshold: session.style.widgets["ambiguity-threshold"],
+        minimumOverlap: session.style.widgets["tn93-minimum-overlap"]
       });
 
       const sub = this.fromWorker(linksWorker).subscribe((response: MessageEvent<any>) => {
@@ -382,6 +384,38 @@ export class WorkerComputeService {
         const dists = metric.toLowerCase() === 'snps'
           ? new Uint16Array(response.data.links)
           : new Float32Array(response.data.links);
+        const isTn93 = metric.toLowerCase() === 'tn93';
+        const tn93Overlaps = isTn93 && response.data.tn93Overlaps
+          ? new Uint32Array(response.data.tn93Overlaps)
+          : null;
+        const tn93ResolvableAmbiguities = isTn93 && response.data.tn93ResolvableAmbiguities
+          ? new Uint32Array(response.data.tn93ResolvableAmbiguities)
+          : null;
+        const tn93AmbiguityFractions = isTn93 && response.data.tn93AmbiguityFractions
+          ? new Float32Array(response.data.tn93AmbiguityFractions)
+          : null;
+        const tn93Dispositions = isTn93 && response.data.tn93Dispositions
+          ? new Uint8Array(response.data.tn93Dispositions)
+          : null;
+
+        if (isTn93) {
+          [
+            'tn93_overlap',
+            'tn93_resolvable_ambiguities',
+            'tn93_resolvable_ambiguity_fraction',
+            'tn93_ambiguity_disposition',
+            'tn93_minimum_overlap'
+          ].forEach(field => {
+            if (!session.data.linkFields.includes(field)) {
+              session.data.linkFields.push(field);
+            }
+          });
+          session.meta.tn93PairwiseDiagnostics = {
+            minimumOverlap: response.data.tn93MinimumOverlap,
+            excludedByMinimumOverlap: response.data.tn93ExcludedByMinimumOverlap || 0,
+            pairCount: dists.length
+          };
+        }
 
         if (session.debugMode) {
           console.log(
@@ -397,14 +431,29 @@ export class WorkerComputeService {
         for (let i = 0; i < subset.length; i++) {
           const sourceID = subset[i]._id;
           for (let j = 0; j < i; j++) {
+            const pairIndex = l++;
+            const distance = dists[pairIndex];
+            if (!Number.isFinite(distance)) {
+              continue;
+            }
+            const diagnostics = isTn93 ? {
+              tn93_overlap: tn93Overlaps?.[pairIndex] ?? null,
+              tn93_resolvable_ambiguities: tn93ResolvableAmbiguities?.[pairIndex] ?? null,
+              tn93_resolvable_ambiguity_fraction: tn93AmbiguityFractions?.[pairIndex] ?? null,
+              tn93_ambiguity_disposition: tn93Dispositions
+                ? tn93DispositionLabel(tn93Dispositions[pairIndex])
+                : null,
+              tn93_minimum_overlap: response.data.tn93MinimumOverlap ?? null
+            } : {};
             k += addLink({
               source: sourceID,
               target: subset[j]._id,
-              distance: dists[l++],
+              distance,
               origin: ['Genetic Distance'],
               distanceOrigin: 'Genetic Distance',
               hasDistance: true,
-              directed: false
+              directed: false,
+              ...diagnostics
             }, checkFlag);
           }
         }

@@ -877,7 +877,8 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Aft
     SelectedNodeCollapseMetricLabel: string = 'TN93';
     NodeCollapseThresholdMinDisplayed: number = 0;
     NodeCollapseThresholdMaxDisplayed: number = 1;
-    NodeCollapseThresholdStepDisplayed: number = 0.001;
+    NodeCollapseThresholdStepDisplayed: number | 'any' = 'any';
+    NodeCollapseThresholdIncrementDisplayed: number = 0.001;
 
     SelectedNetworkTableTypeVariable: PolygonColorTableDisplayMode = "Dock";
     polygonColorRows: StyleKeyTableRow[] = [];
@@ -2486,13 +2487,6 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Aft
         return this.commonService.titleize(effectiveMetric);
     }
 
-    private getNodeCollapseRawStep(metric: string): number {
-        return String(metric || '').toLowerCase() === 'snps' ||
-            String(this.widgets?.['default-distance-metric'] || '').toLowerCase() === 'snps'
-            ? 1
-            : 0.001;
-    }
-
     private getNodeCollapseThresholdRaw(): number {
         this.ensureNodeCollapseWidgetDefaults();
         return Number(this.widgets['network-node-collapse-threshold']);
@@ -2572,12 +2566,13 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Aft
             .sort((a, b) => a - b);
 
         const storedThreshold = this.getNodeCollapseThresholdRaw();
-        const rawStep = this.getNodeCollapseRawStep(metric);
+        const thresholdPolicy = this.commonService.getDistanceThresholdPolicy(metric, values);
+        const rawIncrement = thresholdPolicy.increment;
         const rawMin = values.length ? Math.min(0, values[0]) : 0;
         const linkThreshold = Number(this.widgets?.['link-threshold']);
         const rawMax = Number.isFinite(linkThreshold)
             ? Math.max(rawMin, linkThreshold)
-            : Math.max(rawMin, rawStep);
+            : Math.max(rawMin, rawIncrement);
         const clampedStoredThreshold = Math.min(Math.max(storedThreshold, rawMin), rawMax);
 
         if (clampedStoredThreshold !== storedThreshold) {
@@ -2587,7 +2582,10 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Aft
         this.SelectedNodeCollapseMetricLabel = this.getNodeCollapseMetricLabel(metric);
         this.NodeCollapseThresholdMinDisplayed = this.commonService.toDisplayedDistanceValue(rawMin, metric);
         this.NodeCollapseThresholdMaxDisplayed = this.commonService.toDisplayedDistanceValue(rawMax, metric);
-        this.NodeCollapseThresholdStepDisplayed = this.commonService.toDisplayedDistanceValue(rawStep, metric);
+        this.NodeCollapseThresholdStepDisplayed = thresholdPolicy.inputStep === 'any'
+            ? 'any'
+            : this.commonService.toDisplayedDistanceValue(thresholdPolicy.inputStep, metric);
+        this.NodeCollapseThresholdIncrementDisplayed = this.commonService.toDisplayedDistanceValue(rawIncrement, metric);
         this.SelectedNodeCollapseThresholdDisplayedVariable = this.commonService.toDisplayedDistanceValue(clampedStoredThreshold, metric);
         this.syncNodeCollapseThresholdDomControls();
     }
@@ -2767,7 +2765,8 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Aft
             Math.max(displayedValue, this.NodeCollapseThresholdMinDisplayed),
             this.NodeCollapseThresholdMaxDisplayed
         );
-        const rawThreshold = this.commonService.fromDisplayedDistanceValue(clampedDisplayedValue, metric);
+        const convertedThreshold = this.commonService.fromDisplayedDistanceValue(clampedDisplayedValue, metric);
+        const rawThreshold = this.commonService.normalizeDistanceThresholdValue(convertedThreshold, metric);
 
         if (!Number.isFinite(rawThreshold)) {
             return;
@@ -2790,7 +2789,7 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Aft
         const currentValue = Number.isFinite(inputValue)
             ? inputValue
             : this.SelectedNodeCollapseThresholdDisplayedVariable;
-        const step = Number(this.NodeCollapseThresholdStepDisplayed);
+        const step = Number(this.NodeCollapseThresholdIncrementDisplayed);
 
         if (!Number.isFinite(currentValue) || !Number.isFinite(step) || step <= 0) {
             return;
@@ -6916,25 +6915,15 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Aft
             return `${value ?? ''}`;
         }
 
-        if (String(this.widgets['default-distance-metric'] || '').toLowerCase() === 'snps') {
-            return `${Math.round(numericValue)}`;
-        }
-
-        const usePercentageDisplay =
-            String(this.widgets['default-distance-metric'] || '').toLowerCase() === 'tn93'
-            && String(this.widgets['tn93-distance-display-format'] || 'decimal').toLowerCase() === 'percentage';
-
-        const displayedValue = usePercentageDisplay ? numericValue * 100 : numericValue;
-
         if (decimalLength === undefined || decimalLength === null || Number.isNaN(Number(decimalLength))) {
-            const formattedValue = displayedValue.toFixed(3).replace(/\.?0+$/, '');
-            return usePercentageDisplay ? `${formattedValue}%` : formattedValue;
+            return this.commonService.formatDisplayedDistanceValue(numericValue, 'distance');
         }
 
         const decimals = Math.max(0, Math.floor(Number(decimalLength)));
-        const formattedValue = displayedValue.toFixed(decimals);
-
-        return usePercentageDisplay ? `${formattedValue}%` : formattedValue;
+        return this.commonService.formatDisplayedDistanceValue(numericValue, 'distance', {
+            decimals,
+            trimTrailingZeros: false
+        });
     }
 
     private formatNodeCollapseDistanceForDisplay(value: any, metric: string): string {

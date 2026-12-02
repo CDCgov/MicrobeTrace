@@ -338,7 +338,7 @@ describe('2D Network - Collapse Related Nodes', () => {
       .and('have.value', '0');
     cy.get('@dialogContainer')
       .find(selectors.collapseThresholdInput)
-      .should('have.attr', 'step', '0.1');
+      .should('have.attr', 'step', 'any');
     cy.get('@dialogContainer')
       .find(selectors.collapseThresholdInput)
       .focus()
@@ -992,7 +992,7 @@ describe('2D Network - Collapse Related Nodes', () => {
 
     cy.get('@dialogContainer').contains('.nav-link', 'Nodes').click();
     openCollapsePanel();
-    expectCollapseDistanceControl('Distance (TN93 (%))', '0.1', '1.5');
+    expectCollapseDistanceControl('Distance (TN93 (%))', 'any', '1.5');
     cy.get('@dialogContainer').find(selectors.collapseThresholdSlider).should('not.exist');
     cy.closeSettingsPane('2D Network Settings');
 
@@ -1009,7 +1009,7 @@ describe('2D Network - Collapse Related Nodes', () => {
 
     cy.get('@dialogContainer').contains('.nav-link', 'Nodes').click();
     openCollapsePanel();
-    expectCollapseDistanceControl('Distance (TN93)', '0.001', '0.015');
+    expectCollapseDistanceControl('Distance (TN93)', 'any', '0.015');
     cy.closeSettingsPane('2D Network Settings');
 
     cy.openGlobalSettings();

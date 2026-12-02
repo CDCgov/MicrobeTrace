@@ -65,6 +65,12 @@ import {
     type EvidenceScope
 } from './uncertainty-missingness.model';
 import { createDefaultClusterPrioritySessionState } from './cluster-prioritization.model';
+import {
+    type DistanceThresholdPolicy,
+    normalizeDistanceThreshold,
+    resolveDistanceThresholdPolicy
+} from './distance-threshold-policy';
+import { tn93DispositionLabel } from '../workers/tn93-pairwise-policy';
 
 interface SequencePairwiseLinkGuardrails {
     warningThreshold: number;
@@ -308,6 +314,43 @@ export class CommonService extends AppComponentBase implements OnInit {
         return String(metric || 'snps').toLowerCase() === 'tn93' ? 'tn93' : 'snps';
     }
 
+    getDistanceThresholdPolicy(
+        linkField: string = this.session?.style?.widgets?.['link-sort-variable'] || 'distance',
+        values?: Iterable<unknown>,
+        defaultMetric: unknown = this.session?.style?.widgets?.['default-distance-metric'] || 'snps'
+    ): DistanceThresholdPolicy {
+        const observedValues = values ?? (this.session?.data?.links || []).map(link => link?.[linkField]);
+        return resolveDistanceThresholdPolicy(linkField, defaultMetric, observedValues);
+    }
+
+    getDistanceThresholdInputStep(
+        linkField: string = this.session?.style?.widgets?.['link-sort-variable'] || 'distance',
+        values?: Iterable<unknown>,
+        defaultMetric?: unknown
+    ): 1 | 'any' {
+        return this.getDistanceThresholdPolicy(linkField, values, defaultMetric).inputStep;
+    }
+
+    getDistanceThresholdIncrement(
+        linkField: string = this.session?.style?.widgets?.['link-sort-variable'] || 'distance',
+        values?: Iterable<unknown>,
+        defaultMetric?: unknown
+    ): number {
+        return this.getDistanceThresholdPolicy(linkField, values, defaultMetric).increment;
+    }
+
+    normalizeDistanceThresholdValue(
+        value: unknown,
+        linkField: string = this.session?.style?.widgets?.['link-sort-variable'] || 'distance',
+        values?: Iterable<unknown>,
+        defaultMetric?: unknown
+    ): number {
+        return normalizeDistanceThreshold(
+            value,
+            this.getDistanceThresholdPolicy(linkField, values, defaultMetric)
+        );
+    }
+
     // Helper functions for TN93 distance display values
     private normalizeDisplayedDistanceField(linkField: string = 'distance'): string {
         return String(linkField || 'distance').toLowerCase();
@@ -316,6 +359,7 @@ export class CommonService extends AppComponentBase implements OnInit {
     private isTN93DisplayField(linkField: string = 'distance'): boolean {
         const normalizedField = this.normalizeDisplayedDistanceField(linkField);
         return normalizedField === 'distance'
+            || normalizedField === 'tn93'
             || normalizedField === 'mean_genetic_distance'
             || normalizedField === 'heatmap-distance';
     }
@@ -334,7 +378,7 @@ export class CommonService extends AppComponentBase implements OnInit {
         }
 
         return this.tn93PercentageDisplayEnabled(linkField)
-            ? Number((numericValue * 100).toFixed(3))
+            ? numericValue * 100
             : numericValue;
     }
 
@@ -369,26 +413,19 @@ export class CommonService extends AppComponentBase implements OnInit {
             return 'N/A';
         }
 
-        const normalizedField = this.normalizeDisplayedDistanceField(linkField);
         const displayedValue = this.toDisplayedDistanceValue(numericValue, linkField);
         const usePercentageDisplay = this.tn93PercentageDisplayEnabled(linkField);
         const includeSuffix = options.includeSuffix !== false;
         const isWholeDisplayedValue = Math.abs(displayedValue - Math.round(displayedValue)) < 1e-9;
+        const thresholdPolicy = this.getDistanceThresholdPolicy(linkField);
         const smallValueDecimals = displayedValue !== 0 && Math.abs(displayedValue) < 0.01
             ? Math.min(12, Math.max(3, 2 - Math.floor(Math.log10(Math.abs(displayedValue)))))
             : 3;
         const decimals = options.decimals !== undefined && Number.isFinite(Number(options.decimals))
             ? Math.max(0, Math.floor(Number(options.decimals)))
-            : normalizedField === 'distance'
-                ? (
-                    String(this.session?.style?.widgets?.['default-distance-metric'] || '').toLowerCase() === 'snps'
-                    && isWholeDisplayedValue
-                        ? 0
-                        : smallValueDecimals
-                )
-                : this.isTN93DisplayField(linkField)
-                    ? smallValueDecimals
-                    : (isWholeDisplayedValue ? 0 : 3);
+            : thresholdPolicy.kind === 'integer' && isWholeDisplayedValue
+                ? 0
+                : smallValueDecimals;
 
         if (decimals === 0) {
             const formattedValue = Math.round(displayedValue).toLocaleString();
@@ -525,6 +562,7 @@ export class CommonService extends AppComponentBase implements OnInit {
             'allelic-tree-layout': 'rectangular',
             'ambiguity-resolution-strategy': 'AVERAGE',
             'ambiguity-threshold': 0.015,
+            'tn93-minimum-overlap': 100,
             'background-color': '#ffffff',
             'background-color-contrast': '#000000',
             'bubble-x': 'cluster',
@@ -4013,7 +4051,8 @@ align(params): Promise<any> {
         nodes: subset,
         metric,
         strategy: this.session.style.widgets["ambiguity-resolution-strategy"],
-        threshold: this.session.style.widgets["ambiguity-threshold"]
+        threshold: this.session.style.widgets["ambiguity-threshold"],
+        minimumOverlap: this.session.style.widgets["tn93-minimum-overlap"]
       });
       
       const sub = linksWorker.onmessage().subscribe((response) => {
@@ -4022,6 +4061,38 @@ align(params): Promise<any> {
         let dists = metric.toLowerCase() === 'snps'
           ? new Uint16Array(response.data.links)
           : new Float32Array(response.data.links);
+        const isTn93 = metric.toLowerCase() === 'tn93';
+        const tn93Overlaps = isTn93 && response.data.tn93Overlaps
+          ? new Uint32Array(response.data.tn93Overlaps)
+          : null;
+        const tn93ResolvableAmbiguities = isTn93 && response.data.tn93ResolvableAmbiguities
+          ? new Uint32Array(response.data.tn93ResolvableAmbiguities)
+          : null;
+        const tn93AmbiguityFractions = isTn93 && response.data.tn93AmbiguityFractions
+          ? new Float32Array(response.data.tn93AmbiguityFractions)
+          : null;
+        const tn93Dispositions = isTn93 && response.data.tn93Dispositions
+          ? new Uint8Array(response.data.tn93Dispositions)
+          : null;
+
+        if (isTn93) {
+          [
+            'tn93_overlap',
+            'tn93_resolvable_ambiguities',
+            'tn93_resolvable_ambiguity_fraction',
+            'tn93_ambiguity_disposition',
+            'tn93_minimum_overlap'
+          ].forEach(field => {
+            if (!this.session.data.linkFields.includes(field)) {
+              this.session.data.linkFields.push(field);
+            }
+          });
+          (this.session.meta as any).tn93PairwiseDiagnostics = {
+            minimumOverlap: response.data.tn93MinimumOverlap,
+            excludedByMinimumOverlap: response.data.tn93ExcludedByMinimumOverlap || 0,
+            pairCount
+          };
+        }
         
         if (this.debugMode) {
           console.log("Links Transit time: ", (responseReceivedAt - response.data.start).toLocaleString(), "ms");
@@ -4034,14 +4105,29 @@ align(params): Promise<any> {
           const sourceID = subset[i]._id;
           for (let j = 0; j < i; j++) {
             let targetID = subset[j]._id;
+            const pairIndex = l++;
+            const distance = dists[pairIndex];
+            if (!Number.isFinite(distance)) {
+              continue;
+            }
+            const diagnostics = isTn93 ? {
+              tn93_overlap: tn93Overlaps?.[pairIndex] ?? null,
+              tn93_resolvable_ambiguities: tn93ResolvableAmbiguities?.[pairIndex] ?? null,
+              tn93_resolvable_ambiguity_fraction: tn93AmbiguityFractions?.[pairIndex] ?? null,
+              tn93_ambiguity_disposition: tn93Dispositions
+                ? tn93DispositionLabel(tn93Dispositions[pairIndex])
+                : null,
+              tn93_minimum_overlap: response.data.tn93MinimumOverlap ?? null
+            } : {};
             k += this.addLink({
               source: sourceID,
               target: targetID,
-              distance: dists[l++],
+              distance,
               origin: ['Genetic Distance'],
               distanceOrigin: 'Genetic Distance',
               hasDistance: true,
-              directed: false
+              directed: false,
+              ...diagnostics
             }, check);
           }
         }
@@ -5933,6 +6019,7 @@ align(params): Promise<any> {
         const distanceCache = this.getStoredDistanceEdgeCache(lsv);
         const data = [...distanceCache.sortedValues];
         const sweepSummary = this.getThresholdSweepSummary(lsv);
+        const thresholdPolicy = this.getDistanceThresholdPolicy(lsv, data);
 
         if (data.length === 0) {
             const readout = getReadout();
@@ -6151,7 +6238,16 @@ align(params): Promise<any> {
 
         function getHoveredThresholdValue() {
             const xc = Math.max(0, Math.min(width, (d3 as any).mouse(svg.node())[0]));
-            return x.invert(xc);
+            const rawThreshold = x.invert(xc);
+
+            if (thresholdPolicy.kind !== 'integer') {
+                return rawThreshold;
+            }
+
+            const closestIndex = getClosestSweepIndex(rawThreshold);
+            return closestIndex >= 0
+                ? sweepSummary.thresholds[closestIndex]
+                : Math.round(rawThreshold);
         }
 
         function getClosestSweepIndex(threshold: number): number {

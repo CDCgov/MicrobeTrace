@@ -112,6 +112,7 @@ export class FilesComponent extends BaseComponentDirective implements OnInit, On
   SelectedDefaultDistanceMetricVariable: string = "snps";
   SelectedAmbiguityResolutionStrategyVariable: string = "AVERAGE";
   SelectedAmbiguityThresholdVariable: any = 0.015;
+  SelectedTn93MinimumOverlapVariable: any = 100;
   SelectedDefaultDistanceThresholdVariable: any = 16;
   SelectedDefaultViewVariable: string = "2D Network";
   readonly DefaultViewOptions: string[] = [
@@ -921,19 +922,22 @@ export class FilesComponent extends BaseComponentDirective implements OnInit, On
     const threshold = widgets['link-threshold'] ?? 16;
     const ambiguityStrategy = widgets['ambiguity-resolution-strategy'] ?? 'AVERAGE';
     const ambiguityThreshold = widgets['ambiguity-threshold'] ?? 0.015;
+    const minimumOverlap = widgets['tn93-minimum-overlap'] ?? 100;
     const defaultView = this.normalizeDefaultView(widgets['default-view']);
 
     this.SelectedDefaultDistanceMetricVariable = metric;
     this.SelectedDefaultDistanceThresholdVariable = threshold;
     this.SelectedAmbiguityResolutionStrategyVariable = ambiguityStrategy;
     this.SelectedAmbiguityThresholdVariable = ambiguityThreshold;
+    this.SelectedTn93MinimumOverlapVariable = minimumOverlap;
     this.SelectedDefaultViewVariable = defaultView;
     widgets['default-view'] = defaultView;
 
     $('#default-distance-metric').val(metric);
-    $('#default-distance-threshold').attr('step', metric === 'snps' ? 1 : 0.001).val(threshold);
+    $('#default-distance-threshold').attr('step', this.getDefaultDistanceThresholdInputStep()).val(threshold);
     $('#ambiguity-resolution-strategy').val(ambiguityStrategy);
     $('#ambiguity-threshold').val(ambiguityThreshold);
+    $('#tn93-minimum-overlap').val(minimumOverlap);
     $('#default-view').val(defaultView);
 
     if (metric === 'snps') {
@@ -942,7 +946,7 @@ export class FilesComponent extends BaseComponentDirective implements OnInit, On
       $('#ambiguities-row').slideDown();
     }
 
-    if (ambiguityStrategy === 'HIVTRACE-G') {
+    if (ambiguityStrategy === 'HIVTRACE-G' || ambiguityStrategy === 'RESOLVE') {
       $('#ambiguity-threshold-row').slideDown();
     } else {
       $('#ambiguity-threshold-row').slideUp();
@@ -1220,7 +1224,7 @@ export class FilesComponent extends BaseComponentDirective implements OnInit, On
       } else {
         $('#ambiguities-row').slideDown();
         $('#default-distance-threshold') //, #link-threshold')
-          .attr('step', 0.001)
+          .attr('step', 'any')
           .val(0.015);
         this.SelectedDefaultDistanceThresholdVariable = 0.015;
         this.commonService.session.style.widgets['link-threshold'] = 0.015;
@@ -1336,7 +1340,7 @@ export class FilesComponent extends BaseComponentDirective implements OnInit, On
     // console.log('session: ', this.commonService?.session?.files, this.commonService.session.files.length);
   }
 
-  private setDefaultDistanceControls(metric: 'snps' | 'tn93', threshold: number, step: number): void {
+  private setDefaultDistanceControls(metric: 'snps' | 'tn93', threshold: number): void {
     this.commonService.session.style.widgets['default-distance-metric'] = metric;
     this.commonService.session.style.widgets['link-threshold'] = threshold;
     this.SelectedDefaultDistanceMetricVariable = metric;
@@ -1345,7 +1349,7 @@ export class FilesComponent extends BaseComponentDirective implements OnInit, On
     this.commonService.GlobalSettingsModel.SelectedDistanceMetricVariable = metric;
     this.commonService.GlobalSettingsModel.SelectedLinkThresholdVariable = threshold;
     $('#default-distance-metric').val(metric);
-    $('#default-distance-threshold').attr('step', step).val(threshold);
+    $('#default-distance-threshold').attr('step', this.getDefaultDistanceThresholdInputStep()).val(threshold);
 
     const microbeTrace = this.commonService.visuals?.microbeTrace;
     if (microbeTrace) {
@@ -1381,7 +1385,7 @@ export class FilesComponent extends BaseComponentDirective implements OnInit, On
       const defaultThreshold = Number.isFinite(currentThreshold) ? currentThreshold : (metric === 'tn93' ? 0.015 : 16);
       const threshold = launch.linkThreshold ?? (launch.distanceMetric ? (metric === 'tn93' ? 0.015 : 16) : defaultThreshold);
 
-      this.setDefaultDistanceControls(metric, threshold, metric === 'tn93' ? 0.001 : 1);
+      this.setDefaultDistanceControls(metric, threshold);
     }
 
     if (launch?.defaultView) {
@@ -1518,7 +1522,7 @@ export class FilesComponent extends BaseComponentDirective implements OnInit, On
       const threshold = finiteConfiguredThreshold !== undefined && finiteConfiguredThreshold < 1
         ? finiteConfiguredThreshold
         : 0.015;
-      this.setDefaultDistanceControls('tn93', threshold, 0.001);
+      this.setDefaultDistanceControls('tn93', threshold);
       return threshold;
     }
 
@@ -1526,12 +1530,12 @@ export class FilesComponent extends BaseComponentDirective implements OnInit, On
       const threshold = finiteConfiguredThreshold !== undefined && finiteConfiguredThreshold >= 1
         ? finiteConfiguredThreshold
         : 16;
-      this.setDefaultDistanceControls('snps', threshold, 1);
+      this.setDefaultDistanceControls('snps', threshold);
       return threshold;
     }
 
     const threshold = finiteConfiguredThreshold !== undefined ? finiteConfiguredThreshold : 0.015;
-    this.setDefaultDistanceControls('tn93', threshold, 0.001);
+    this.setDefaultDistanceControls('tn93', threshold);
     return threshold;
   }
 
@@ -1798,7 +1802,7 @@ export class FilesComponent extends BaseComponentDirective implements OnInit, On
       this.commonService.updateLegacyNodeSymbols();
     }
 
-    const thresholdOnLaunch = parseFloat(String(
+    const rawThresholdOnLaunch = parseFloat(String(
       $('#default-distance-threshold').val() ??
       this.SelectedDefaultDistanceThresholdVariable ??
       this.commonService.session.style.widgets["link-threshold"]
@@ -1809,6 +1813,12 @@ export class FilesComponent extends BaseComponentDirective implements OnInit, On
       this.commonService.session.style.widgets["default-distance-metric"]
     ).toLowerCase();
     const metricOnLaunch = this.commonService.normalizeDistanceMetric(selectedMetricOnLaunch);
+    const thresholdOnLaunch = this.commonService.normalizeDistanceThresholdValue(
+      rawThresholdOnLaunch,
+      'distance',
+      undefined,
+      metricOnLaunch
+    );
     const ambiguityOnLaunch = String(
       $('#ambiguity-resolution-strategy').val() ??
       this.SelectedAmbiguityResolutionStrategyVariable ??
@@ -1819,6 +1829,12 @@ export class FilesComponent extends BaseComponentDirective implements OnInit, On
       this.SelectedAmbiguityThresholdVariable ??
       this.commonService.session.style.widgets["ambiguity-threshold"]
     ));
+    const minimumOverlapOnLaunch = Math.max(0, Math.floor(parseFloat(String(
+      $('#tn93-minimum-overlap').val() ??
+      this.SelectedTn93MinimumOverlapVariable ??
+      this.commonService.session.style.widgets["tn93-minimum-overlap"] ??
+      100
+    ))));
     const configuredViewOnLaunch = this.normalizeDefaultView(
       $('#default-view').val() ??
       this.SelectedDefaultViewVariable ??
@@ -1857,6 +1873,10 @@ export class FilesComponent extends BaseComponentDirective implements OnInit, On
     this.commonService.session.style.widgets["ambiguity-resolution-strategy"] = ambiguityOnLaunch;
     this.SelectedAmbiguityThresholdVariable = ambiguityThresholdOnLaunch;
     this.commonService.session.style.widgets["ambiguity-threshold"] = ambiguityThresholdOnLaunch;
+    this.SelectedTn93MinimumOverlapVariable = Number.isFinite(minimumOverlapOnLaunch)
+      ? minimumOverlapOnLaunch
+      : 100;
+    this.commonService.session.style.widgets["tn93-minimum-overlap"] = this.SelectedTn93MinimumOverlapVariable;
     this.commonService.session.style.widgets["default-view"] = viewOnLaunch;
     this.commonService.GlobalSettingsModel.SelectedDistanceMetricVariable = metricOnLaunch;
     this.store.setMetricChanged(metricOnLaunch);
@@ -2063,7 +2083,7 @@ export class FilesComponent extends BaseComponentDirective implements OnInit, On
             this.store.setMetricChanged('tn93');
             this.commonService.GlobalSettingsModel.SelectedDistanceMetricVariable = 'tn93';
             $('#default-distance-metric').val('tn93').trigger('change');
-            $('#default-distance-threshold').attr('step', 1).val(0.015).trigger('change');
+            $('#default-distance-threshold').attr('step', 'any').val(0.015).trigger('change');
             this.commonService.session.style.widgets['link-threshold'] = 0.015;
             this.SelectedDefaultDistanceThresholdVariable = '0.015';
             this.onLinkThresholdChange('0.015');
@@ -3944,7 +3964,12 @@ export class FilesComponent extends BaseComponentDirective implements OnInit, On
       return;
     }
 
-    const parsedValue = parseFloat(newValue);
+    const parsedValue = this.commonService.normalizeDistanceThresholdValue(
+      parseFloat(newValue),
+      'distance',
+      undefined,
+      this.commonService.session.style.widgets['default-distance-metric']
+    );
     if (!Number.isFinite(parsedValue)) {
       return;
     }
@@ -3985,7 +4010,7 @@ export class FilesComponent extends BaseComponentDirective implements OnInit, On
       this.SelectedDefaultDistanceThresholdVariable = 16;
       this.onLinkThresholdChange('16'); 
     } else { // tn93
-      $('#default-distance-threshold').attr('step', 0.001);
+      $('#default-distance-threshold').attr('step', 'any');
       $("#ambiguities-row").slideDown();
 
       this.SelectedDefaultDistanceThresholdVariable = 0.015;
@@ -3997,12 +4022,31 @@ export class FilesComponent extends BaseComponentDirective implements OnInit, On
     return String(this.SelectedDefaultDistanceMetricVariable || '').toLowerCase() === 'mlst';
   }
 
+  getDefaultDistanceThresholdInputStep(): 1 | 'any' {
+    const metric = this.commonService.normalizeDistanceMetric(
+      this.SelectedDefaultDistanceMetricVariable
+        || this.commonService.session.style.widgets['default-distance-metric']
+    );
+    return this.commonService.getDistanceThresholdInputStep(
+      'distance',
+      undefined,
+      metric
+    );
+  }
+
   onAmbiguityStrategyChanged() {
     this.commonService.session.style.widgets['ambiguity-resolution-strategy'] = this.SelectedAmbiguityResolutionStrategyVariable;
   }
 
   onAmbiguityThresholdChanged() {
     this.commonService.session.style.widgets['ambiguity-threshold'] = this.SelectedAmbiguityThresholdVariable;
+  }
+
+  onTn93MinimumOverlapChanged() {
+    const parsed = Math.floor(Number(this.SelectedTn93MinimumOverlapVariable));
+    if (Number.isFinite(parsed) && parsed >= 0) {
+      this.commonService.session.style.widgets['tn93-minimum-overlap'] = parsed;
+    }
   }
 
   applyStyleFileSettings() {
@@ -4016,6 +4060,10 @@ export class FilesComponent extends BaseComponentDirective implements OnInit, On
 
     if (this.SelectedAmbiguityThresholdVariable != this.commonService.session.style.widgets['ambiguity-threshold']) {
       this.SelectedAmbiguityThresholdVariable = this.commonService.session.style.widgets['ambiguity-threshold'];
+    }
+
+    if (this.SelectedTn93MinimumOverlapVariable != this.commonService.session.style.widgets['tn93-minimum-overlap']) {
+      this.SelectedTn93MinimumOverlapVariable = this.commonService.session.style.widgets['tn93-minimum-overlap'] ?? 100;
     }
 
     if (this.SelectedDefaultDistanceThresholdVariable != this.commonService.session.style.widgets['link-threshold']){

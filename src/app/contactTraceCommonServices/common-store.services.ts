@@ -46,7 +46,7 @@ export class CommonStoreService {
   private _FP_removeFiles$ = new BehaviorSubject<boolean>(null);
   FP_removeFiles$ = this._FP_removeFiles$.asObservable();
 
-  private currentThresholdStepSize: Number = 0.001;
+  private currentThresholdStepSize: number | 'any' = 1;
 
   private _clusterUpdate$ = new Subject<void>();
   clusterUpdate$ = this._clusterUpdate$.asObservable();
@@ -159,9 +159,13 @@ export class CommonStoreService {
   }
 
   updatecurrentThresholdStepSize(distanceMetric: string) {
-    this.currentThresholdStepSize = distanceMetric === 'snps' ? 1 : 0.001
-}
-  get currentThresholdStepSizeValue(): Number {
+    const normalizedMetric = String(distanceMetric || '').toLowerCase();
+    this.currentThresholdStepSize = normalizedMetric === 'snps' || normalizedMetric === 'mlst'
+      ? 1
+      : 'any';
+  }
+
+  get currentThresholdStepSizeValue(): number | 'any' {
     return this.currentThresholdStepSize;
   }
 

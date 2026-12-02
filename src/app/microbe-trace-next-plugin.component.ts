@@ -92,6 +92,7 @@ import { validateStyleFileSchema } from './contactTraceCommonServices/style-file
 import { AnalyticsService } from './contactTraceCommonServices/analytics.service';
 import { encodeCanvasOffMainThread } from './visualizationComponents/TwoDComponent/canvas-export-encoder';
 import { RELEASE_NOTES } from './updates/release-notes';
+import { chooseDistanceThresholdMidpoint } from './contactTraceCommonServices/distance-threshold-policy';
 
 const UPDATES_LAST_VIEWED_VERSION_KEY = 'microbetrace_updates_last_viewed_version';
 
@@ -2024,8 +2025,12 @@ export class MicrobeTraceNextHomeComponent extends AppComponentBase implements A
             this.commonService.session.style.widgets['link-sort-variable'] ||
             'distance';
 
-        const rawThreshold = this.commonService.fromDisplayedDistanceValue(
+        const convertedThreshold = this.commonService.fromDisplayedDistanceValue(
             parsedThreshold,
+            thresholdField
+        );
+        const rawThreshold = this.commonService.normalizeDistanceThresholdValue(
+            convertedThreshold,
             thresholdField
         );
 
@@ -2040,6 +2045,10 @@ export class MicrobeTraceNextHomeComponent extends AppComponentBase implements A
         // Update UI immediately
         this.SelectedLinkThresholdVariable = formattedThreshold;
         this.commonService.GlobalSettingsModel.SelectedLinkThresholdVariable = this.SelectedLinkThresholdVariable;
+        this.SelectedLinkThresholdDisplayVariable = this.commonService.toDisplayedDistanceValue(
+            rawThreshold,
+            thresholdField
+        );
         
         // Emit the new threshold value to the debouncer for actual threshold change
         this.thresholdDebouncer.next(rawThreshold);
@@ -2169,19 +2178,23 @@ export class MicrobeTraceNextHomeComponent extends AppComponentBase implements A
         this.commonService.session.style.widgets["link-sort-variable"] = this.SelectedLinkSortVariable;
         // this.commonService.updateThresholdHistogram();
 
-        // 1) Parse the threshold value to a number
-        const linkThresholdValue = parseFloat(String(this.commonService.session.style.widgets["link-threshold"]));
+        const linkThresholdValue = this.commonService.normalizeDistanceThresholdValue(
+            this.commonService.session.style.widgets["link-threshold"],
+            this.SelectedLinkSortVariable
+        );
 
-        // 2) Now you can safely call toFixed on a numeric value
-        const decimals = (this.commonService.session.style.widgets['default-distance-metric'].toLowerCase() === "tn93") ? 3 : 0;
-        const fixedThresholdValue = linkThresholdValue.toFixed(decimals);
+        if (!Number.isFinite(linkThresholdValue)) {
+            return;
+        }
 
-        // 3) If you want to store it back as a number (not a string), parseFloat again:
-        this.SelectedLinkThresholdVariable = parseFloat(fixedThresholdValue);
+        this.commonService.session.style.widgets["link-threshold"] = linkThresholdValue;
+        this.SelectedLinkThresholdVariable = linkThresholdValue;
+        this.commonService.GlobalSettingsModel.SelectedLinkThresholdVariable = linkThresholdValue;
+        this.syncThresholdDisplayFromStoredValue();
 
         // If not loading all settings at once, update link threshold
         if(!silent) {
-            this.onLinkThresholdChanged();
+            this.onLinkThresholdChanged(linkThresholdValue);
         } else {
             this.refreshThresholdStabilityPanel();
         }
@@ -5084,13 +5097,7 @@ ${warnings.join('\n')}`,
     }
 
     getDisplayedThresholdStepSize() {
-        const step = Number(this.getCurrentThresholdStepSize());
-
-        if (!Number.isFinite(step)) {
-            return 1;
-        }
-
-        return this.commonService.toDisplayedDistanceValue(step, this.getThresholdFieldName());
+        return this.commonService.getDistanceThresholdInputStep(this.getThresholdFieldName());
     }
 
     public syncThresholdDisplayFromStoredValue(): void {
@@ -7452,7 +7459,7 @@ ${warnings.join('\n')}`,
       this.commonService.session.style.widgets["link-threshold"] = 16;
     } else {
       $('#default-distance-threshold')
-        .attr('step', 0.001)
+        .attr('step', 'any')
         .val(0.015)
         .trigger('change');
       this.commonService.session.style.widgets['default-distance-metric'] = 'tn93';
@@ -7549,10 +7556,21 @@ ${warnings.join('\n')}`,
                 return;
             }
 
+            const thresholdPolicy = this.commonService.getDistanceThresholdPolicy(
+                summary.metric,
+                summary.thresholds
+            );
+            const suggestedThreshold = chooseDistanceThresholdMidpoint(
+                summary.thresholds,
+                startIndex,
+                endIndex,
+                thresholdPolicy
+            );
+
             regions.push({
                 startThreshold,
                 endThreshold,
-                suggestedThreshold: startThreshold + width / 2,
+                suggestedThreshold,
                 width,
                 samples,
                 clusterCount: summary.clusterCounts[startIndex],
