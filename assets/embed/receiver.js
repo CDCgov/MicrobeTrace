@@ -35,6 +35,9 @@
     'vee'
   ]);
   var ALLOWED_TN93_DISTANCE_DISPLAY_FORMATS = new Set(['decimal', 'percentage']);
+  var ALLOWED_MAP_LOCATION_TYPES = new Set(['none', 'coordinates', 'census-tract', 'postal-code', 'county', 'state', 'country']);
+  var ALLOWED_MAP_BACKGROUND_TYPES = new Set(['vector', 'satellite', 'none', 'offline']);
+  var ALLOWED_MAP_ADMIN_LAYER_MODES = new Set(['labels-and-borders', 'borders-only', 'hidden']);
   var FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
   var HEX_COLOR_PATTERN = /^#[0-9a-f]{6}$/i;
   var READY_TYPE = 'MT_HANDOFF_READY';
@@ -521,6 +524,192 @@
     return numericValue;
   }
 
+  function requireFiniteNumberInRange(value, fieldName, minimum, maximum) {
+    var numericValue = Number(value);
+    if (!Number.isFinite(numericValue) || numericValue < minimum || numericValue > maximum) {
+      throw new Error('Launch option "' + fieldName + '" must be a finite number from ' + minimum + ' through ' + maximum + '.');
+    }
+    return numericValue;
+  }
+
+  function requireLaunchBoolean(value, fieldName) {
+    if (typeof value !== 'boolean') {
+      throw new Error('Launch option "' + fieldName + '" must be a boolean.');
+    }
+    return value;
+  }
+
+  function requireNonEmptyLaunchString(value, fieldName) {
+    if (typeof value !== 'string' || !value.trim()) {
+      throw new Error('Launch option "' + fieldName + '" must be a non-empty string.');
+    }
+    return value.trim();
+  }
+
+  function assertAllowedLaunchKeys(value, allowedKeys, fieldName) {
+    var allowed = new Set(allowedKeys);
+    var unknownKey = Object.keys(value).find(function (key) { return !allowed.has(key); });
+    if (unknownKey) {
+      throw new Error('Launch option "' + fieldName + '.' + unknownKey + '" is not supported.');
+    }
+  }
+
+  function normalizeMapLocation(value) {
+    if (!isPlainObject(value)) {
+      throw new Error('Launch option "mapSettings.location" must be an object.');
+    }
+
+    var type = requireAllowedLaunchString(value.type, ALLOWED_MAP_LOCATION_TYPES, 'mapSettings.location.type');
+    if (type === 'none') {
+      assertAllowedLaunchKeys(value, ['type'], 'mapSettings.location');
+      return { type: type };
+    }
+    if (type === 'coordinates') {
+      assertAllowedLaunchKeys(value, ['type', 'latitudeField', 'longitudeField'], 'mapSettings.location');
+      return {
+        type: type,
+        latitudeField: requireNonEmptyLaunchString(value.latitudeField, 'mapSettings.location.latitudeField'),
+        longitudeField: requireNonEmptyLaunchString(value.longitudeField, 'mapSettings.location.longitudeField')
+      };
+    }
+    if (type === 'county') {
+      assertAllowedLaunchKeys(value, ['type', 'countyField', 'stateField'], 'mapSettings.location');
+      return {
+        type: type,
+        countyField: requireNonEmptyLaunchString(value.countyField, 'mapSettings.location.countyField'),
+        stateField: requireNonEmptyLaunchString(value.stateField, 'mapSettings.location.stateField')
+      };
+    }
+
+    assertAllowedLaunchKeys(value, ['type', 'field'], 'mapSettings.location');
+    return {
+      type: type,
+      field: requireNonEmptyLaunchString(value.field, 'mapSettings.location.field')
+    };
+  }
+
+  function normalizeMapBackground(value) {
+    if (!isPlainObject(value)) {
+      throw new Error('Launch option "mapSettings.background" must be an object.');
+    }
+
+    var type = requireAllowedLaunchString(value.type, ALLOWED_MAP_BACKGROUND_TYPES, 'mapSettings.background.type');
+    if (type !== 'offline') {
+      assertAllowedLaunchKeys(value, ['type'], 'mapSettings.background');
+      return { type: type };
+    }
+
+    assertAllowedLaunchKeys(value, ['type', 'countries', 'states', 'counties'], 'mapSettings.background');
+    var normalized = { type: type };
+    ['countries', 'states', 'counties'].forEach(function (fieldName) {
+      if (typeof value[fieldName] !== 'undefined') {
+        normalized[fieldName] = requireAllowedLaunchString(
+          value[fieldName],
+          ALLOWED_MAP_ADMIN_LAYER_MODES,
+          'mapSettings.background.' + fieldName
+        );
+      }
+    });
+    return normalized;
+  }
+
+  function normalizeLaunchMapSettings(mapSettings) {
+    if (!isPlainObject(mapSettings)) {
+      throw new Error('Launch option "mapSettings" must be an object.');
+    }
+
+    assertAllowedLaunchKeys(mapSettings, ['location', 'background', 'network', 'nodes', 'links'], 'mapSettings');
+    var normalized = {};
+
+    if (typeof mapSettings.location !== 'undefined') {
+      normalized.location = normalizeMapLocation(mapSettings.location);
+    }
+    if (typeof mapSettings.background !== 'undefined') {
+      normalized.background = normalizeMapBackground(mapSettings.background);
+    }
+    if (typeof mapSettings.network !== 'undefined') {
+      if (!isPlainObject(mapSettings.network)) {
+        throw new Error('Launch option "mapSettings.network" must be an object.');
+      }
+      assertAllowedLaunchKeys(mapSettings.network, ['showNodes', 'showLinks'], 'mapSettings.network');
+      normalized.network = {};
+      ['showNodes', 'showLinks'].forEach(function (fieldName) {
+        if (typeof mapSettings.network[fieldName] !== 'undefined') {
+          normalized.network[fieldName] = requireLaunchBoolean(
+            mapSettings.network[fieldName],
+            'mapSettings.network.' + fieldName
+          );
+        }
+      });
+    }
+    if (typeof mapSettings.nodes !== 'undefined') {
+      if (!isPlainObject(mapSettings.nodes)) {
+        throw new Error('Launch option "mapSettings.nodes" must be an object.');
+      }
+      assertAllowedLaunchKeys(
+        mapSettings.nodes,
+        ['collapse', 'autoExpandSelected', 'transparency', 'jitter', 'tooltipField', 'size'],
+        'mapSettings.nodes'
+      );
+      normalized.nodes = {};
+      ['collapse', 'autoExpandSelected'].forEach(function (fieldName) {
+        if (typeof mapSettings.nodes[fieldName] !== 'undefined') {
+          normalized.nodes[fieldName] = requireLaunchBoolean(
+            mapSettings.nodes[fieldName],
+            'mapSettings.nodes.' + fieldName
+          );
+        }
+      });
+      if (typeof mapSettings.nodes.transparency !== 'undefined') {
+        normalized.nodes.transparency = requireFiniteNumberInRange(
+          mapSettings.nodes.transparency,
+          'mapSettings.nodes.transparency',
+          0,
+          1
+        );
+      }
+      if (typeof mapSettings.nodes.jitter !== 'undefined') {
+        normalized.nodes.jitter = requireFiniteNumberInRange(mapSettings.nodes.jitter, 'mapSettings.nodes.jitter', -2, 2);
+      }
+      if (typeof mapSettings.nodes.tooltipField !== 'undefined') {
+        normalized.nodes.tooltipField = requireNonEmptyLaunchString(
+          mapSettings.nodes.tooltipField,
+          'mapSettings.nodes.tooltipField'
+        );
+      }
+      if (typeof mapSettings.nodes.size !== 'undefined') {
+        var size = requireFiniteNumberInRange(mapSettings.nodes.size, 'mapSettings.nodes.size', 16, 80);
+        if (!Number.isInteger(size) || size % 2 !== 0) {
+          throw new Error('Launch option "mapSettings.nodes.size" must be an even integer from 16 through 80.');
+        }
+        normalized.nodes.size = size;
+      }
+    }
+    if (typeof mapSettings.links !== 'undefined') {
+      if (!isPlainObject(mapSettings.links)) {
+        throw new Error('Launch option "mapSettings.links" must be an object.');
+      }
+      assertAllowedLaunchKeys(mapSettings.links, ['transparency', 'tooltipField'], 'mapSettings.links');
+      normalized.links = {};
+      if (typeof mapSettings.links.transparency !== 'undefined') {
+        normalized.links.transparency = requireFiniteNumberInRange(
+          mapSettings.links.transparency,
+          'mapSettings.links.transparency',
+          0,
+          1
+        );
+      }
+      if (typeof mapSettings.links.tooltipField !== 'undefined') {
+        normalized.links.tooltipField = requireNonEmptyLaunchString(
+          mapSettings.links.tooltipField,
+          'mapSettings.links.tooltipField'
+        );
+      }
+    }
+
+    return normalized;
+  }
+
   function normalizeVariableColorScale(value, fieldName) {
     if (!isPlainObject(value)) {
       throw new Error('Launch option "' + fieldName + '" must be an object.');
@@ -696,6 +885,10 @@
 
     if (typeof launch.globalSettings !== 'undefined') {
       normalized.globalSettings = normalizeLaunchGlobalSettings(launch.globalSettings);
+    }
+
+    if (typeof launch.mapSettings !== 'undefined') {
+      normalized.mapSettings = normalizeLaunchMapSettings(launch.mapSettings);
     }
 
     return Object.keys(normalized).length ? normalized : undefined;
