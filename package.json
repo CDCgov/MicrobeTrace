@@ -218,12 +218,14 @@
     "@babel/core": "7.29.6",
     "@hono/node-server": "2.0.10",
     "@typescript-eslint/typescript-estree": {
-      "minimatch": "11.0.4"
+      "minimatch": "11.0.10"
     },
     "body-parser": "1.20.9",
+    "cross-spawn": "7.1.0",
     "d3-color": "3.1.0",
     "engine.io": {
-      "ws": "8.21.0"
+      ".": "6.6.13",
+      "ws": "8.23.1"
     },
     "esbuild": "0.28.1",
     "follow-redirects": "1.16.2",
@@ -234,10 +236,16 @@
     "qs": "6.17.1",
     "source-map-js": "1.2.2",
     "socket.io-adapter": {
-      "ws": "8.21.0"
+      ".": "2.5.9",
+      "ws": "8.23.1"
     },
+    "terser": "5.51.4",
     "uuid": "11.1.1",
-    "vite": "8.3.3"
+    "vite": "8.3.3",
+    "webpack-bundle-analyzer": {
+      "ws": "7.5.14"
+    },
+    "ws": "8.23.1"
   },
   "allowScripts": {
     "esbuild@0.28.1": true
