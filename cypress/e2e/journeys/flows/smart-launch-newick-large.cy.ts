@@ -115,8 +115,13 @@ describe('Smart Launch Newick analysis above the pair limit', () => {
     openGlobalFilteringTab();
     cy.get('[data-testid="threshold-stability-toggle"]').click({ force: true });
     cy.get('[data-testid="threshold-score-recommendation"]')
-      .should('contain.text', 'recommended 10-link All-links display limit')
-      .find('[data-testid="threshold-score-apply"]')
+      .should('contain.text', 'Highest composite score within the 10-link browser limit')
+      .find('[data-testid="threshold-score-preview"]')
+      .should(($button) => {
+        expect(Number($button.attr('data-threshold'))).to.eq(selected);
+      })
+      .click({ force: true });
+    cy.get('[data-testid="threshold-preview-apply"]')
       .should(($button) => {
         expect(Number($button.attr('data-threshold'))).to.eq(selected);
       });

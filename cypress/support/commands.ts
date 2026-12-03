@@ -236,7 +236,9 @@ Cypress.Commands.add('enableTimelineMode', (variableLabel = 'Date of symptom ons
   cy.contains('.nav-link:visible', 'Timeline').click({ force: true });
   cy.get('#timeline-config').should('exist');
 
-  closeVisibleSelectOverlays();
+  cy.contains('.p-dialog-title:visible', 'Global Settings', { timeout: 15000 })
+    .closest('.p-dialog')
+    .should('be.visible');
   cy.get('.p-dialog:visible #node-timeline-variable').click({ force: true });
   cy.get(visibleSelectOverlay, { timeout: 15000 })
     .last()
