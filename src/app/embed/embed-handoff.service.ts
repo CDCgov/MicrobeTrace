@@ -10,6 +10,9 @@ import {
     EMBED_HANDOFF_ALLOWED_NETWORK_DISTANCE_SOURCES,
     EMBED_HANDOFF_ALLOWED_NODE_SHAPES,
     EMBED_HANDOFF_ALLOWED_TN93_DISTANCE_DISPLAY_FORMATS,
+    EMBED_HANDOFF_ALLOWED_MAP_ADMIN_LAYER_MODES,
+    EMBED_HANDOFF_ALLOWED_MAP_BACKGROUND_TYPES,
+    EMBED_HANDOFF_ALLOWED_MAP_LOCATION_TYPES,
     ConsumeEmbedHandoffResult,
     EMBED_HANDOFF_ALLOWED_KINDS,
     EMBED_HANDOFF_MAX_FILE_BYTES,
@@ -23,6 +26,9 @@ import {
     EmbedFileOptionsV1,
     EmbedFileV1,
     EmbedLaunchOptionsV1,
+    EmbedMapBackgroundV1,
+    EmbedMapLocationV1,
+    EmbedMapSettingsV1,
     EmbedVariableColorScaleV1,
     EmbedPayloadMetadataV1,
     ImportedEmbedFile,
@@ -48,6 +54,9 @@ const ALLOWED_NETWORK_DISTANCE_SOURCES = new Set<string>(EMBED_HANDOFF_ALLOWED_N
 const ALLOWED_AMBIGUITY_STRATEGIES = new Set<string>(EMBED_HANDOFF_ALLOWED_AMBIGUITY_STRATEGIES);
 const ALLOWED_NODE_SHAPES = new Set<string>(EMBED_HANDOFF_ALLOWED_NODE_SHAPES);
 const ALLOWED_TN93_DISTANCE_DISPLAY_FORMATS = new Set<string>(EMBED_HANDOFF_ALLOWED_TN93_DISTANCE_DISPLAY_FORMATS);
+const ALLOWED_MAP_LOCATION_TYPES = new Set<string>(EMBED_HANDOFF_ALLOWED_MAP_LOCATION_TYPES);
+const ALLOWED_MAP_BACKGROUND_TYPES = new Set<string>(EMBED_HANDOFF_ALLOWED_MAP_BACKGROUND_TYPES);
+const ALLOWED_MAP_ADMIN_LAYER_MODES = new Set<string>(EMBED_HANDOFF_ALLOWED_MAP_ADMIN_LAYER_MODES);
 const BASE_NODE_FIELDS = ['index', '_id', 'selected', 'cluster', 'visible', 'degree', 'origin'];
 const BASE_LINK_FIELDS = ['index', 'source', 'target', 'distance', 'visible', 'cluster', 'origin', 'nn', 'directed'];
 const HEX_COLOR_PATTERN = /^#[0-9a-f]{6}$/i;
@@ -381,7 +390,173 @@ export class EmbedHandoffService {
             normalized.globalSettings = this.normalizeLaunchGlobalSettings(launch.globalSettings);
         }
 
+        if (typeof launch.mapSettings !== 'undefined') {
+            normalized.mapSettings = this.normalizeLaunchMapSettings(launch.mapSettings);
+        }
+
         return Object.keys(normalized).length ? normalized : undefined;
+    }
+
+    private normalizeLaunchMapSettings(mapSettings: unknown): EmbedMapSettingsV1 {
+        if (!this.isPlainObject(mapSettings)) {
+            throw new Error('Launch option "mapSettings" must be an object.');
+        }
+
+        this.assertAllowedLaunchKeys(mapSettings, ['location', 'background', 'network', 'nodes', 'links'], 'mapSettings');
+        const normalized: EmbedMapSettingsV1 = {};
+
+        if (typeof mapSettings.location !== 'undefined') {
+            normalized.location = this.normalizeMapLocation(mapSettings.location);
+        }
+        if (typeof mapSettings.background !== 'undefined') {
+            normalized.background = this.normalizeMapBackground(mapSettings.background);
+        }
+        if (typeof mapSettings.network !== 'undefined') {
+            if (!this.isPlainObject(mapSettings.network)) {
+                throw new Error('Launch option "mapSettings.network" must be an object.');
+            }
+            this.assertAllowedLaunchKeys(mapSettings.network, ['showNodes', 'showLinks'], 'mapSettings.network');
+            normalized.network = {};
+            (['showNodes', 'showLinks'] as const).forEach(fieldName => {
+                if (typeof mapSettings.network[fieldName] !== 'undefined') {
+                    normalized.network[fieldName] = this.requireLaunchBoolean(
+                        mapSettings.network[fieldName],
+                        `mapSettings.network.${fieldName}`
+                    );
+                }
+            });
+        }
+        if (typeof mapSettings.nodes !== 'undefined') {
+            if (!this.isPlainObject(mapSettings.nodes)) {
+                throw new Error('Launch option "mapSettings.nodes" must be an object.');
+            }
+            this.assertAllowedLaunchKeys(
+                mapSettings.nodes,
+                ['collapse', 'autoExpandSelected', 'transparency', 'jitter', 'tooltipField', 'size'],
+                'mapSettings.nodes'
+            );
+            normalized.nodes = {};
+            (['collapse', 'autoExpandSelected'] as const).forEach(fieldName => {
+                if (typeof mapSettings.nodes[fieldName] !== 'undefined') {
+                    normalized.nodes[fieldName] = this.requireLaunchBoolean(
+                        mapSettings.nodes[fieldName],
+                        `mapSettings.nodes.${fieldName}`
+                    );
+                }
+            });
+            if (typeof mapSettings.nodes.transparency !== 'undefined') {
+                normalized.nodes.transparency = this.requireFiniteNumberInRange(
+                    mapSettings.nodes.transparency,
+                    'mapSettings.nodes.transparency',
+                    0,
+                    1
+                );
+            }
+            if (typeof mapSettings.nodes.jitter !== 'undefined') {
+                normalized.nodes.jitter = this.requireFiniteNumberInRange(
+                    mapSettings.nodes.jitter,
+                    'mapSettings.nodes.jitter',
+                    -2,
+                    2
+                );
+            }
+            if (typeof mapSettings.nodes.tooltipField !== 'undefined') {
+                normalized.nodes.tooltipField = this.requireNonEmptyLaunchString(
+                    mapSettings.nodes.tooltipField,
+                    'mapSettings.nodes.tooltipField'
+                );
+            }
+            if (typeof mapSettings.nodes.size !== 'undefined') {
+                const size = this.requireFiniteNumberInRange(mapSettings.nodes.size, 'mapSettings.nodes.size', 16, 80);
+                if (!Number.isInteger(size) || size % 2 !== 0) {
+                    throw new Error('Launch option "mapSettings.nodes.size" must be an even integer from 16 through 80.');
+                }
+                normalized.nodes.size = size;
+            }
+        }
+        if (typeof mapSettings.links !== 'undefined') {
+            if (!this.isPlainObject(mapSettings.links)) {
+                throw new Error('Launch option "mapSettings.links" must be an object.');
+            }
+            this.assertAllowedLaunchKeys(mapSettings.links, ['transparency', 'tooltipField'], 'mapSettings.links');
+            normalized.links = {};
+            if (typeof mapSettings.links.transparency !== 'undefined') {
+                normalized.links.transparency = this.requireFiniteNumberInRange(
+                    mapSettings.links.transparency,
+                    'mapSettings.links.transparency',
+                    0,
+                    1
+                );
+            }
+            if (typeof mapSettings.links.tooltipField !== 'undefined') {
+                normalized.links.tooltipField = this.requireNonEmptyLaunchString(
+                    mapSettings.links.tooltipField,
+                    'mapSettings.links.tooltipField'
+                );
+            }
+        }
+
+        return normalized;
+    }
+
+    private normalizeMapLocation(value: unknown): EmbedMapLocationV1 {
+        if (!this.isPlainObject(value)) {
+            throw new Error('Launch option "mapSettings.location" must be an object.');
+        }
+
+        const type = this.requireAllowedLaunchString(value.type, ALLOWED_MAP_LOCATION_TYPES, 'mapSettings.location.type');
+        switch (type) {
+            case 'none':
+                this.assertAllowedLaunchKeys(value, ['type'], 'mapSettings.location');
+                return { type };
+            case 'coordinates':
+                this.assertAllowedLaunchKeys(value, ['type', 'latitudeField', 'longitudeField'], 'mapSettings.location');
+                return {
+                    type,
+                    latitudeField: this.requireNonEmptyLaunchString(value.latitudeField, 'mapSettings.location.latitudeField'),
+                    longitudeField: this.requireNonEmptyLaunchString(value.longitudeField, 'mapSettings.location.longitudeField'),
+                };
+            case 'census-tract':
+            case 'postal-code':
+            case 'state':
+            case 'country':
+                this.assertAllowedLaunchKeys(value, ['type', 'field'], 'mapSettings.location');
+                return { type, field: this.requireNonEmptyLaunchString(value.field, 'mapSettings.location.field') };
+            case 'county':
+                this.assertAllowedLaunchKeys(value, ['type', 'countyField', 'stateField'], 'mapSettings.location');
+                return {
+                    type,
+                    countyField: this.requireNonEmptyLaunchString(value.countyField, 'mapSettings.location.countyField'),
+                    stateField: this.requireNonEmptyLaunchString(value.stateField, 'mapSettings.location.stateField'),
+                };
+            default:
+                throw new Error('Launch option "mapSettings.location.type" used an unsupported value.');
+        }
+    }
+
+    private normalizeMapBackground(value: unknown): EmbedMapBackgroundV1 {
+        if (!this.isPlainObject(value)) {
+            throw new Error('Launch option "mapSettings.background" must be an object.');
+        }
+
+        const type = this.requireAllowedLaunchString(value.type, ALLOWED_MAP_BACKGROUND_TYPES, 'mapSettings.background.type');
+        if (type !== 'offline') {
+            this.assertAllowedLaunchKeys(value, ['type'], 'mapSettings.background');
+            return { type: type as 'vector' | 'satellite' | 'none' };
+        }
+
+        this.assertAllowedLaunchKeys(value, ['type', 'countries', 'states', 'counties'], 'mapSettings.background');
+        const normalized: Extract<EmbedMapBackgroundV1, { type: 'offline' }> = { type };
+        (['countries', 'states', 'counties'] as const).forEach(fieldName => {
+            if (typeof value[fieldName] !== 'undefined') {
+                normalized[fieldName] = this.requireAllowedLaunchString(
+                    value[fieldName],
+                    ALLOWED_MAP_ADMIN_LAYER_MODES,
+                    `mapSettings.background.${fieldName}`
+                ) as Extract<EmbedMapBackgroundV1, { type: 'offline' }>[typeof fieldName];
+            }
+        });
+        return normalized;
     }
 
     private normalizeLaunchGlobalSettings(globalSettings: unknown): NonNullable<EmbedLaunchOptionsV1['globalSettings']> {
@@ -532,26 +707,86 @@ export class EmbedHandoffService {
         return numericValue;
     }
 
+    private requireFiniteNumberInRange(value: unknown, fieldName: string, minimum: number, maximum: number): number {
+        const numericValue = Number(value);
+
+        if (!Number.isFinite(numericValue) || numericValue < minimum || numericValue > maximum) {
+            throw new Error(`Launch option "${fieldName}" must be a finite number from ${minimum} through ${maximum}.`);
+        }
+
+        return numericValue;
+    }
+
+    private requireLaunchBoolean(value: unknown, fieldName: string): boolean {
+        if (typeof value !== 'boolean') {
+            throw new Error(`Launch option "${fieldName}" must be a boolean.`);
+        }
+        return value;
+    }
+
+    private requireNonEmptyLaunchString(value: unknown, fieldName: string): string {
+        if (typeof value !== 'string' || !value.trim()) {
+            throw new Error(`Launch option "${fieldName}" must be a non-empty string.`);
+        }
+        return value.trim();
+    }
+
+    private assertAllowedLaunchKeys(value: Record<string, unknown>, allowedKeys: string[], fieldName: string): void {
+        const allowed = new Set(allowedKeys);
+        const unknownKey = Object.keys(value).find(key => !allowed.has(key));
+        if (unknownKey) {
+            throw new Error(`Launch option "${fieldName}.${unknownKey}" is not supported.`);
+        }
+    }
+
     private validateLaunchFieldSettings(launch: EmbedLaunchOptionsV1 | undefined, files: ImportedEmbedFile[]): void {
         const globalSettings = launch?.globalSettings;
+        const mapSettings = launch?.mapSettings;
 
-        if (!globalSettings) {
+        if (!globalSettings && !mapSettings) {
             return;
         }
 
         const nodeFields = this.collectAvailableFields(files, 'node', BASE_NODE_FIELDS);
         const linkFields = this.collectAvailableFields(files, 'link', BASE_LINK_FIELDS);
 
-        this.requireAvailableLaunchField(globalSettings.nodeColorBy, nodeFields, 'nodeColorBy');
-        this.requireAvailableLaunchField(globalSettings.nodeShapeBy, nodeFields, 'nodeShapeBy');
-        this.requireAvailableLaunchField(globalSettings.linkColorBy, linkFields, 'linkColorBy');
+        if (globalSettings) {
+            this.requireAvailableLaunchField(globalSettings.nodeColorBy, nodeFields, 'nodeColorBy', 'Launch global setting');
+            this.requireAvailableLaunchField(globalSettings.nodeShapeBy, nodeFields, 'nodeShapeBy', 'Launch global setting');
+            this.requireAvailableLaunchField(globalSettings.linkColorBy, linkFields, 'linkColorBy', 'Launch global setting');
 
-        if (globalSettings.nodeColorScale && (!globalSettings.nodeColorBy || globalSettings.nodeColorBy === 'None')) {
-            throw new Error('Launch global setting "nodeColorScale" requires "nodeColorBy".');
+            if (globalSettings.nodeColorScale && (!globalSettings.nodeColorBy || globalSettings.nodeColorBy === 'None')) {
+                throw new Error('Launch global setting "nodeColorScale" requires "nodeColorBy".');
+            }
+            if (globalSettings.linkColorScale && (!globalSettings.linkColorBy || globalSettings.linkColorBy === 'None')) {
+                throw new Error('Launch global setting "linkColorScale" requires "linkColorBy".');
+            }
         }
-        if (globalSettings.linkColorScale && (!globalSettings.linkColorBy || globalSettings.linkColorBy === 'None')) {
-            throw new Error('Launch global setting "linkColorScale" requires "linkColorBy".');
+
+        const location = mapSettings?.location;
+        if (location) {
+            switch (location.type) {
+                case 'coordinates':
+                    this.requireAvailableLaunchField(location.latitudeField, nodeFields, 'location.latitudeField', 'Launch map setting');
+                    this.requireAvailableLaunchField(location.longitudeField, nodeFields, 'location.longitudeField', 'Launch map setting');
+                    break;
+                case 'county':
+                    this.requireAvailableLaunchField(location.countyField, nodeFields, 'location.countyField', 'Launch map setting');
+                    this.requireAvailableLaunchField(location.stateField, nodeFields, 'location.stateField', 'Launch map setting');
+                    break;
+                case 'census-tract':
+                case 'postal-code':
+                case 'state':
+                case 'country':
+                    this.requireAvailableLaunchField(location.field, nodeFields, 'location.field', 'Launch map setting');
+                    break;
+                case 'none':
+                    break;
+            }
         }
+
+        this.requireAvailableLaunchField(mapSettings?.nodes?.tooltipField, nodeFields, 'nodes.tooltipField', 'Launch map setting');
+        this.requireAvailableLaunchField(mapSettings?.links?.tooltipField, linkFields, 'links.tooltipField', 'Launch map setting');
     }
 
     private collectAvailableFields(files: ImportedEmbedFile[], format: EmbedFileKind, defaults: string[]): Set<string> {
@@ -566,13 +801,18 @@ export class EmbedHandoffService {
         return fields;
     }
 
-    private requireAvailableLaunchField(field: string | undefined, availableFields: Set<string>, fieldName: string): void {
+    private requireAvailableLaunchField(
+        field: string | undefined,
+        availableFields: Set<string>,
+        fieldName: string,
+        settingType: string
+    ): void {
         if (!field || field === 'None') {
             return;
         }
 
         if (!availableFields.has(field)) {
-            throw new Error(`Launch global setting "${fieldName}" requested missing field "${field}".`);
+            throw new Error(`${settingType} "${fieldName}" requested missing field "${field}".`);
         }
     }
 

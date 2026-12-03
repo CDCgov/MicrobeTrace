@@ -17,6 +17,7 @@ import { Subject, Subscription, takeUntil } from 'rxjs';
 import { CommonStoreService } from '@app/contactTraceCommonServices/common-store.services';
 import { EmbedHandoffService } from '@app/embed/embed-handoff.service';
 import { EmbedLaunchOptionsV1, EmbedVariableColorScaleV1, ImportedEmbedFile } from '@app/embed/embed-handoff.types';
+import { applyEmbedMapSettingsToWidgets } from '@app/embed/embed-map-launch-settings';
 import {
   extractGeoJSONFeatureLocations,
   GEOJSON_FEATURE_ID_FIELD,
@@ -1507,6 +1508,11 @@ export class FilesComponent extends BaseComponentDirective implements OnInit, On
       this.pendingEmbedLaunchOptions = null;
     }
     this.applyEmbedLaunchOptions(pending.launch, pending.metadataDatasetName);
+
+    if (finalize && pending.launch?.mapSettings) {
+      applyEmbedMapSettingsToWidgets(this.commonService.session.style.widgets, pending.launch.mapSettings);
+      this.commonService.visuals?.gisMap?.applyStyleFileSettings?.();
+    }
   }
 
   private applyPatristicDistanceDefaults(maxDistance: number): number {
@@ -3025,8 +3031,6 @@ export class FilesComponent extends BaseComponentDirective implements OnInit, On
 
     this.applyGeoJSONLocationFiles();
 
-    this.applyPendingEmbedLaunchOptions(true);
-
     this.flushNetworkImportWarnings();
 
     let nodes = this.commonService.session.data.nodes;
@@ -3034,6 +3038,7 @@ export class FilesComponent extends BaseComponentDirective implements OnInit, On
       console.log(nodes);
     }
     this.commonService.session.data.nodeFilteredValues = nodes;
+    this.applyPendingEmbedLaunchOptions(true);
     this.commonService.refreshUncertaintyMissingnessLayer();
     //Add links for nodes with no edges
     // TODO: This was here before but not sure why we needed this

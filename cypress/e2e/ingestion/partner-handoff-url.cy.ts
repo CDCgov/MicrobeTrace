@@ -28,6 +28,111 @@ describe('partner handoff URL handling', () => {
     });
   });
 
+  it('opens Map with handed-off coordinate fields and renders the points immediately', () => {
+    const handoffId = 'cypress-map-launch-options-handoff';
+
+    visitAndSeedHandoff(handoffId, {
+      files: [
+        {
+          name: 'mapped-nodes.csv',
+          kind: 'node',
+          mimeType: 'text/csv',
+          contents: [
+            'id,seq,group,Latitude,Longitude',
+            'A,ACTG,alpha,33.7490,-84.3880',
+            'B,ACTA,beta,34.0522,-84.3915',
+          ].join('\n') + '\n',
+        },
+        {
+          name: 'mapped-links.csv',
+          kind: 'link',
+          mimeType: 'text/csv',
+          contents: 'source,target,distance\nA,B,0.02\n',
+        },
+      ],
+      launchOverrides: {
+        defaultView: 'Map',
+        globalSettings: {
+          clusterMinimumSize: 1,
+        },
+        mapSettings: {
+          location: {
+            type: 'coordinates',
+            latitudeField: 'Latitude',
+            longitudeField: 'Longitude',
+          },
+          background: { type: 'none' },
+          network: { showNodes: true, showLinks: false },
+          nodes: {
+            collapse: false,
+            autoExpandSelected: false,
+            transparency: 0.25,
+            jitter: -2,
+            tooltipField: 'group',
+            size: 32,
+          },
+          links: {
+            transparency: 0.5,
+            tooltipField: 'distance',
+          },
+        },
+      },
+    });
+    cy.visit(`/#handoff=${handoffId}`);
+
+    cy.window({ timeout: 120000 })
+      .its('commonService.session.network.isFullyLoaded')
+      .should('equal', true);
+
+    cy.window({ timeout: 120000 }).should((win) => {
+      const commonService = (win as any).commonService;
+      const widgets = commonService.session.style.widgets;
+      const map = commonService.visuals.gisMap;
+
+      expect(commonService.activeTab).to.equal('Map');
+      expect(widgets['default-view']).to.equal('Map');
+      expect(widgets['map-field-lat']).to.equal('Latitude');
+      expect(widgets['map-field-lon']).to.equal('Longitude');
+      expect(widgets['map-field-tract']).to.equal('None');
+      expect(widgets['map-field-zipcode']).to.equal('None');
+      expect(widgets['map-field-county']).to.equal('None');
+      expect(widgets['map-field-state']).to.equal('None');
+      expect(widgets['map-field-country']).to.equal('None');
+      expect(widgets['map-basemap-show']).to.equal(false);
+      expect(widgets['map-satellite-show']).to.equal(false);
+      expect(widgets['map-node-show']).to.equal(true);
+      expect(widgets['map-link-show']).to.equal(false);
+      expect(widgets['map-collapsing-on']).to.equal(false);
+      expect(widgets['map-auto-expand-selected']).to.equal(false);
+      expect(widgets['map-node-transparency']).to.equal(0.25);
+      expect(widgets['map-node-jitter']).to.equal(-2);
+      expect(widgets['map-node-tooltip-variable']).to.equal('group');
+      expect(widgets['map-node-size']).to.equal(32);
+      expect(widgets['map-link-transparency']).to.equal(0.5);
+      expect(widgets['map-link-tooltip-variable']).to.equal('distance');
+
+      expect(map, 'Map component').to.exist;
+      const mapState = JSON.stringify({
+        initialSettingsLoaded: map.initialSettingsLoaded,
+        initialSettingsLoadScheduled: map.initialSettingsLoadScheduled,
+        applyingSettings: map.applyingSettings,
+        selectedLatitude: map.SelectedLatitude,
+        selectedLongitude: map.SelectedLongitude,
+        mapNodes: map.nodes?.length,
+        filteredNodes: commonService.session.data.nodeFilteredValues?.length,
+        hasLeafletMap: Boolean(map.lmap),
+        markerLayers: map.layers.nodes().getLayers().length,
+      });
+      expect(commonService.session.data.nodes.map((node) => [node._lat, node._lon]), mapState).to.deep.equal([
+        [33.749, -84.388],
+        [34.0522, -84.3915],
+      ]);
+      expect(map.layers.nodes().getLayers()).to.have.length(2);
+    });
+
+    cy.location('href').should('not.contain', `handoff=${handoffId}`);
+  });
+
   it('preserves Auspice launch defaults through rendering', () => {
     const handoffId = 'cypress-auspice-launch-handoff';
 

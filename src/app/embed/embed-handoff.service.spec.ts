@@ -147,13 +147,42 @@ describe('EmbedHandoffService', () => {
                     backgroundColor: '#abcdef',
                     tn93DistanceDisplayFormat: 'PERCENTAGE',
                 },
+                mapSettings: {
+                    location: {
+                        type: 'coordinates',
+                        latitudeField: ' Latitude ',
+                        longitudeField: 'Longitude',
+                    },
+                    background: {
+                        type: 'offline',
+                        countries: 'labels-and-borders',
+                        states: 'borders-only',
+                        counties: 'hidden',
+                    },
+                    network: {
+                        showNodes: true,
+                        showLinks: false,
+                    },
+                    nodes: {
+                        collapse: false,
+                        autoExpandSelected: true,
+                        transparency: '0.25',
+                        jitter: '-1',
+                        tooltipField: ' group ',
+                        size: '32',
+                    },
+                    links: {
+                        transparency: '0.5',
+                        tooltipField: 'distance',
+                    },
+                },
             },
             files: [
                 {
                     name: 'nodes.csv',
                     kind: 'node',
                     mimeType: 'text/csv',
-                    contents: 'id,seq,group\nA,ACTG,alpha\n',
+                    contents: 'id,seq,group,Latitude,Longitude\nA,ACTG,alpha,33.75,-84.39\n',
                 },
                 {
                     name: 'links.csv',
@@ -191,6 +220,35 @@ describe('EmbedHandoffService', () => {
                 clusterMinimumSize: 3,
                 backgroundColor: '#abcdef',
                 tn93DistanceDisplayFormat: 'percentage',
+            },
+            mapSettings: {
+                location: {
+                    type: 'coordinates',
+                    latitudeField: 'Latitude',
+                    longitudeField: 'Longitude',
+                },
+                background: {
+                    type: 'offline',
+                    countries: 'labels-and-borders',
+                    states: 'borders-only',
+                    counties: 'hidden',
+                },
+                network: {
+                    showNodes: true,
+                    showLinks: false,
+                },
+                nodes: {
+                    collapse: false,
+                    autoExpandSelected: true,
+                    transparency: 0.25,
+                    jitter: -1,
+                    tooltipField: 'group',
+                    size: 32,
+                },
+                links: {
+                    transparency: 0.5,
+                    tooltipField: 'distance',
+                },
             },
         });
         expect(result.handoff.metadata?.datasetName).toBe('Legacy dataset name');
@@ -239,6 +297,95 @@ describe('EmbedHandoffService', () => {
         }
 
         expect(result.message).toContain('networkDistanceSource');
+    });
+
+    it('rejects unknown and invalid map launch settings', async () => {
+        seedValidHandoff({
+            launch: {
+                mapSettings: {
+                    nodes: {
+                        nodeSize: 24,
+                    },
+                },
+            },
+        });
+
+        const result = await service.consumePendingHandoffFromUrl();
+
+        expect(result.status).toBe('error');
+        if (result.status === 'error') {
+            expect(result.message).toContain('mapSettings.nodes.nodeSize');
+        }
+    });
+
+    it('rejects map launch settings that reference missing imported fields', async () => {
+        seedValidHandoff({
+            launch: {
+                mapSettings: {
+                    location: {
+                        type: 'coordinates',
+                        latitudeField: 'missing_latitude',
+                        longitudeField: 'missing_longitude',
+                    },
+                },
+            },
+        });
+
+        const result = await service.consumePendingHandoffFromUrl();
+
+        expect(result.status).toBe('error');
+        if (result.status === 'error') {
+            expect(result.message).toContain('missing_latitude');
+        }
+    });
+
+    [
+        { type: 'none' },
+        { type: 'coordinates', latitudeField: 'latitude', longitudeField: 'longitude' },
+        { type: 'census-tract', field: 'tract' },
+        { type: 'postal-code', field: 'postal' },
+        { type: 'county', countyField: 'county', stateField: 'state' },
+        { type: 'state', field: 'state' },
+        { type: 'country', field: 'country' },
+    ].forEach(location => {
+        it(`accepts the ${location.type} map location strategy`, async () => {
+            seedValidHandoff({
+                launch: { mapSettings: { location } },
+                files: [{
+                    name: 'nodes.csv',
+                    kind: 'node',
+                    mimeType: 'text/csv',
+                    contents: 'id,latitude,longitude,tract,postal,county,state,country\nA,33.75,-84.39,1,30303,Fulton,GA,US\n',
+                }],
+            });
+
+            const result = await service.consumePendingHandoffFromUrl();
+
+            expect(result.status).toBe('success');
+            if (result.status === 'success') {
+                expect(result.handoff.launch?.mapSettings?.location).toEqual(location as any);
+            }
+        });
+    });
+
+    [
+        { mapSettings: { network: { showNodes: 'yes' } }, message: 'showNodes' },
+        { mapSettings: { nodes: { transparency: 1.1 } }, message: 'transparency' },
+        { mapSettings: { nodes: { jitter: -3 } }, message: 'jitter' },
+        { mapSettings: { nodes: { size: 25 } }, message: 'even integer' },
+        { mapSettings: { background: { type: 'terrain' } }, message: 'background.type' },
+        { mapSettings: { location: { type: 'county', countyField: 'county' } }, message: 'stateField' },
+    ].forEach(({ mapSettings, message }) => {
+        it(`rejects malformed map setting ${message}`, async () => {
+            seedValidHandoff({ launch: { mapSettings } });
+
+            const result = await service.consumePendingHandoffFromUrl();
+
+            expect(result.status).toBe('error');
+            if (result.status === 'error') {
+                expect(result.message).toContain(message);
+            }
+        });
     });
 
     it('rejects launch field settings that are not present in imported fields', async () => {

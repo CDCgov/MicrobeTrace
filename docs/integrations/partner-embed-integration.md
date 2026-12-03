@@ -226,6 +226,27 @@ Optional fields:
     clusterMinimumSize: 3,
     backgroundColor: '#ffffff',
     tn93DistanceDisplayFormat: 'decimal'
+  },
+  mapSettings: {
+    location: {
+      type: 'coordinates',
+      latitudeField: 'Latitude',
+      longitudeField: 'Longitude'
+    },
+    background: { type: 'vector' },
+    network: { showNodes: true, showLinks: true },
+    nodes: {
+      collapse: true,
+      autoExpandSelected: true,
+      transparency: 0,
+      jitter: -2,
+      tooltipField: '_id',
+      size: 24
+    },
+    links: {
+      transparency: 0,
+      tooltipField: 'None'
+    }
   }
 }
 ```
@@ -253,6 +274,91 @@ Supported launch settings:
 | `launch.globalSettings.clusterMinimumSize` | non-negative number | Sets the minimum visible cluster size. |
 | `launch.globalSettings.backgroundColor` | 6-digit hex color, for example `#ffffff` | Sets the initial visualization background. |
 | `launch.globalSettings.tn93DistanceDisplayFormat` | `decimal` or `percentage` | Controls TN93 distance display formatting. |
+| `launch.mapSettings` | curated Map configuration described below | Prepopulates Map controls and applies them when Map loads. It does not select Map as the initial view. |
+
+#### Map launch settings
+
+Use `launch.mapSettings` to configure Map without sending internal MicrobeTrace widget names. Every section is optional. To open the configured map immediately, also set `launch.defaultView: 'Map'`; `mapSettings` by itself does not change the initial view.
+
+This coordinate example causes the imported points to display as soon as Map opens:
+
+```js
+MicrobeTraceEmbed.open({
+  partnerId: 'your-partner-id',
+  files: [{
+    name: 'nodes.csv',
+    kind: 'node',
+    mimeType: 'text/csv',
+    contents: 'id,Latitude,Longitude\ncase-1,40.4168,-3.7038\ncase-2,41.3874,2.1686\n'
+  }],
+  launch: {
+    datasetName: 'Mapped cases',
+    defaultView: 'Map',
+    mapSettings: {
+      location: {
+        type: 'coordinates',
+        latitudeField: 'Latitude',
+        longitudeField: 'Longitude'
+      },
+      background: { type: 'vector' },
+      network: { showNodes: true, showLinks: true },
+      nodes: {
+        collapse: true,
+        autoExpandSelected: true,
+        transparency: 0,
+        jitter: -2,
+        tooltipField: '_id',
+        size: 24
+      },
+      links: { transparency: 0, tooltipField: 'None' }
+    }
+  }
+});
+```
+
+Choose exactly one location strategy:
+
+| Location object | Effect |
+| --- | --- |
+| `{ type: 'none' }` | Clears all Map location field selections. |
+| `{ type: 'coordinates', latitudeField, longitudeField }` | Uses the two named node columns as coordinates. |
+| `{ type: 'census-tract', field }` | Locates nodes by a census-tract field. |
+| `{ type: 'postal-code', field }` | Locates nodes by a postal-code field. |
+| `{ type: 'county', countyField, stateField }` | Locates nodes by county and state fields. Both fields are required in this version. |
+| `{ type: 'state', field }` | Locates nodes by a state field. |
+| `{ type: 'country', field }` | Locates nodes by a country field. |
+
+MicrobeTrace validates every named location field against the imported node columns. Applying one strategy clears the incompatible location selections, so an old country, state, county, postal-code, or tract choice cannot override supplied coordinates.
+
+Background options are `{ type: 'vector' }`, `{ type: 'satellite' }`, `{ type: 'none' }`, or an offline configuration:
+
+```js
+background: {
+  type: 'offline',
+  countries: 'labels-and-borders',
+  states: 'borders-only',
+  counties: 'hidden'
+}
+```
+
+Each offline administrative layer accepts `labels-and-borders`, `borders-only`, or `hidden`. Omitted offline layers retain the current MicrobeTrace default. Arbitrary map style or tile URLs are not accepted.
+
+The stable Map controls are:
+
+| Setting | Allowed value |
+| --- | --- |
+| `mapSettings.network.showNodes` | boolean |
+| `mapSettings.network.showLinks` | boolean |
+| `mapSettings.nodes.collapse` | boolean |
+| `mapSettings.nodes.autoExpandSelected` | boolean |
+| `mapSettings.nodes.transparency` | finite number from `0` through `1` |
+| `mapSettings.nodes.jitter` | finite number from `-2` through `2` |
+| `mapSettings.nodes.tooltipField` | imported node field, `_id`, or `None` |
+| `mapSettings.nodes.size` | even integer from `16` through `80` |
+| `mapSettings.links.transparency` | finite number from `0` through `1` |
+| `mapSettings.links.tooltipField` | imported link field or `None` |
+
+Map option names are validated strictly. Unknown or misspelled keys fail the handoff so a deployment that does not support an option cannot report a false success. Self-hosted installations support only the options implemented in the release they built. Custom GeoJSON/floorplan uploads, manual editing, export controls, arbitrary remote basemaps, and a fixed initial viewport are not part of this launch contract.
 
 If `distanceMetric` is supplied without `linkThreshold`, MicrobeTrace applies the metric's normal default threshold (`snps`: `16`, `tn93`: `0.015`). Field-based settings are validated after MicrobeTrace normalizes the imported files. If a requested node or link field is missing, the handoff fails instead of silently launching with a different setting.
 

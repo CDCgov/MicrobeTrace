@@ -150,6 +150,9 @@ test('SDK forwards documented launch options to the receiver', () => {
       networkDistanceSource: 'links',
       distanceMetric: 'tn93',
       linkThreshold: 0.02,
+      mapSettings: {
+        location: { type: 'coordinates', latitudeField: 'latitude', longitudeField: 'longitude' },
+      },
     },
   });
 
@@ -169,6 +172,9 @@ test('SDK forwards documented launch options to the receiver', () => {
     networkDistanceSource: 'links',
     distanceMetric: 'tn93',
     linkThreshold: 0.02,
+    mapSettings: {
+      location: { type: 'coordinates', latitudeField: 'latitude', longitudeField: 'longitude' },
+    },
   });
   assert.equal(context.__popupMessages[0].origin, 'https://microbetrace.cdc.gov');
 });
@@ -250,6 +256,35 @@ test('receiver stores normalized launch options and includes them in the receipt
           clusterMinimumSize: '3',
           backgroundColor: '#abcdef',
           tn93DistanceDisplayFormat: 'PERCENTAGE'
+        },
+        mapSettings: {
+          location: {
+            type: 'coordinates',
+            latitudeField: ' latitude ',
+            longitudeField: 'longitude'
+          },
+          background: {
+            type: 'offline',
+            countries: 'labels-and-borders',
+            states: 'borders-only',
+            counties: 'hidden'
+          },
+          network: {
+            showNodes: true,
+            showLinks: false
+          },
+          nodes: {
+            collapse: false,
+            autoExpandSelected: true,
+            transparency: '0.25',
+            jitter: '-1',
+            tooltipField: ' group ',
+            size: '32'
+          },
+          links: {
+            transparency: '0.5',
+            tooltipField: 'distance'
+          }
         }
       },
   `);
@@ -290,6 +325,35 @@ test('receiver stores normalized launch options and includes them in the receipt
       backgroundColor: '#abcdef',
       tn93DistanceDisplayFormat: 'percentage',
     },
+    mapSettings: {
+      location: {
+        type: 'coordinates',
+        latitudeField: 'latitude',
+        longitudeField: 'longitude',
+      },
+      background: {
+        type: 'offline',
+        countries: 'labels-and-borders',
+        states: 'borders-only',
+        counties: 'hidden',
+      },
+      network: {
+        showNodes: true,
+        showLinks: false,
+      },
+      nodes: {
+        collapse: false,
+        autoExpandSelected: true,
+        transparency: 0.25,
+        jitter: -1,
+        tooltipField: 'group',
+        size: 32,
+      },
+      links: {
+        transparency: 0.5,
+        tooltipField: 'distance',
+      },
+    },
   };
 
   assert.deepEqual(JSON.parse(JSON.stringify(storedRecord.launch)), expectedLaunch);
@@ -326,6 +390,39 @@ test('receiver rejects an unsupported network distance source', async () => {
   const errorMessage = context.__openerMessages.find((message) => message.message.type === 'MT_HANDOFF_ERROR');
   assert.equal(context.__store.has('handoff:handoff-test-id'), false);
   assert.match(errorMessage.message.message, /networkDistanceSource/);
+});
+
+test('receiver rejects unknown or out-of-range map settings before storage', async () => {
+  const unknownContext = createReceiverContext();
+
+  await waitForReceiverReady(unknownContext);
+  await sendReceiverTransfer(unknownContext, `
+      launch: {
+        mapSettings: {
+          nodes: { nodeSize: 24 }
+        }
+      },
+  `);
+  await settle();
+
+  const unknownError = unknownContext.__openerMessages.find((message) => message.message.type === 'MT_HANDOFF_ERROR');
+  assert.equal(unknownContext.__store.has('handoff:handoff-test-id'), false);
+  assert.match(unknownError.message.message, /mapSettings\.nodes\.nodeSize/);
+
+  const rangeContext = createReceiverContext();
+  await waitForReceiverReady(rangeContext);
+  await sendReceiverTransfer(rangeContext, `
+      launch: {
+        mapSettings: {
+          nodes: { transparency: 1.5 }
+        }
+      },
+  `);
+  await settle();
+
+  const rangeError = rangeContext.__openerMessages.find((message) => message.message.type === 'MT_HANDOFF_ERROR');
+  assert.equal(rangeContext.__store.has('handoff:handoff-test-id'), false);
+  assert.match(rangeError.message.message, /mapSettings\.nodes\.transparency/);
 });
 
 test('receiver rejects malformed continuous color scales before storage', async () => {
