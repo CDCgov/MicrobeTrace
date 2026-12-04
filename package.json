@@ -28,17 +28,17 @@
     "e2e": "start-server-and-test start:local-cypress http://127.0.0.1:4210 e2e:journeys:all:local:chrome",
     "e2e:journeys:flows": "npx cypress run --headless --browser electron --spec \"cypress/e2e/ingestion/files-ui.cy.ts,cypress/e2e/journeys/flows/*.cy.ts\"",
     "e2e:journeys:twod-renderers": "npx cypress run --headless --browser electron --spec \"cypress/e2e/journeys/flows/twod-renderer-contract-matrix.cy.ts\"",
-    "e2e:journeys:view-state": "npx cypress run --headless --browser electron --spec \"cypress/e2e/view-state/twod-view.cy.ts,cypress/e2e/view-state/threed-view.cy.ts,cypress/e2e/view-state/crosstab-view.cy.ts,cypress/e2e/view-state/crosstab-export.cy.ts,cypress/e2e/view-state/aggregate-view.cy.ts\"",
+    "e2e:journeys:view-state": "npx cypress run --headless --browser electron --spec \"cypress/e2e/view-state/twod-view.cy.ts,cypress/e2e/view-state/twod-threshold-sensitivity.cy.ts,cypress/e2e/view-state/threed-view.cy.ts,cypress/e2e/view-state/crosstab-view.cy.ts,cypress/e2e/view-state/crosstab-export.cy.ts,cypress/e2e/view-state/aggregate-view.cy.ts\"",
     "e2e:journeys:contracts": "npx cypress run --headless --browser electron --env contractMode=1 --spec \"cypress/e2e/journeys/flows/behavior-contracts.cy.ts,cypress/e2e/journeys/flows/filtering-newick.contract.cy.ts,cypress/e2e/journeys/flows/filtering-oracle.contract.cy.ts,cypress/e2e/journeys/flows/nearest-neighbor-angulartesting.contract.cy.ts,cypress/e2e/journeys/flows/post-launch-distance-metric-switch.cy.ts\"",
     "e2e:journeys:all": "npm run e2e:journeys:flows && npm run e2e:journeys:view-state && npm run e2e:journeys:contracts",
     "e2e:journeys:flows:local": "npx cypress run --headless --browser electron --config baseUrl=http://127.0.0.1:4210 --spec \"cypress/e2e/ingestion/files-ui.cy.ts,cypress/e2e/journeys/flows/*.cy.ts\"",
-    "e2e:journeys:view-state:local": "npx cypress run --headless --browser electron --config baseUrl=http://127.0.0.1:4210 --spec \"cypress/e2e/view-state/twod-view.cy.ts,cypress/e2e/view-state/threed-view.cy.ts,cypress/e2e/view-state/crosstab-view.cy.ts,cypress/e2e/view-state/crosstab-export.cy.ts,cypress/e2e/view-state/aggregate-view.cy.ts\"",
+    "e2e:journeys:view-state:local": "npx cypress run --headless --browser electron --config baseUrl=http://127.0.0.1:4210 --spec \"cypress/e2e/view-state/twod-view.cy.ts,cypress/e2e/view-state/twod-threshold-sensitivity.cy.ts,cypress/e2e/view-state/threed-view.cy.ts,cypress/e2e/view-state/crosstab-view.cy.ts,cypress/e2e/view-state/crosstab-export.cy.ts,cypress/e2e/view-state/aggregate-view.cy.ts\"",
     "e2e:journeys:contracts:local": "npx cypress run --headless --browser electron --config baseUrl=http://127.0.0.1:4210 --env contractMode=1 --spec \"cypress/e2e/journeys/flows/behavior-contracts.cy.ts,cypress/e2e/journeys/flows/filtering-newick.contract.cy.ts,cypress/e2e/journeys/flows/filtering-oracle.contract.cy.ts,cypress/e2e/journeys/flows/nearest-neighbor-angulartesting.contract.cy.ts,cypress/e2e/journeys/flows/post-launch-distance-metric-switch.cy.ts\"",
     "e2e:journeys:spec:local": "npx cypress run --headless --browser electron --config baseUrl=http://127.0.0.1:4210",
     "e2e:journeys:all:local": "npm run e2e:journeys:flows:local && npm run e2e:journeys:view-state:local && npm run e2e:journeys:contracts:local",
     "e2e:journeys:flows:local:chrome": "npx cypress run --headless --browser chrome --config baseUrl=http://127.0.0.1:4210 --spec \"cypress/e2e/ingestion/files-ui.cy.ts,cypress/e2e/journeys/flows/*.cy.ts\"",
     "e2e:journeys:twod-renderers:local:chrome": "npx cypress run --headless --browser chrome --config baseUrl=http://127.0.0.1:4210 --spec \"cypress/e2e/journeys/flows/twod-renderer-contract-matrix.cy.ts\"",
-    "e2e:journeys:view-state:local:chrome": "npx cypress run --headless --browser chrome --config baseUrl=http://127.0.0.1:4210 --spec \"cypress/e2e/view-state/twod-view.cy.ts,cypress/e2e/view-state/threed-view.cy.ts,cypress/e2e/view-state/crosstab-view.cy.ts,cypress/e2e/view-state/crosstab-export.cy.ts,cypress/e2e/view-state/aggregate-view.cy.ts\"",
+    "e2e:journeys:view-state:local:chrome": "npx cypress run --headless --browser chrome --config baseUrl=http://127.0.0.1:4210 --spec \"cypress/e2e/view-state/twod-view.cy.ts,cypress/e2e/view-state/twod-threshold-sensitivity.cy.ts,cypress/e2e/view-state/threed-view.cy.ts,cypress/e2e/view-state/crosstab-view.cy.ts,cypress/e2e/view-state/crosstab-export.cy.ts,cypress/e2e/view-state/aggregate-view.cy.ts\"",
     "e2e:journeys:contracts:local:chrome": "npx cypress run --headless --browser chrome --config baseUrl=http://127.0.0.1:4210 --env contractMode=1 --spec \"cypress/e2e/journeys/flows/behavior-contracts.cy.ts,cypress/e2e/journeys/flows/filtering-newick.contract.cy.ts,cypress/e2e/journeys/flows/filtering-oracle.contract.cy.ts,cypress/e2e/journeys/flows/nearest-neighbor-angulartesting.contract.cy.ts,cypress/e2e/journeys/flows/post-launch-distance-metric-switch.cy.ts\"",
     "e2e:journeys:all:local:chrome": "npm run e2e:journeys:flows:local:chrome && npm run e2e:journeys:view-state:local:chrome && npm run e2e:journeys:contracts:local:chrome",
     "e2e:perf:local": "npx cypress run --headless --browser chrome --config baseUrl=http://127.0.0.1:4210,trashAssetsBeforeRuns=false --env perfMode=1 --spec \"cypress/e2e/performance/**/*.perf.cy.ts\"",
@@ -63,6 +63,8 @@
     "e2e:perf:report": "node scripts/package-performance-report.js",
     "e2e:perf:ci": "npm run e2e:perf && npm run e2e:perf:summarize && npm run e2e:perf:budgets:check && npm run e2e:perf:report",
     "e2e:perf:collect": "node scripts/run-performance-baseline.js",
+    "e2e:perf:sigma-layout:local": "node scripts/run-sigma-layout-performance.js",
+    "e2e:perf:sigma-layout": "start-server-and-test start:local-cypress http://127.0.0.1:4210 e2e:perf:sigma-layout:local",
     "e2e:newick-parity:capture:local": "npx cypress run --headless --browser chrome --config baseUrl=http://127.0.0.1:4210,trashAssetsBeforeRuns=false --env parityMode=1 --spec \"cypress/e2e/performance/newick-parity-capture.perf.cy.ts\"",
     "e2e:newick-parity:compare": "node scripts/compare-newick-parity.js",
     "e2e:newick-tree:capture:local": "npx cypress run --headless --browser chrome --config baseUrl=http://127.0.0.1:4210,trashAssetsBeforeRuns=false --env treeValidationMode=1 --spec \"cypress/e2e/performance/newick-tree-capture.perf.cy.ts\"",
@@ -75,9 +77,9 @@
     "fixtures:performance:realistic:dry-run": "node scripts/generate-realistic-performance-fixtures.js --dry-run",
     "preanalyze": "node scripts/copy-maplibre-worker.js && node scripts/generate-primeui-license.js",
     "analyze": "ng build --configuration production --source-map=true --stats-json && webpack-bundle-analyzer dist/MicrobeTrace/stats.json",
-    "predeploy": "node scripts/patch-tn93-resolve-threshold.js && node scripts/copy-maplibre-worker.js && node scripts/update-version.js && node scripts/generate-primeui-license.js",
+    "predeploy": "node scripts/patch-tn93-resolve-threshold.js && node scripts/copy-maplibre-worker.js && node scripts/update-version.js && node scripts/generate-primeui-license.js --required",
     "deploy": "ng build --configuration production --base-href https://cdcgov.github.io/MicrobeTrace/ && npm run verify:dist && npx ngh --dir dist/MicrobeTrace",
-    "predeploy_dev": "node scripts/patch-tn93-resolve-threshold.js && node scripts/copy-maplibre-worker.js && node scripts/update-version.js && node scripts/generate-primeui-license.js",
+    "predeploy_dev": "node scripts/patch-tn93-resolve-threshold.js && node scripts/copy-maplibre-worker.js && node scripts/update-version.js && node scripts/generate-primeui-license.js --required",
     "deploy_dev": "ng build --configuration production --base-href https://mossy426.github.io/MicrobeTrace/ && npm run verify:dist && npx ngh --dir dist/MicrobeTrace --repo https://github.com/mossy426/MicrobeTrace",
     "archive": "tar --exclude=.angular --exclude=dist --exclude=node_modules --exclude=node_modules_dev --exclude=.git --exclude=MicrobeTrace.tar.gz --exclude=MicrobeTrace.zip -czf MicrobeTrace.tar.gz . && powershell -Command \"$exclude = @('node_modules', 'node_modules_dev', 'dist', '.angular', '.git', 'MicrobeTrace.tar.gz', 'MicrobeTrace.zip'); $items = Get-ChildItem -Path . -Force | Where-Object { $exclude -notcontains $_.Name }; Compress-Archive -Path ($items | ForEach-Object { $_.FullName }) -DestinationPath MicrobeTrace.zip -Force\""
   },
@@ -220,12 +222,14 @@
     "@babel/core": "7.29.6",
     "@hono/node-server": "2.0.10",
     "@typescript-eslint/typescript-estree": {
-      "minimatch": "11.0.4"
+      "minimatch": "11.0.10"
     },
     "body-parser": "1.20.9",
+    "cross-spawn": "7.1.0",
     "d3-color": "3.1.0",
     "engine.io": {
-      "ws": "8.21.0"
+      ".": "6.6.13",
+      "ws": "8.23.1"
     },
     "esbuild": "0.28.1",
     "follow-redirects": "1.16.2",
@@ -236,10 +240,16 @@
     "qs": "6.17.1",
     "source-map-js": "1.2.2",
     "socket.io-adapter": {
-      "ws": "8.21.0"
+      ".": "2.5.9",
+      "ws": "8.23.1"
     },
+    "terser": "5.51.4",
     "uuid": "11.1.1",
-    "vite": "8.3.3"
+    "vite": "8.3.3",
+    "webpack-bundle-analyzer": {
+      "ws": "7.5.14"
+    },
+    "ws": "8.23.1"
   },
   "allowScripts": {
     "esbuild@0.28.1": true

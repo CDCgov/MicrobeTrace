@@ -96,5 +96,29 @@ describe('threshold analysis endpoint normalization', () => {
     expect(summary.componentStructureScores.every((score) => score >= 0 && score <= 100)).toBeTrue();
     expect(summary.recommendedIndex).toBe(1);
     expect(summary.thresholds[summary.recommendedIndex]).toBe(2);
+    expect(summary.linkCounts).toEqual([2, 3, 4, 5]);
+    expect(summary.nodeCount).toBe(6);
+    expect(summary.availablePairCount).toBe(5);
+    expect(summary.possiblePairCount).toBe(15);
+    expect(summary.completePairwiseCoverage).toBeFalse();
+  });
+
+  it('reports complete pairwise coverage when every node pair has a numeric distance', () => {
+    const cache = buildStoredDistanceEdgeCache(
+      nodes,
+      [
+        { source: 'A', target: 'B', distance: 1 },
+        { source: 'A', target: 'C', distance: 2 },
+        { source: 'B', target: 'C', distance: 3 },
+      ],
+      'distance',
+      3,
+    );
+
+    const summary = buildThresholdSweepSummary(cache);
+
+    expect(summary.availablePairCount).toBe(3);
+    expect(summary.possiblePairCount).toBe(3);
+    expect(summary.completePairwiseCoverage).toBeTrue();
   });
 });

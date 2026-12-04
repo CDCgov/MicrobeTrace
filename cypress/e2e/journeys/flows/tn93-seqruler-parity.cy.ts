@@ -30,6 +30,11 @@ describe('Journey Flow - SeqRuler TN93 parity', () => {
       .type('0.05')
       .blur()
       .should('have.value', '0.05');
+    cy.get('@fileSettingsDialog').find('#tn93-minimum-overlap')
+      .clear()
+      .type('500')
+      .blur()
+      .should('have.value', '500');
     cy.get('@fileSettingsDialog').find('#default-distance-threshold')
       .clear()
       .type('0.02')
@@ -43,6 +48,7 @@ describe('Journey Flow - SeqRuler TN93 parity', () => {
       expect(widgets['default-distance-metric']).to.equal('tn93');
       expect(widgets['ambiguity-resolution-strategy']).to.equal('RESOLVE');
       expect(Number(widgets['ambiguity-threshold'])).to.equal(0.05);
+      expect(Number(widgets['tn93-minimum-overlap'])).to.equal(500);
       expect(Number(widgets['link-threshold'])).to.equal(0.02);
     });
 
@@ -60,6 +66,25 @@ describe('Journey Flow - SeqRuler TN93 parity', () => {
 
       expect(links, 'all pairwise TN93 distances').to.have.length(3);
       expect(linksAtCutoff, 'TN93 0.02 links').to.have.length(2);
+      expect(win.commonService.session.meta.tn93PairwiseDiagnostics).to.deep.include({
+        minimumOverlap: 500,
+        excludedByMinimumOverlap: 0,
+        pairCount: 3,
+      });
+      expect(win.commonService.session.data.linkFields).to.include.members([
+        'tn93_overlap',
+        'tn93_resolvable_ambiguities',
+        'tn93_resolvable_ambiguity_fraction',
+        'tn93_ambiguity_disposition',
+        'tn93_minimum_overlap',
+      ]);
+      links.forEach((link: any) => {
+        expect(link.tn93_overlap).to.be.at.least(500);
+        expect(link.tn93_resolvable_ambiguities).to.be.a('number');
+        expect(link.tn93_resolvable_ambiguity_fraction).to.be.a('number');
+        expect(link.tn93_ambiguity_disposition).to.be.oneOf(['RESOLVE', 'AVERAGE']);
+        expect(link.tn93_minimum_overlap).to.equal(500);
+      });
       linksAtCutoff.forEach((link: any) => {
         const source = typeof link.source === 'object' ? link.source._id : link.source;
         const target = typeof link.target === 'object' ? link.target._id : link.target;

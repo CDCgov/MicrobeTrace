@@ -5,8 +5,15 @@ import * as patristic from 'patristic';
 import * as tn93 from 'tn93';
 
 import { computeNetworkStatistics } from '../contactTraceCommonServices/network-statistics';
+import { computeClusterPriorities } from '../contactTraceCommonServices/cluster-prioritization';
 import type { ComputeWorkerRequest } from './compute-worker.types';
 import { clampNegativeBranchLengthsToZero } from './phylogenetic-tree-utils';
+import {
+  decideTn93PairwiseMode,
+  getTn93PairwiseDiagnostics,
+  normalizeTn93MinimumOverlap,
+} from './tn93-pairwise-policy';
+import { snpDistance } from './snp-distance';
 
 function postBufferResponse(
   field: string,
@@ -156,17 +163,6 @@ function handleAmbiguityCounts(payload: any, jobId: number): void {
   });
 }
 
-function snps(s1: Uint8Array, s2: Uint8Array): number {
-  const n = Math.min(s1.length, s2.length);
-  let sum = 0;
-  for (let i = 0; i < n; i++) {
-    const c1 = s1[i];
-    const c2 = s2[i];
-    sum += c1 !== c2 && c1 !== 17 && c2 !== 17 ? 1 : 0;
-  }
-  return sum;
-}
-
 function handleLinks(payload: any, jobId: number): void {
   const computeStart = Date.now();
   const subset = payload.nodes;
@@ -174,38 +170,77 @@ function handleLinks(payload: any, jobId: number): void {
   const threshold = parseFloat(payload.threshold);
   const strategy = payload.strategy.toUpperCase();
   const metric = payload.metric;
+  const pairCount = (n * n - n) / 2;
   let output: Uint16Array | Float32Array;
   let t = 0;
 
   if (metric === 'snps') {
-    output = new Uint16Array((n * n - n) / 2);
+    output = new Uint16Array(pairCount);
     for (let i = 0; i < n; i++) {
       const source = subset[i];
       for (let j = 0; j < i; j++) {
-        output[t++] = snps(source._seqInt, subset[j]._seqInt);
+        output[t++] = snpDistance(source._seqInt, subset[j]._seqInt);
       }
     }
   } else {
-    output = new Float32Array((n * n - n) / 2);
-    if (strategy !== 'HIVTRACE-G') {
-      for (let i = 0; i < n; i++) {
-        const source = subset[i]._seqInt;
-        for (let j = 0; j < i; j++) {
-          output[t++] = tn93.onInts(source, subset[j]._seqInt, strategy, threshold);
+    output = new Float32Array(pairCount);
+    const overlaps = new Uint32Array(pairCount);
+    const resolvableAmbiguities = new Uint32Array(pairCount);
+    const ambiguityFractions = new Float32Array(pairCount);
+    const dispositions = new Uint8Array(pairCount);
+    const minimumOverlap = normalizeTn93MinimumOverlap(payload.minimumOverlap);
+    let excludedByMinimumOverlap = 0;
+
+    for (let i = 0; i < n; i++) {
+      const source = subset[i];
+      for (let j = 0; j < i; j++) {
+        const target = subset[j];
+        const diagnostics = getTn93PairwiseDiagnostics(source._seqInt, target._seqInt);
+        const decision = decideTn93PairwiseMode(
+          strategy,
+          threshold,
+          diagnostics,
+          minimumOverlap,
+          Number(source._ambiguity) || 0,
+          Number(target._ambiguity) || 0,
+        );
+
+        overlaps[t] = decision.overlap;
+        resolvableAmbiguities[t] = decision.resolvableAmbiguities;
+        ambiguityFractions[t] = decision.resolvableAmbiguityFraction;
+        dispositions[t] = decision.disposition;
+
+        if (!decision.passesMinimumOverlap) {
+          output[t] = Number.NaN;
+          excludedByMinimumOverlap++;
+        } else {
+          output[t] = tn93.onInts(source._seqInt, target._seqInt, decision.mode);
         }
-      }
-    } else {
-      for (let i = 0; i < n; i++) {
-        const source = subset[i];
-        const sourceInThreshold = source._ambiguity < threshold;
-        const sourceSeq = source._seqInt;
-        for (let j = 0; j < i; j++) {
-          const target = subset[j];
-          const mode = sourceInThreshold && target._ambiguity < threshold ? 'RESOLVE' : 'AVERAGE';
-          output[t++] = tn93.onInts(sourceSeq, target._seqInt, mode);
-        }
+        t++;
       }
     }
+
+    const workerFinishedAt = Date.now();
+    postMessage({
+      links: output.buffer,
+      start: workerFinishedAt,
+      data: output.buffer,
+      jobId,
+      computeDurationMs: workerFinishedAt - computeStart,
+      tn93Overlaps: overlaps.buffer,
+      tn93ResolvableAmbiguities: resolvableAmbiguities.buffer,
+      tn93AmbiguityFractions: ambiguityFractions.buffer,
+      tn93Dispositions: dispositions.buffer,
+      tn93MinimumOverlap: minimumOverlap,
+      tn93ExcludedByMinimumOverlap: excludedByMinimumOverlap,
+    }, [
+      output.buffer,
+      overlaps.buffer,
+      resolvableAmbiguities.buffer,
+      ambiguityFractions.buffer,
+      dispositions.buffer,
+    ]);
+    return;
   }
 
   const workerFinishedAt = Date.now();
@@ -227,6 +262,11 @@ function handleTree(payload: any, jobId: number): void {
 function handleNetworkStatistics(payload: any, jobId: number): void {
   const result = computeNetworkStatistics(payload);
   postJsonResponse('networkStatistics', result, Date.now(), jobId);
+}
+
+function handleClusterPrioritization(payload: any, jobId: number): void {
+  const result = computeClusterPriorities(payload);
+  postJsonResponse('clusterPrioritization', result, Date.now(), jobId);
 }
 
 function handleDirectionality(payload: any, jobId: number): void {
@@ -564,6 +604,9 @@ addEventListener('message', ({ data }) => {
       break;
     case 'networkStatistics':
       handleNetworkStatistics(request.payload, request.jobId);
+      break;
+    case 'clusterPrioritization':
+      handleClusterPrioritization(request.payload, request.jobId);
       break;
     default:
       throw new Error(`Unknown compute worker task: ${(request as any).task}`);

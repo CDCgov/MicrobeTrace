@@ -47,9 +47,33 @@ import {
     type StoredDistanceEdgeCache,
     type ThresholdSweepSummary
 } from './threshold-analysis';
+import {
+    buildTemporalComparison,
+    type TemporalComparisonBaselineMode,
+    type TemporalComparisonResult
+} from './temporal-comparison';
 import * as tn93 from 'tn93';
 import { normalizeThreeDViewState } from '@app/visualizationComponents/ThreeDComponent/three-d-network.model';
 import { normalizeHIVTraceNetwork } from './hivtrace-import';
+import type { ClusterGeneticEdge } from '../visualizationComponents/TwoDComponent/cluster-merge-layout';
+import {
+    buildUncertaintyMissingnessLayer,
+    createEmptyUncertaintyMissingnessLayer,
+    describeEvidenceValueState,
+    getEvidenceFieldState,
+    UNCERTAINTY_LAYER_VERSION,
+    type EvidenceFieldState,
+    type EvidenceScope
+} from './uncertainty-missingness.model';
+import { createDefaultClusterPrioritySessionState } from './cluster-prioritization.model';
+import {
+    type DistanceThresholdPolicy,
+    normalizeDistanceThreshold,
+    resolveDistanceThresholdPolicy
+} from './distance-threshold-policy';
+import { tn93DispositionLabel } from '../workers/tn93-pairwise-policy';
+import { ConnectionEvidenceService } from './connection-evidence.service';
+import { DEFAULT_CONNECTION_EVIDENCE_CONFIG } from './connection-evidence.model';
 
 interface SequencePairwiseLinkGuardrails {
     warningThreshold: number;
@@ -148,9 +172,11 @@ export class CommonService extends AppComponentBase implements OnInit {
         '2D Network',
         '3D Network',
         'Transmission Chain Explorer',
+        'Allelic Tree',
         'Map',
         'Table',
         'Network Statistics',
+        'Cluster Priorities',
         'Epi Curve',
         'Phylogenetic Tree',
         'Alignment View',
@@ -191,6 +217,9 @@ export class CommonService extends AppComponentBase implements OnInit {
         'network_statistics': 'Network Statistics',
         'networkstatistics': 'Network Statistics',
         'statistics': 'Network Statistics',
+        'cluster_priorities': 'Cluster Priorities',
+        'clusterpriorities': 'Cluster Priorities',
+        'cluster_priority': 'Cluster Priorities',
         'timeline': 'Epi Curve',
         'epi_curve': 'Epi Curve',
         'epicurve': 'Epi Curve',
@@ -291,6 +320,43 @@ export class CommonService extends AppComponentBase implements OnInit {
         return String(metric || 'snps').toLowerCase() === 'tn93' ? 'tn93' : 'snps';
     }
 
+    getDistanceThresholdPolicy(
+        linkField: string = this.session?.style?.widgets?.['link-sort-variable'] || 'distance',
+        values?: Iterable<unknown>,
+        defaultMetric: unknown = this.session?.style?.widgets?.['default-distance-metric'] || 'snps'
+    ): DistanceThresholdPolicy {
+        const observedValues = values ?? (this.session?.data?.links || []).map(link => link?.[linkField]);
+        return resolveDistanceThresholdPolicy(linkField, defaultMetric, observedValues);
+    }
+
+    getDistanceThresholdInputStep(
+        linkField: string = this.session?.style?.widgets?.['link-sort-variable'] || 'distance',
+        values?: Iterable<unknown>,
+        defaultMetric?: unknown
+    ): 1 | 'any' {
+        return this.getDistanceThresholdPolicy(linkField, values, defaultMetric).inputStep;
+    }
+
+    getDistanceThresholdIncrement(
+        linkField: string = this.session?.style?.widgets?.['link-sort-variable'] || 'distance',
+        values?: Iterable<unknown>,
+        defaultMetric?: unknown
+    ): number {
+        return this.getDistanceThresholdPolicy(linkField, values, defaultMetric).increment;
+    }
+
+    normalizeDistanceThresholdValue(
+        value: unknown,
+        linkField: string = this.session?.style?.widgets?.['link-sort-variable'] || 'distance',
+        values?: Iterable<unknown>,
+        defaultMetric?: unknown
+    ): number {
+        return normalizeDistanceThreshold(
+            value,
+            this.getDistanceThresholdPolicy(linkField, values, defaultMetric)
+        );
+    }
+
     // Helper functions for TN93 distance display values
     private normalizeDisplayedDistanceField(linkField: string = 'distance'): string {
         return String(linkField || 'distance').toLowerCase();
@@ -299,6 +365,7 @@ export class CommonService extends AppComponentBase implements OnInit {
     private isTN93DisplayField(linkField: string = 'distance'): boolean {
         const normalizedField = this.normalizeDisplayedDistanceField(linkField);
         return normalizedField === 'distance'
+            || normalizedField === 'tn93'
             || normalizedField === 'mean_genetic_distance'
             || normalizedField === 'heatmap-distance';
     }
@@ -317,7 +384,7 @@ export class CommonService extends AppComponentBase implements OnInit {
         }
 
         return this.tn93PercentageDisplayEnabled(linkField)
-            ? Number((numericValue * 100).toFixed(3))
+            ? numericValue * 100
             : numericValue;
     }
 
@@ -352,26 +419,19 @@ export class CommonService extends AppComponentBase implements OnInit {
             return 'N/A';
         }
 
-        const normalizedField = this.normalizeDisplayedDistanceField(linkField);
         const displayedValue = this.toDisplayedDistanceValue(numericValue, linkField);
         const usePercentageDisplay = this.tn93PercentageDisplayEnabled(linkField);
         const includeSuffix = options.includeSuffix !== false;
         const isWholeDisplayedValue = Math.abs(displayedValue - Math.round(displayedValue)) < 1e-9;
+        const thresholdPolicy = this.getDistanceThresholdPolicy(linkField);
         const smallValueDecimals = displayedValue !== 0 && Math.abs(displayedValue) < 0.01
             ? Math.min(12, Math.max(3, 2 - Math.floor(Math.log10(Math.abs(displayedValue)))))
             : 3;
         const decimals = options.decimals !== undefined && Number.isFinite(Number(options.decimals))
             ? Math.max(0, Math.floor(Number(options.decimals)))
-            : normalizedField === 'distance'
-                ? (
-                    String(this.session?.style?.widgets?.['default-distance-metric'] || '').toLowerCase() === 'snps'
-                    && isWholeDisplayedValue
-                        ? 0
-                        : smallValueDecimals
-                )
-                : this.isTN93DisplayField(linkField)
-                    ? smallValueDecimals
-                    : (isWholeDisplayedValue ? 0 : 3);
+            : thresholdPolicy.kind === 'integer' && isWholeDisplayedValue
+                ? 0
+                : smallValueDecimals;
 
         if (decimals === 0) {
             const formattedValue = Math.round(displayedValue).toLocaleString();
@@ -443,6 +503,7 @@ export class CommonService extends AppComponentBase implements OnInit {
             nodeTableColumns: [],
             linkTableColumns: [],
             clusterTableColumns: [],
+            uncertainty: createEmptyUncertaintyMissingnessLayer(),
             geoJSON: null,
             geoJSONLayerName: '',
             floorplanImage: null,
@@ -504,8 +565,10 @@ export class CommonService extends AppComponentBase implements OnInit {
             'alignView-spanWidth': 10,
             'alignView-spanHeight': 16,
             'alignView-topDisplay': 'barplot',
+            'allelic-tree-layout': 'rectangular',
             'ambiguity-resolution-strategy': 'AVERAGE',
             'ambiguity-threshold': 0.015,
+            'tn93-minimum-overlap': 100,
             'background-color': '#ffffff',
             'background-color-contrast': '#000000',
             'bubble-x': 'cluster',
@@ -679,6 +742,10 @@ export class CommonService extends AppComponentBase implements OnInit {
             'selected-node-stroke-color': '#ff8300',
             'selected-node-stroke-width': '4px',
             'timeline-date-field': 'None',
+            'timeline-change-baseline-mode': 'previous',
+            'timeline-change-custom-baseline': '',
+            'timeline-change-fade-context': true,
+            'timeline-change-highlight': false,
             'timeline-noncumulative': true,
             'tree-animation-on': true,
             'tree-bootstrap-custom-replicates': 100,
@@ -721,6 +788,10 @@ export class CommonService extends AppComponentBase implements OnInit {
      */   
     sessionSkeleton = () => {
         return {
+            analysis: {
+                allelicTree: null,
+                allelicTreeViewState: null
+            },
             data: this.dataSkeleton(),
             files: [],
             layout: {
@@ -762,7 +833,9 @@ export class CommonService extends AppComponentBase implements OnInit {
                 timeStart: null as Date | number | string | null,
                 timeEnd: new Date() as Date | number | string | null,
                 timeTarget: null as Date | number | string | null,
-                networkSubsetFilter: this.createDefaultNetworkSubsetFilterState()
+                networkSubsetFilter: this.createDefaultNetworkSubsetFilterState(),
+                clusterPrioritization: createDefaultClusterPrioritySessionState(),
+                connectionEvidence: { ...DEFAULT_CONNECTION_EVIDENCE_CONFIG }
             },
             style: {
                 linkAlphas: [1],
@@ -818,6 +891,7 @@ export class CommonService extends AppComponentBase implements OnInit {
             mapData: {},
             matrix: {},
             messageTimeout: null,
+            allelicTreeCancel: null as null | (() => void),
             analysis: {
                 version: 0,
                 storedDistanceCache: {},
@@ -845,6 +919,11 @@ export class CommonService extends AppComponentBase implements OnInit {
     temp: any = this.tempSkeleton();
     session = this.sessionSkeleton();
     private dataLoadGeneration = 0;
+    private clusterMergeTreeCache: {
+        generation: number;
+        newick: string;
+        edges: Promise<ClusterGeneticEdge[]>;
+    } | null = null;
 
     public clampStyleAlpha(value: any, fallback = 1): number {
         const numericValue = Number(value);
@@ -1357,7 +1436,16 @@ export class CommonService extends AppComponentBase implements OnInit {
         );
     }
 
+    private usesNewickForNetworkDistances(): boolean {
+        const source = (this.session.meta as any)?.partnerEmbed?.networkDistanceSource;
+        return source !== 'sequences' && source !== 'links';
+    }
+
     private hasNewickBackedDistanceSource(newickString: any): boolean {
+        if (!this.usesNewickForNetworkDistances()) {
+            return false;
+        }
+
         if (typeof newickString !== 'string' || newickString.trim().length === 0) {
             return false;
         }
@@ -1438,21 +1526,84 @@ export class CommonService extends AppComponentBase implements OnInit {
         analysis.thresholdSweepCache = {};
     }
 
+    private getThresholdAnalysisScopedDistanceCache(metric: string): {
+        cache: StoredDistanceEdgeCache;
+        subsetActive: boolean;
+        subsetLabel: string;
+    } {
+        const cache = this.getStoredDistanceEdgeCache(metric);
+        const resolvedFilter = this.resolveNetworkSubsetFilter();
+
+        if (!resolvedFilter.active) {
+            return {
+                cache,
+                subsetActive: false,
+                subsetLabel: ''
+            };
+        }
+
+        const nodeIds = cache.nodeIds.filter(nodeId => resolvedFilter.visibleNodeIds.has(nodeId));
+        const nodeIndexById: Record<string, number> = Object.create(null);
+        nodeIds.forEach((nodeId, index) => {
+            nodeIndexById[nodeId] = index;
+        });
+
+        const analysis = this.getAnalysisCache();
+        const isPatristicCache = analysis.patristicDistanceCache[metric] === cache;
+        const sortedEdges = cache.sortedEdges
+            .filter(edge => {
+                if (nodeIndexById[edge.sourceId] === undefined || nodeIndexById[edge.targetId] === undefined) {
+                    return false;
+                }
+
+                if (!resolvedFilter.linkRuleActive || isPatristicCache) {
+                    return true;
+                }
+
+                const link = this.session.data.links[edge.linkIndex];
+                return Boolean(link) && this.linkPassesNetworkSubset(link, edge.linkIndex, resolvedFilter);
+            })
+            .map(edge => ({
+                ...edge,
+                sourceIndex: nodeIndexById[edge.sourceId],
+                targetIndex: nodeIndexById[edge.targetId]
+            }));
+
+        return {
+            cache: {
+                metric: cache.metric,
+                version: cache.version,
+                nodeIds,
+                nodeIndexById,
+                sortedEdges,
+                sortedValues: sortedEdges.map(edge => edge.value)
+            },
+            subsetActive: true,
+            subsetLabel: this.getNetworkSubsetFilterLabel()
+        };
+    }
+
     public getThresholdSweepSummary(metric = this.session.style.widgets["link-sort-variable"]): ThresholdSweepSummary {
         const analysis = this.getAnalysisCache();
         const showNN = Boolean(this.session.style.widgets["link-show-nn"]);
-        const cacheKey = `${metric}|policy:genetic|nn:${showNN ? 1 : 0}`;
+        const subsetKey = JSON.stringify(this.ensureNetworkSubsetFilterState());
+        const cacheKey = `${metric}|policy:genetic|nn:${showNN ? 1 : 0}|subset:${subsetKey}`;
         const cached = analysis.thresholdSweepCache[cacheKey] as ThresholdSweepSummary | undefined;
 
         if (cached && cached.version === analysis.version) {
             return cached;
         }
 
-        const distanceCache = this.getStoredDistanceEdgeCache(metric);
+        const scopedDistanceCache = this.getThresholdAnalysisScopedDistanceCache(metric);
         const summary = buildThresholdSweepSummary(
-            distanceCache,
+            scopedDistanceCache.cache,
             [],
-            this.getThresholdAnalysisExcludedLinkIndexes(metric)
+            this.getThresholdAnalysisExcludedLinkIndexes(metric),
+            undefined,
+            {
+                subsetActive: scopedDistanceCache.subsetActive,
+                subsetLabel: scopedDistanceCache.subsetLabel
+            }
         );
         analysis.thresholdSweepCache[cacheKey] = summary;
         return summary;
@@ -1491,7 +1642,8 @@ export class CommonService extends AppComponentBase implements OnInit {
         private http: HttpClient,
         private store: CommonStoreService,
         private colorMappingService: ColorMappingService,
-        private workerComputeService: WorkerComputeService
+        private workerComputeService: WorkerComputeService,
+        public connectionEvidenceService: ConnectionEvidenceService
         // private srv: GoldenLayoutService
     ) {
 
@@ -1509,6 +1661,20 @@ export class CommonService extends AppComponentBase implements OnInit {
 
     ngOnInit() {
         this.initialize();
+    }
+
+    refreshConnectionEvidence(): void {
+        const data = this.session?.data;
+        if (!data?.links || !data?.nodes || !this.session?.style?.widgets) return;
+        const config = this.connectionEvidenceService.ensureSessionConfig(this.session);
+        if (!Array.isArray(data.linkFields)) data.linkFields = [];
+        this.connectionEvidenceService.ensureLinkFields(data.linkFields);
+        this.connectionEvidenceService.assessLinks(
+            data.links,
+            data.nodes,
+            this.session.style.widgets,
+            config
+        );
     }
 
 
@@ -3104,6 +3270,11 @@ export class CommonService extends AppComponentBase implements OnInit {
         console.log('this.temp: ', this.temp);
         this.temp.matrix = [];
         this.session.files = oldSession.files;
+        this.session.analysis = Object.assign(
+            {},
+            this.sessionSkeleton().analysis,
+            oldSession.analysis || {}
+        );
         this.session.state = Object.assign({},
             this.sessionSkeleton().state,
             oldSession.state || {}
@@ -3166,6 +3337,7 @@ export class CommonService extends AppComponentBase implements OnInit {
         }
 
         // TODO: See about this process data functionality.  DO we need this?
+        const savedUncertaintyLayer = oldSession.data?.uncertainty;
         this.processData();
 
         if (oldSession.network) this.session.network = oldSession.network;
@@ -3238,6 +3410,13 @@ export class CommonService extends AppComponentBase implements OnInit {
         //     }
         // }
         this.finishUp();
+        if (savedUncertaintyLayer?.version === UNCERTAINTY_LAYER_VERSION) {
+            // Session/style restoration can publish synchronous updates while
+            // finishUp prepares legacy views. Restore the serialized evidence
+            // sidecar last so source-era states (for example a sequence that
+            // was missing before gap padding) remain authoritative.
+            this.session.data.uncertainty = savedUncertaintyLayer;
+        }
 
     };
 
@@ -3253,6 +3432,7 @@ export class CommonService extends AppComponentBase implements OnInit {
         }
 
         this.session.data.nodeFilteredValues = nodes;
+        this.refreshUncertaintyMissingnessLayer();
 
         // TODO:: DO WE NEED THIS
         //Add links for nodes with no edges
@@ -3265,6 +3445,32 @@ export class CommonService extends AppComponentBase implements OnInit {
         //         distance: 0,
         //     }, 'generated'));
         // })
+    }
+
+    public refreshUncertaintyMissingnessLayer(): void {
+        this.session.data.uncertainty = buildUncertaintyMissingnessLayer(
+            this.session.data.nodes,
+            this.session.data.nodeFields,
+            this.session.data.links,
+            this.session.data.linkFields
+        );
+    }
+
+    public getEvidenceFieldState(
+        scope: EvidenceScope,
+        record: any,
+        baseField: string
+    ): EvidenceFieldState | null {
+        return getEvidenceFieldState(this.session.data.uncertainty, scope, record, baseField);
+    }
+
+    public getEvidenceValueStateLabel(
+        scope: EvidenceScope,
+        record: any,
+        baseField: string
+    ): string {
+        const fieldState = this.getEvidenceFieldState(scope, record, baseField);
+        return fieldState ? describeEvidenceValueState(fieldState.valueState) : '';
     }
 
     /**
@@ -3931,7 +4137,8 @@ align(params): Promise<any> {
         nodes: subset,
         metric,
         strategy: this.session.style.widgets["ambiguity-resolution-strategy"],
-        threshold: this.session.style.widgets["ambiguity-threshold"]
+        threshold: this.session.style.widgets["ambiguity-threshold"],
+        minimumOverlap: this.session.style.widgets["tn93-minimum-overlap"]
       });
       
       const sub = linksWorker.onmessage().subscribe((response) => {
@@ -3940,6 +4147,38 @@ align(params): Promise<any> {
         let dists = metric.toLowerCase() === 'snps'
           ? new Uint16Array(response.data.links)
           : new Float32Array(response.data.links);
+        const isTn93 = metric.toLowerCase() === 'tn93';
+        const tn93Overlaps = isTn93 && response.data.tn93Overlaps
+          ? new Uint32Array(response.data.tn93Overlaps)
+          : null;
+        const tn93ResolvableAmbiguities = isTn93 && response.data.tn93ResolvableAmbiguities
+          ? new Uint32Array(response.data.tn93ResolvableAmbiguities)
+          : null;
+        const tn93AmbiguityFractions = isTn93 && response.data.tn93AmbiguityFractions
+          ? new Float32Array(response.data.tn93AmbiguityFractions)
+          : null;
+        const tn93Dispositions = isTn93 && response.data.tn93Dispositions
+          ? new Uint8Array(response.data.tn93Dispositions)
+          : null;
+
+        if (isTn93) {
+          [
+            'tn93_overlap',
+            'tn93_resolvable_ambiguities',
+            'tn93_resolvable_ambiguity_fraction',
+            'tn93_ambiguity_disposition',
+            'tn93_minimum_overlap'
+          ].forEach(field => {
+            if (!this.session.data.linkFields.includes(field)) {
+              this.session.data.linkFields.push(field);
+            }
+          });
+          (this.session.meta as any).tn93PairwiseDiagnostics = {
+            minimumOverlap: response.data.tn93MinimumOverlap,
+            excludedByMinimumOverlap: response.data.tn93ExcludedByMinimumOverlap || 0,
+            pairCount
+          };
+        }
         
         if (this.debugMode) {
           console.log("Links Transit time: ", (responseReceivedAt - response.data.start).toLocaleString(), "ms");
@@ -3952,14 +4191,29 @@ align(params): Promise<any> {
           const sourceID = subset[i]._id;
           for (let j = 0; j < i; j++) {
             let targetID = subset[j]._id;
+            const pairIndex = l++;
+            const distance = dists[pairIndex];
+            if (!Number.isFinite(distance)) {
+              continue;
+            }
+            const diagnostics = isTn93 ? {
+              tn93_overlap: tn93Overlaps?.[pairIndex] ?? null,
+              tn93_resolvable_ambiguities: tn93ResolvableAmbiguities?.[pairIndex] ?? null,
+              tn93_resolvable_ambiguity_fraction: tn93AmbiguityFractions?.[pairIndex] ?? null,
+              tn93_ambiguity_disposition: tn93Dispositions
+                ? tn93DispositionLabel(tn93Dispositions[pairIndex])
+                : null,
+              tn93_minimum_overlap: response.data.tn93MinimumOverlap ?? null
+            } : {};
             k += this.addLink({
               source: sourceID,
               target: targetID,
-              distance: dists[l++],
+              distance,
               origin: ['Genetic Distance'],
               distanceOrigin: 'Genetic Distance',
               hasDistance: true,
-              directed: false
+              directed: false,
+              ...diagnostics
             }, check);
           }
         }
@@ -4217,6 +4471,8 @@ align(params): Promise<any> {
 
         console.log('----- finishUp -- node/link fields');
 
+        this.refreshConnectionEvidence();
+
         // cycles through each node and link and if variable in nodeFields/linkFields not a key for the node/link, it is added with value of null
         const fieldNormalizationStart = Date.now();
         ["node", "link"].forEach(v => {
@@ -4453,6 +4709,115 @@ align(params): Promise<any> {
         return out;
     };
 
+    /**
+     * Returns the fixed node/link cohort used by threshold-sensitivity analysis.
+     * Unlike getVisibleNodes(), this deliberately ignores minimum-cluster-size
+     * visibility while retaining the active subset and timeline gates.
+     */
+    getThresholdSensitivityCohort(copy = false): { nodes: any[]; links: any[] } {
+        const resolvedSubsetFilter = this.resolveNetworkSubsetFilter();
+        const dateField = this.session.style.widgets["timeline-date-field"];
+        const hasTimelineStart = this.hasValidTimelineDateValue(this.session.state.timeStart);
+        const hasTimelineEnd = this.hasValidTimelineDateValue(this.session.state.timeEnd);
+        const timelineStart = hasTimelineStart ? moment(this.session.state.timeStart).toDate() : null;
+        const timelineEnd = hasTimelineEnd ? moment(this.session.state.timeEnd).toDate() : null;
+
+        const nodes = (this.session.data.nodeFilteredValues || [])
+            .filter(node => this.nodePassesNetworkSubset(node, resolvedSubsetFilter))
+            .filter(node => {
+                if (dateField === 'None' || !timelineEnd) return true;
+                const rawDateValue = node[dateField];
+                if (!this.hasValidTimelineDateValue(rawDateValue)) return true;
+                const nodeDate = moment(rawDateValue).toDate();
+                return timelineEnd >= nodeDate && (!timelineStart || timelineStart <= nodeDate);
+            });
+        const nodeIds = new Set(nodes.map(node => this.getNetworkSubsetNodeId(node)));
+        const metric = String(this.session.style.widgets["link-sort-variable"] || 'distance');
+        const nearestNeighborOnly = Boolean(this.session.style.widgets["link-show-nn"]);
+        const links = (this.session.data.links || []).filter((link, index) => {
+            if (!this.linkPassesNetworkSubset(link, index, resolvedSubsetFilter)) return false;
+            if (!nodeIds.has(this.getLinkEndpointId(link.source)) || !nodeIds.has(this.getLinkEndpointId(link.target))) {
+                return false;
+            }
+            if (link.hasDistance !== true || !Number.isFinite(Number(link[metric]))) return false;
+            return !nearestNeighborOnly || Boolean(link.nn);
+        });
+
+        if (!copy) return { nodes, links };
+        return {
+            nodes: nodes.map(node => JSON.parse(JSON.stringify(node))),
+            links: links.map(link => JSON.parse(JSON.stringify(link))),
+        };
+    }
+
+    /** Genetic look-ahead for cluster positioning, independent of the displayed threshold.
+     * Epi links and missing distances never supply layout attraction. A tree MST
+     * preserves the closest-pair merge hierarchy without materializing all pairs.
+     */
+    async getClusterMergeLayoutEdges(visibleNodeIds: readonly string[]): Promise<ClusterGeneticEdge[]> {
+        const metric = String(this.session.style.widgets['link-sort-variable'] || 'distance');
+        const allowed = new Set(visibleNodeIds);
+        const cohort = this.getThresholdSensitivityCohort(false);
+        const edges: ClusterGeneticEdge[] = [];
+        for (const link of cohort.links) {
+            if (link.hasDistance !== true) continue;
+            const raw = link[metric];
+            if ((typeof raw !== 'number' && typeof raw !== 'string') || String(raw).trim() === '') continue;
+            const distance = Number(raw);
+            const source = this.getLinkEndpointId(link.source);
+            const target = this.getLinkEndpointId(link.target);
+            if (Number.isFinite(distance) && distance >= 0 && allowed.has(source) && allowed.has(target)) {
+                edges.push({ source, target, distance });
+            }
+        }
+        const newick = this.session.data.newickString;
+        if (metric !== 'distance' || !this.hasNewickBackedDistanceSource(newick)
+            || this.session.style.widgets['link-show-nn'] || this.resolveNetworkSubsetFilter().linkRuleActive) return edges;
+
+        const leafNames = this.workerComputeService.getPatristicLeafNames().map(name => this.filterXSS(name));
+        // A full-tree MST need not be an MST of a filtered subset. Use only the
+        // measured cohort links in that case rather than infer missing relationships.
+        if (!leafNames.length || leafNames.some(id => !allowed.has(id))) return edges;
+        const generation = this.getDataLoadGeneration();
+        const cached = this.getAnalysisCache().patristicDistanceCache[metric] as StoredDistanceEdgeCache | undefined;
+        if (cached && this.storedDistanceCacheMatchesCurrentNodes(cached)) {
+            return edges.concat(cached.sortedEdges.map(edge => ({
+                source: edge.sourceId, target: edge.targetId, distance: edge.value,
+            })));
+        }
+        if (!this.clusterMergeTreeCache || this.clusterMergeTreeCache.generation !== generation
+            || this.clusterMergeTreeCache.newick !== newick) {
+            this.clusterMergeTreeCache = {
+                generation, newick,
+                edges: this.workerComputeService.collectPatristicDistanceAnalysisEdges(this.session, { maxPairs: 0 })
+                    .then(result => result.edges.map(edge => ({
+                        source: leafNames[edge.sourceIndex], target: leafNames[edge.targetIndex], distance: edge.value,
+                    })))
+                    .catch(error => {
+                        console.warn('Using available genetic links for cluster positioning; tree merge distances are unavailable.', error);
+                        return [];
+                    }),
+            };
+        }
+        const treeEdges = await this.clusterMergeTreeCache.edges;
+        if (!this.isCurrentDataLoad(generation) || this.session.data.newickString !== newick) return [];
+        return edges.concat(treeEdges);
+    }
+
+    /** Applies a committed link threshold through the shared visibility path. */
+    async applyLinkThreshold(threshold: number): Promise<void> {
+        const parsedThreshold = Number(threshold);
+        if (!Number.isFinite(parsedThreshold)) return;
+
+        this.session.style.widgets["link-threshold"] = parsedThreshold;
+        this.GlobalSettingsModel.SelectedLinkThresholdVariable = parsedThreshold;
+        this.session.style.widgets["mst-computed"] = false;
+        this.store.setLinkThreshold(parsedThreshold);
+        await this.ensurePatristicEdgesForThreshold(parsedThreshold);
+        this.setLinkVisibility(false, false);
+        this.updateNetworkVisuals(false, true);
+    }
+
     private buildNonTimelineVisibleClusterSummary() {
         const nodes = this.getNetworkSubsetBaseNodes(this.session.data.nodeFilteredValues || []);
         const metric = this.session.style.widgets["link-sort-variable"];
@@ -4572,6 +4937,35 @@ align(params): Promise<any> {
     getVisibleLinksIgnoringTimeline(copy: any = false) {
         return this.getVisibleLinks(copy);
     };
+
+    /**
+     * Builds the optional before/after comparison used by Timeline change highlighting.
+     * It reads the non-timeline-filtered graph so both snapshots use the same active
+     * threshold, subset, and cluster visibility rules.
+     */
+    getTemporalComparisonResult(): TemporalComparisonResult | null {
+        const widgets = this.session.style.widgets;
+        const dateField = String(widgets['timeline-date-field'] ?? 'None');
+        if (widgets['timeline-change-highlight'] !== true || dateField === 'None') {
+            return null;
+        }
+
+        if (!this.hasValidTimelineDateValue(this.session.state.timeStart)
+            || !this.hasValidTimelineDateValue(this.session.state.timeEnd)) {
+            return null;
+        }
+
+        return buildTemporalComparison({
+            nodes: this.getVisibleNodesIgnoringTimeline(false),
+            links: this.getVisibleLinksIgnoringTimeline(false),
+            dateField,
+            rangeStart: moment(this.session.state.timeStart).toDate(),
+            currentDate: moment(this.session.state.timeEnd).toDate(),
+            baselineMode: (widgets['timeline-change-baseline-mode'] || 'previous') as TemporalComparisonBaselineMode,
+            customBaselineDate: widgets['timeline-change-custom-baseline'] || null,
+            fadeUnchangedContext: widgets['timeline-change-fade-context'] !== false
+        });
+    }
 
     /**
      * Gets visible clusters for non-target data views while ignoring the timeline-specific node gate.
@@ -5611,6 +6005,10 @@ align(params): Promise<any> {
             if (visible) visibleLinks++;
     
         } // End of loop
+
+        // Evidence status depends on the active genetic metric and threshold, so
+        // refresh the compact summaries after visibility inputs are finalized.
+        this.refreshConnectionEvidence();
     
         //log all links that are visible and their origin
         //console.log('--- visible links (End of setLinkVisibility): ', _.cloneDeep(links.filter(l => l.visible)));
@@ -5713,6 +6111,7 @@ align(params): Promise<any> {
         const distanceCache = this.getStoredDistanceEdgeCache(lsv);
         const data = [...distanceCache.sortedValues];
         const sweepSummary = this.getThresholdSweepSummary(lsv);
+        const thresholdPolicy = this.getDistanceThresholdPolicy(lsv, data);
 
         if (data.length === 0) {
             const readout = getReadout();
@@ -5931,7 +6330,16 @@ align(params): Promise<any> {
 
         function getHoveredThresholdValue() {
             const xc = Math.max(0, Math.min(width, (d3 as any).mouse(svg.node())[0]));
-            return x.invert(xc);
+            const rawThreshold = x.invert(xc);
+
+            if (thresholdPolicy.kind !== 'integer') {
+                return rawThreshold;
+            }
+
+            const closestIndex = getClosestSweepIndex(rawThreshold);
+            return closestIndex >= 0
+                ? sweepSummary.thresholds[closestIndex]
+                : Math.round(rawThreshold);
         }
 
         function getClosestSweepIndex(threshold: number): number {

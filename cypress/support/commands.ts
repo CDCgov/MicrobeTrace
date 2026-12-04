@@ -5,7 +5,7 @@ import { byTestId, testIds } from './selectors';
 
 type FileLoadOptions = {
   name: string;
-  datatype: 'link' | 'node' | 'matrix' | 'fasta' | 'newick' | 'network' | 'MT/other';
+  datatype: 'link' | 'node' | 'matrix' | 'fasta' | 'maple' | 'newick' | 'network' | 'MT/other';
   field1?: string;
   field2?: string;
   field3?: string;
@@ -81,7 +81,7 @@ export const getMimeTypeFromFilename = (name: string): string => {
   if (ext === 'cx' || ext === 'cx2') return 'application/json';
   if (ext === 'dot' || ext === 'gv') return 'text/vnd.graphviz';
   if (ext === 'gml') return 'text/plain';
-  if (ext === 'fasta' || ext === 'fas' || ext === 'fa' || ext === 'nwk' || ext === 'newick') {
+  if (ext === 'fasta' || ext === 'fas' || ext === 'fa' || ext === 'maple' || ext === 'nwk' || ext === 'newick') {
     return 'text/plain';
   }
   if (ext === 'xlsx') return 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
@@ -236,7 +236,9 @@ Cypress.Commands.add('enableTimelineMode', (variableLabel = 'Date of symptom ons
   cy.contains('.nav-link:visible', 'Timeline').click({ force: true });
   cy.get('#timeline-config').should('exist');
 
-  closeVisibleSelectOverlays();
+  cy.contains('.p-dialog-title:visible', 'Global Settings', { timeout: 15000 })
+    .closest('.p-dialog')
+    .should('be.visible');
   cy.get('.p-dialog:visible #node-timeline-variable').click({ force: true });
   cy.get(visibleSelectOverlay, { timeout: 15000 })
     .last()

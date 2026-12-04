@@ -78,7 +78,7 @@ describe('Phylogenetic Tree View', () => {
       cy.get('#node-color-variable').click()
       cy.get('li[role="option"]').contains('None').click()
       cy.wait(100);
-      cy.get('#node-color').invoke('val', '#00ff00').trigger('input');
+      cy.get('#node-color').invoke('val', '#00ff00').trigger('change');
 
       cy.wait(100);
       cy.get(selectors.treeSvg).find('g.tidytree-node-leaf circle').first().should('have.css', 'fill', 'rgb(0, 255, 0)');

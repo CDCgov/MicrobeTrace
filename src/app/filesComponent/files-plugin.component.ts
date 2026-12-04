@@ -1,4 +1,4 @@
-import { Component, Output, EventEmitter, OnInit, Inject, ElementRef, ChangeDetectionStrategy, ChangeDetectorRef, NgZone, HostListener } from '@angular/core';
+import { Component, Output, EventEmitter, OnInit, OnDestroy, Inject, ElementRef, ChangeDetectionStrategy, ChangeDetectorRef, NgZone, HostListener } from '@angular/core';
 import { CommonService } from '../contactTraceCommonServices/common.service';
 import * as XLSX from 'xlsx';
 import * as Papa from 'papaparse';
@@ -17,6 +17,7 @@ import { Subject, Subscription, takeUntil } from 'rxjs';
 import { CommonStoreService } from '@app/contactTraceCommonServices/common-store.services';
 import { EmbedHandoffService } from '@app/embed/embed-handoff.service';
 import { EmbedLaunchOptionsV1, EmbedVariableColorScaleV1, ImportedEmbedFile } from '@app/embed/embed-handoff.types';
+import { applyEmbedMapSettingsToWidgets } from '@app/embed/embed-map-launch-settings';
 import {
   extractGeoJSONFeatureLocations,
   GEOJSON_FEATURE_ID_FIELD,
@@ -32,6 +33,18 @@ import { GraphMLService } from '@app/contactTraceCommonServices/graphml.service'
 import { clampNegativeBranchLengthsToZero } from '@app/workers/phylogenetic-tree-utils';
 import { findRecommendedThresholdIndex } from '@app/contactTraceCommonServices/threshold-analysis';
 import { FEATURE_FLAGS } from '@app/feature-flags';
+import { DEFAULT_ALLELIC_MISSING_TOKENS } from '@app/features/tree-analytics/analysis/allelic-analysis';
+import { AllelicTreeComputeService } from '@app/features/tree-analytics/services/allelic-tree-compute.service';
+import { AllelicTreeSessionService } from '@app/features/tree-analytics/services/allelic-tree-session.service';
+import { looksLikeMapleAlignment, parseMapleAlignment } from '@app/helperClasses/maple-format';
+import {
+  buildUncertaintyMissingnessLayer,
+  describeEvidenceValueState,
+  EVIDENCE_VALUE_STATES,
+  type EvidenceScopeState,
+  type EvidenceValueState,
+  type UncertaintyMissingnessLayerState
+} from '@app/contactTraceCommonServices/uncertainty-missingness.model';
 
 interface FileTableOption {
   label: string;
@@ -54,6 +67,31 @@ interface AddToTableOptions {
   predictFields?: boolean;
 }
 
+interface AllelicFileConfiguration {
+  version: 1;
+  sampleIdColumn: string;
+  locusColumns: string[];
+  missingTokens: string[];
+  distanceMethod: 'mismatch-count' | 'normalized-mismatch';
+  minimumComparableFraction: number;
+}
+
+interface AllelicImportPreview {
+  sampleCount: number;
+  locusCount: number;
+  uniqueProfileCount: number;
+  missingCellCount: number;
+  missingCellFraction: number;
+  missingIdCount: number;
+  duplicateIds: string[];
+}
+
+interface EvidenceReviewScope {
+  key: 'node' | 'link';
+  label: string;
+  state: EvidenceScopeState;
+}
+
 
 @Component({
     selector: 'FilesComponent',
@@ -63,27 +101,31 @@ interface AddToTableOptions {
     standalone: false
 })
 
-export class FilesComponent extends BaseComponentDirective implements OnInit {
+export class FilesComponent extends BaseComponentDirective implements OnInit, OnDestroy {
 
   @Output() LoadDefaultVisualizationEvent = new EventEmitter();
 
   readonly smartLaunchEnabled = FEATURE_FLAGS.smartLaunch;
+  readonly allelicTreeEnabled = FEATURE_FLAGS.allelicTree;
 
   auspiceUrlVal: any;
 
   SelectedDefaultDistanceMetricVariable: string = "snps";
   SelectedAmbiguityResolutionStrategyVariable: string = "AVERAGE";
   SelectedAmbiguityThresholdVariable: any = 0.015;
+  SelectedTn93MinimumOverlapVariable: any = 100;
   SelectedDefaultDistanceThresholdVariable: any = 16;
   SelectedDefaultViewVariable: string = "2D Network";
   readonly DefaultViewOptions: string[] = [
     '2D Network',
     '3D Network',
+    'Allelic Tree',
     'Transmission Chain Explorer',
     'Epi Curve',
     'Sankey',
     'Table',
     'Network Statistics',
+    'Cluster Priorities',
     'Crosstab',
     'Map',
     'Bubble',
@@ -136,6 +178,16 @@ export class FilesComponent extends BaseComponentDirective implements OnInit {
   displayFileSettings: boolean = false;
   displaySequenceSettings: boolean = false;
   displayloadingInformationModal: boolean = false;
+  displayAllelicTreeSettings: boolean = false;
+  allelicConfigurationStep = 1;
+  allelicConfigurationRow: FileTableRow | null = null;
+  allelicSampleIdColumn = '';
+  allelicLocusColumns: string[] = [];
+  allelicMissingTokensText = DEFAULT_ALLELIC_MISSING_TOKENS.join(', ');
+  allelicDistanceMethod: 'mismatch-count' | 'normalized-mismatch' = 'mismatch-count';
+  allelicMinimumComparablePercent = 80;
+  allelicImportPreview: AllelicImportPreview | null = null;
+  displayEvidenceReview: boolean = false;
   handoffError: string | null = null;
   private smartLaunchRequested: boolean = false;
 
@@ -143,11 +195,139 @@ export class FilesComponent extends BaseComponentDirective implements OnInit {
     return !this.isLoadingFiles && (this.commonService.session?.files?.length ?? 0) > 0;
   }
 
+  get uncertaintyLayer(): UncertaintyMissingnessLayerState {
+    return this.commonService.session?.data?.uncertainty;
+  }
+
+  get evidenceReviewScopes(): EvidenceReviewScope[] {
+    const layer = this.uncertaintyLayer;
+    if (!layer) {
+      return [];
+    }
+
+    return [
+      { key: 'node', label: 'Node evidence', state: layer.node },
+      { key: 'link', label: 'Link evidence', state: layer.link }
+    ].filter(scope => scope.state?.summary?.mappedFieldCount > 0) as EvidenceReviewScope[];
+  }
+
+  get hasEvidenceReview(): boolean {
+    return this.evidenceReviewScopes.length > 0;
+  }
+
+  get evidenceMappedFieldCount(): number {
+    return this.evidenceReviewScopes.reduce(
+      (total, scope) => total + scope.state.summary.mappedFieldCount,
+      0
+    );
+  }
+
+  get evidenceAttentionCount(): number {
+    return this.evidenceReviewScopes.reduce(
+      (total, scope) => total + scope.state.summary.attentionCount,
+      0
+    );
+  }
+
+  get evidenceIssueCount(): number {
+    return this.evidenceReviewScopes.reduce(
+      (total, scope) => total + scope.state.summary.issueCount,
+      0
+    );
+  }
+
+  private getEvidencePreviewRecords(file: any): any[] {
+    const extension = String(file?.extension || file?.name?.split('.').pop() || '').toLowerCase();
+
+    try {
+      if (extension === 'xlsx' || extension === 'xls') {
+        const workbook = XLSX.read(file.contents, { type: 'array', cellDates: true, dateNF: 'mm/dd/yyyy' });
+        return XLSX.utils.sheet_to_json(workbook.Sheets[workbook.SheetNames[0]], {
+          dateNF: 'mm/dd/yyyy',
+          raw: false
+        });
+      }
+
+      if (extension === 'json') {
+        const parsed = typeof file.contents === 'string' ? JSON.parse(file.contents) : file.contents;
+        return Array.isArray(parsed) ? parsed : [];
+      }
+
+      if (typeof file?.contents === 'string') {
+        const parsed = Papa.parse<Record<string, any>>(file.contents, {
+          header: true,
+          skipEmptyLines: true
+        });
+        return Array.isArray(parsed.data) ? parsed.data : [];
+      }
+    } catch (error) {
+      console.warn(`Unable to prepare evidence preview for ${file?.name || 'uploaded file'}.`, error);
+    }
+
+    return [];
+  }
+
+  /**
+   * Builds a lightweight evidence summary as soon as tabular files are staged.
+   * The launch pipeline replaces this preview with the normalized node/link
+   * layer after it has applied mappings, merges, and generated records.
+   */
+  private refreshPreLaunchEvidenceReview(): void {
+    if (this.commonService.session?.network?.launched) {
+      return;
+    }
+
+    const nodeRecords: any[] = [];
+    const linkRecords: any[] = [];
+    const nodeFields = new Set<string>();
+    const linkFields = new Set<string>();
+
+    (this.commonService.session?.files || []).forEach(file => {
+      const scope = file?.format === 'node' ? 'node' : file?.format === 'link' ? 'link' : null;
+      if (!scope) {
+        return;
+      }
+
+      const records = this.getEvidencePreviewRecords(file);
+      const targetRecords = scope === 'node' ? nodeRecords : linkRecords;
+      const targetFields = scope === 'node' ? nodeFields : linkFields;
+
+      records.forEach(record => {
+        if (!record || typeof record !== 'object') {
+          return;
+        }
+        targetRecords.push(record);
+        Object.keys(record).forEach(field => targetFields.add(field));
+      });
+    });
+
+    this.commonService.session.data.uncertainty = buildUncertaintyMissingnessLayer(
+      nodeRecords,
+      Array.from(nodeFields),
+      linkRecords,
+      Array.from(linkFields)
+    );
+  }
+
+  getEvidenceStateRows(scope: EvidenceScopeState): Array<{ state: EvidenceValueState; label: string; count: number }> {
+    return EVIDENCE_VALUE_STATES.map(state => ({
+      state,
+      label: describeEvidenceValueState(state),
+      count: scope.summary.stateCounts[state]
+    })).filter(row => row.count > 0);
+  }
+
+  openEvidenceReview(): void {
+    this.displayEvidenceReview = true;
+  }
+
   readonly fileTableFormatOptions: FileTableOption[] = [
     { label: 'Link', value: 'link' },
     { label: 'Node', value: 'node' },
+    ...(FEATURE_FLAGS.allelicTree ? [{ label: 'Allele profile', value: 'allele' }] : []),
     { label: 'Matrix', value: 'matrix' },
     { label: 'FASTA', value: 'fasta' },
+    { label: 'MAPLE', value: 'maple' },
     { label: 'Newick', value: 'newick' },
     { label: 'Auspice', value: 'auspice' },
     { label: 'GeoJSON', value: 'geojson' },
@@ -185,7 +365,9 @@ export class FilesComponent extends BaseComponentDirective implements OnInit {
     private embedHandoffService: EmbedHandoffService,
     private ngZone: NgZone,
     private workerComputeService: WorkerComputeService,
-    private graphMLService: GraphMLService
+    private graphMLService: GraphMLService,
+    private allelicTreeComputeService: AllelicTreeComputeService,
+    private allelicTreeSessionService: AllelicTreeSessionService
     ) {
 
     super(elRef.nativeElement);
@@ -404,6 +586,9 @@ export class FilesComponent extends BaseComponentDirective implements OnInit {
       this.matchFileTableHeaders(row, detectedFormat);
     }
     this.applyFileTableRowMetadata(row);
+    if (detectedFormat === 'allele') {
+      this.setDefaultView('Allelic Tree');
+    }
     this.setLaunchButtonsDisabled(false, true);
 
     return row;
@@ -444,6 +629,17 @@ export class FilesComponent extends BaseComponentDirective implements OnInit {
   }
 
   private matchFileTableHeaders(row: FileTableRow, type: string): void {
+    if (type === 'allele') {
+      const preferredFields = ['sample_id', 'Sample ID', 'SampleID', 'isolate_id', 'Isolate ID', 'isolate', 'strain', 'accession', '_id', 'id', 'ID'];
+      const selected = row.file?.field1;
+      row.field1 = selected && this.commonService.includes(row.headers, selected)
+        ? selected
+        : preferredFields.find(field => this.commonService.includes(row.headers, field)) || row.headers[0] || 'None';
+      row.field2 = 'None';
+      row.field3 = 'None';
+      return;
+    }
+
     if (type === 'geojson') {
       const preferredFields = ['_id', 'id', 'ID', 'Id', 'node_id', 'nodeId', 'Node ID', 'NodeID', 'Sample ID', 'SampleID', 'sample_id', 'name', 'Name'];
       const selected = row.file?.field1;
@@ -457,11 +653,13 @@ export class FilesComponent extends BaseComponentDirective implements OnInit {
       return;
     }
 
-    const sourceHeaders = type === 'node' ? ['ID', 'Id', 'id'] : ['SOURCE', 'Source', 'source'];
+    const sourceHeaders = type === 'node'
+      ? ['id']
+      : ['source', 'src', 'from', 'sequence1', 'seq1', 'sample1'];
     const targetHeaders = type === 'node'
-      ? ['SEQUENCE', 'SEQ', 'Sequence', 'sequence', 'seq']
-      : ['TARGET', 'Target', 'target'];
-    const distanceHeaders = ['length', 'Length', 'distance', 'Distance', 'snps', 'SNPs', 'tn93', 'TN93'];
+      ? ['sequence', 'seq']
+      : ['target', 'tgt', 'to', 'sequence2', 'seq2', 'sample2'];
+    const distanceHeaders = ['length', 'distance', 'dist', 'snps', 'snpdistance', 'geneticdistance', 'tn93'];
     const explicitSelections = [row.file?.field1, row.file?.field2, row.file?.field3];
     [sourceHeaders, targetHeaders, distanceHeaders].forEach((list, index) => {
       const existingSelection = explicitSelections[index];
@@ -472,11 +670,9 @@ export class FilesComponent extends BaseComponentDirective implements OnInit {
 
       let selectedValue = 'None';
 
-      list.forEach(title => {
-        if (this.commonService.includes(row.headers, title)) {
-          selectedValue = title;
-        }
-      });
+      const normalizedOptions = new Set(list.map(title => this.normalizeFileTypeSignal(title)));
+      const matchedHeader = row.headers.find(header => normalizedOptions.has(this.normalizeFileTypeSignal(header)));
+      if (matchedHeader) selectedValue = matchedHeader;
 
       if (selectedValue === 'None' &&
         !(index === 1 && type === 'node') &&
@@ -507,7 +703,9 @@ export class FilesComponent extends BaseComponentDirective implements OnInit {
 
   getFileTableFieldLabel(row: FileTableRow, fieldNumber: number): string {
     if (fieldNumber === 1) {
-      return row.format === 'node' || row.format === 'geojson' ? 'ID' : 'Source';
+      return row.format === 'allele'
+        ? 'Sample ID'
+        : row.format === 'node' || row.format === 'geojson' ? 'ID' : 'Source';
     }
 
     if (fieldNumber === 2) {
@@ -532,23 +730,126 @@ export class FilesComponent extends BaseComponentDirective implements OnInit {
   isFileTableFieldVisible(row: FileTableRow, fieldNumber: number): boolean {
     return row.format === 'link' ||
       (row.format === 'node' && fieldNumber < 3) ||
+      (row.format === 'allele' && fieldNumber === 1) ||
       (row.format === 'geojson' && fieldNumber === 1);
   }
 
   onFileTableFormatChange(row: FileTableRow, format: string): void {
     row.format = format;
 
-    if (format === 'node' || format === 'link' || format === 'geojson') {
+    if (format === 'node' || format === 'link' || format === 'geojson' || format === 'allele') {
       this.matchFileTableHeaders(row, format);
     }
 
     this.applyFileTableRowMetadata(row);
+    if (format === 'allele') {
+      this.setDefaultView('Allelic Tree');
+    }
+    this.refreshPreLaunchEvidenceReview();
     this.setLaunchButtonsDisabled(false, true);
   }
 
   onFileTableFieldChange(row: FileTableRow, fieldNumber: number, value: any): void {
     this.assignFileTableField(row, fieldNumber, value);
     this.applyFileTableRowMetadata(row);
+  }
+
+  getAllelicProfileSummary(row: FileTableRow): string {
+    const configuration = this.getAllelicFileConfiguration(row.file, row);
+    const method = configuration.distanceMethod === 'normalized-mismatch' ? 'normalized mismatch' : 'mismatch count';
+    return `${configuration.locusColumns.length.toLocaleString()} loci · ${method} · ${Math.round(configuration.minimumComparableFraction * 100)}% minimum overlap`;
+  }
+
+  openAllelicConfiguration(row: FileTableRow): void {
+    const configuration = this.getAllelicFileConfiguration(row.file, row);
+    this.allelicConfigurationRow = row;
+    this.allelicConfigurationStep = 1;
+    this.allelicSampleIdColumn = configuration.sampleIdColumn;
+    this.allelicLocusColumns = [...configuration.locusColumns];
+    this.allelicMissingTokensText = configuration.missingTokens.join(', ');
+    this.allelicDistanceMethod = configuration.distanceMethod;
+    this.allelicMinimumComparablePercent = Math.round(configuration.minimumComparableFraction * 100);
+    this.refreshAllelicImportPreview();
+    this.displayAllelicTreeSettings = true;
+  }
+
+  closeAllelicConfiguration(): void {
+    this.displayAllelicTreeSettings = false;
+    this.allelicConfigurationRow = null;
+  }
+
+  onAllelicSampleIdChange(value: string): void {
+    const previous = this.allelicSampleIdColumn;
+    this.allelicSampleIdColumn = value;
+    this.allelicLocusColumns = this.allelicLocusColumns.filter(column => column !== value);
+    if (previous && previous !== value && this.allelicConfigurationRow?.headers.includes(previous)) {
+      this.allelicLocusColumns = [...this.allelicLocusColumns, previous]
+        .filter((column, index, columns) => columns.indexOf(column) === index);
+    }
+    this.refreshAllelicImportPreview();
+  }
+
+  onAllelicLocusToggle(column: string, checked: boolean): void {
+    this.allelicLocusColumns = checked
+      ? [...this.allelicLocusColumns, column].filter((value, index, values) => values.indexOf(value) === index)
+      : this.allelicLocusColumns.filter(value => value !== column);
+    this.refreshAllelicImportPreview();
+  }
+
+  onAllelicMissingTokensChange(value: string): void {
+    this.allelicMissingTokensText = value;
+    this.refreshAllelicImportPreview();
+  }
+
+  isAllelicLocusSelected(column: string): boolean {
+    return this.allelicLocusColumns.includes(column);
+  }
+
+  get allelicConfigurationCanContinue(): boolean {
+    return Boolean(
+      this.allelicSampleIdColumn
+      && this.allelicLocusColumns.length
+      && this.allelicImportPreview
+      && this.allelicImportPreview.missingIdCount === 0
+      && this.allelicImportPreview.duplicateIds.length === 0
+    );
+  }
+
+  get allelicEstimatedPairCount(): number {
+    const profiles = this.allelicImportPreview?.uniqueProfileCount ?? 0;
+    return profiles > 1 ? profiles * (profiles - 1) / 2 : 0;
+  }
+
+  get allelicWorkloadSummary(): string {
+    const pairCount = this.allelicEstimatedPairCount;
+    if (pairCount >= 2_000_000) {
+      return 'Large browser workload. Keep this tab open; calculation may take several minutes and can be cancelled.';
+    }
+    if (pairCount >= 250_000) {
+      return 'Moderate browser workload. Calculation runs in a background worker and can be cancelled.';
+    }
+    return 'Interactive browser workload. Calculation runs in a background worker.';
+  }
+
+  previousAllelicConfigurationStep(): void {
+    this.allelicConfigurationStep = Math.max(1, this.allelicConfigurationStep - 1);
+  }
+
+  nextAllelicConfigurationStep(): void {
+    if (!this.allelicConfigurationCanContinue) return;
+    this.allelicConfigurationStep = Math.min(4, this.allelicConfigurationStep + 1);
+  }
+
+  saveAllelicConfiguration(): void {
+    const row = this.allelicConfigurationRow;
+    if (!row || !this.allelicConfigurationCanContinue) return;
+    const configuration = this.buildAllelicFileConfiguration();
+    row.field1 = configuration.sampleIdColumn;
+    row.file.allelicTreeConfiguration = configuration;
+    this.applyFileTableRowMetadata(row);
+    this.setDefaultView('Allelic Tree');
+    this.closeAllelicConfiguration();
+    this.refreshTemplateState();
   }
 
   resetFileInput(event: Event): void {
@@ -583,6 +884,7 @@ export class FilesComponent extends BaseComponentDirective implements OnInit {
 
     this.removeFile(row.fileName);
     this.fileTableRows = this.fileTableRows.filter(existingRow => existingRow !== row);
+    this.refreshPreLaunchEvidenceReview();
 
     if (this.commonService.session.files.length === 0) {
       this.setLaunchButtonsDisabled(true);
@@ -622,19 +924,22 @@ export class FilesComponent extends BaseComponentDirective implements OnInit {
     const threshold = widgets['link-threshold'] ?? 16;
     const ambiguityStrategy = widgets['ambiguity-resolution-strategy'] ?? 'AVERAGE';
     const ambiguityThreshold = widgets['ambiguity-threshold'] ?? 0.015;
+    const minimumOverlap = widgets['tn93-minimum-overlap'] ?? 100;
     const defaultView = this.normalizeDefaultView(widgets['default-view']);
 
     this.SelectedDefaultDistanceMetricVariable = metric;
     this.SelectedDefaultDistanceThresholdVariable = threshold;
     this.SelectedAmbiguityResolutionStrategyVariable = ambiguityStrategy;
     this.SelectedAmbiguityThresholdVariable = ambiguityThreshold;
+    this.SelectedTn93MinimumOverlapVariable = minimumOverlap;
     this.SelectedDefaultViewVariable = defaultView;
     widgets['default-view'] = defaultView;
 
     $('#default-distance-metric').val(metric);
-    $('#default-distance-threshold').attr('step', metric === 'snps' ? 1 : 0.001).val(threshold);
+    $('#default-distance-threshold').attr('step', this.getDefaultDistanceThresholdInputStep()).val(threshold);
     $('#ambiguity-resolution-strategy').val(ambiguityStrategy);
     $('#ambiguity-threshold').val(ambiguityThreshold);
+    $('#tn93-minimum-overlap').val(minimumOverlap);
     $('#default-view').val(defaultView);
 
     if (metric === 'snps') {
@@ -643,7 +948,7 @@ export class FilesComponent extends BaseComponentDirective implements OnInit {
       $('#ambiguities-row').slideDown();
     }
 
-    if (ambiguityStrategy === 'HIVTRACE-G') {
+    if (ambiguityStrategy === 'HIVTRACE-G' || ambiguityStrategy === 'RESOLVE') {
       $('#ambiguity-threshold-row').slideDown();
     } else {
       $('#ambiguity-threshold-row').slideUp();
@@ -921,7 +1226,7 @@ export class FilesComponent extends BaseComponentDirective implements OnInit {
       } else {
         $('#ambiguities-row').slideDown();
         $('#default-distance-threshold') //, #link-threshold')
-          .attr('step', 0.001)
+          .attr('step', 'any')
           .val(0.015);
         this.SelectedDefaultDistanceThresholdVariable = 0.015;
         this.commonService.session.style.widgets['link-threshold'] = 0.015;
@@ -1037,7 +1342,7 @@ export class FilesComponent extends BaseComponentDirective implements OnInit {
     // console.log('session: ', this.commonService?.session?.files, this.commonService.session.files.length);
   }
 
-  private setDefaultDistanceControls(metric: 'snps' | 'tn93', threshold: number, step: number): void {
+  private setDefaultDistanceControls(metric: 'snps' | 'tn93', threshold: number): void {
     this.commonService.session.style.widgets['default-distance-metric'] = metric;
     this.commonService.session.style.widgets['link-threshold'] = threshold;
     this.SelectedDefaultDistanceMetricVariable = metric;
@@ -1046,7 +1351,7 @@ export class FilesComponent extends BaseComponentDirective implements OnInit {
     this.commonService.GlobalSettingsModel.SelectedDistanceMetricVariable = metric;
     this.commonService.GlobalSettingsModel.SelectedLinkThresholdVariable = threshold;
     $('#default-distance-metric').val(metric);
-    $('#default-distance-threshold').attr('step', step).val(threshold);
+    $('#default-distance-threshold').attr('step', this.getDefaultDistanceThresholdInputStep()).val(threshold);
 
     const microbeTrace = this.commonService.visuals?.microbeTrace;
     if (microbeTrace) {
@@ -1062,11 +1367,12 @@ export class FilesComponent extends BaseComponentDirective implements OnInit {
     const widgets = this.commonService.session.style.widgets;
     const datasetName = launch?.datasetName ?? metadataDatasetName;
 
-    if (datasetName) {
+    if (datasetName || launch?.networkDistanceSource) {
       const meta = this.commonService.session.meta as any;
       meta.partnerEmbed = {
         ...(meta.partnerEmbed || {}),
-        datasetName,
+        ...(datasetName ? { datasetName } : {}),
+        ...(launch?.networkDistanceSource ? { networkDistanceSource: launch.networkDistanceSource } : {}),
       };
     }
 
@@ -1081,7 +1387,7 @@ export class FilesComponent extends BaseComponentDirective implements OnInit {
       const defaultThreshold = Number.isFinite(currentThreshold) ? currentThreshold : (metric === 'tn93' ? 0.015 : 16);
       const threshold = launch.linkThreshold ?? (launch.distanceMetric ? (metric === 'tn93' ? 0.015 : 16) : defaultThreshold);
 
-      this.setDefaultDistanceControls(metric, threshold, metric === 'tn93' ? 0.001 : 1);
+      this.setDefaultDistanceControls(metric, threshold);
     }
 
     if (launch?.defaultView) {
@@ -1166,6 +1472,16 @@ export class FilesComponent extends BaseComponentDirective implements OnInit {
     }
   }
 
+  private getNetworkDistanceSource(): NonNullable<EmbedLaunchOptionsV1['networkDistanceSource']> {
+    const source = (this.commonService.session.meta as any)?.partnerEmbed?.networkDistanceSource;
+    return source === 'sequences' || source === 'links' || source === 'newick' ? source : 'auto';
+  }
+
+  private shouldUseNetworkDistanceSource(source: Exclude<NonNullable<EmbedLaunchOptionsV1['networkDistanceSource']>, 'auto'>): boolean {
+    const selectedSource = this.getNetworkDistanceSource();
+    return selectedSource === 'auto' || selectedSource === source;
+  }
+
   private applyEmbedVariableColorScale(
     target: 'node' | 'link',
     field: string,
@@ -1193,6 +1509,11 @@ export class FilesComponent extends BaseComponentDirective implements OnInit {
       this.pendingEmbedLaunchOptions = null;
     }
     this.applyEmbedLaunchOptions(pending.launch, pending.metadataDatasetName);
+
+    if (finalize && pending.launch?.mapSettings) {
+      applyEmbedMapSettingsToWidgets(this.commonService.session.style.widgets, pending.launch.mapSettings);
+      this.commonService.visuals?.gisMap?.applyStyleFileSettings?.();
+    }
   }
 
   private applyPatristicDistanceDefaults(maxDistance: number): number {
@@ -1208,7 +1529,7 @@ export class FilesComponent extends BaseComponentDirective implements OnInit {
       const threshold = finiteConfiguredThreshold !== undefined && finiteConfiguredThreshold < 1
         ? finiteConfiguredThreshold
         : 0.015;
-      this.setDefaultDistanceControls('tn93', threshold, 0.001);
+      this.setDefaultDistanceControls('tn93', threshold);
       return threshold;
     }
 
@@ -1216,12 +1537,12 @@ export class FilesComponent extends BaseComponentDirective implements OnInit {
       const threshold = finiteConfiguredThreshold !== undefined && finiteConfiguredThreshold >= 1
         ? finiteConfiguredThreshold
         : 16;
-      this.setDefaultDistanceControls('snps', threshold, 1);
+      this.setDefaultDistanceControls('snps', threshold);
       return threshold;
     }
 
     const threshold = finiteConfiguredThreshold !== undefined ? finiteConfiguredThreshold : 0.015;
-    this.setDefaultDistanceControls('tn93', threshold, 0.001);
+    this.setDefaultDistanceControls('tn93', threshold);
     return threshold;
   }
 
@@ -1488,7 +1809,7 @@ export class FilesComponent extends BaseComponentDirective implements OnInit {
       this.commonService.updateLegacyNodeSymbols();
     }
 
-    const thresholdOnLaunch = parseFloat(String(
+    const rawThresholdOnLaunch = parseFloat(String(
       $('#default-distance-threshold').val() ??
       this.SelectedDefaultDistanceThresholdVariable ??
       this.commonService.session.style.widgets["link-threshold"]
@@ -1499,6 +1820,12 @@ export class FilesComponent extends BaseComponentDirective implements OnInit {
       this.commonService.session.style.widgets["default-distance-metric"]
     ).toLowerCase();
     const metricOnLaunch = this.commonService.normalizeDistanceMetric(selectedMetricOnLaunch);
+    const thresholdOnLaunch = this.commonService.normalizeDistanceThresholdValue(
+      rawThresholdOnLaunch,
+      'distance',
+      undefined,
+      metricOnLaunch
+    );
     const ambiguityOnLaunch = String(
       $('#ambiguity-resolution-strategy').val() ??
       this.SelectedAmbiguityResolutionStrategyVariable ??
@@ -1509,19 +1836,37 @@ export class FilesComponent extends BaseComponentDirective implements OnInit {
       this.SelectedAmbiguityThresholdVariable ??
       this.commonService.session.style.widgets["ambiguity-threshold"]
     ));
-    const viewOnLaunch = this.normalizeDefaultView(
+    const minimumOverlapOnLaunch = Math.max(0, Math.floor(parseFloat(String(
+      $('#tn93-minimum-overlap').val() ??
+      this.SelectedTn93MinimumOverlapVariable ??
+      this.commonService.session.style.widgets["tn93-minimum-overlap"] ??
+      100
+    ))));
+    const configuredViewOnLaunch = this.normalizeDefaultView(
       $('#default-view').val() ??
       this.SelectedDefaultViewVariable ??
       this.commonService.session.style.widgets["default-view"]
     );
+    const isAllelicTreeLaunch = this.commonService.session.files.some(file => file.format === 'allele');
+    const viewOnLaunch = isAllelicTreeLaunch
+      ? 'Allelic Tree'
+      : configuredViewOnLaunch;
 
     if (options.resetSettings) {
       this.resetSettingsForLaunch();
     }
 
+    // The allelic workspace owns its metadata legend and styling controls, so
+    // the general network key tables would only consume canvas space at launch.
+    // Users can still open/dock those tables later from another compatible view.
+    if (isAllelicTreeLaunch) {
+      this.commonService.visuals?.microbeTrace?.resetKeyTablesForNewDataset?.('Hide');
+    }
+
 
     console.log('launch click');
     this.commonService.resetData();
+    this.allelicTreeSessionService.setAnalysis(null);
     this.commonService.session.meta.smartLaunchRecommendation = null;
     this.commonService.session.network.launched = true;
     this.refreshTemplateState();
@@ -1535,6 +1880,10 @@ export class FilesComponent extends BaseComponentDirective implements OnInit {
     this.commonService.session.style.widgets["ambiguity-resolution-strategy"] = ambiguityOnLaunch;
     this.SelectedAmbiguityThresholdVariable = ambiguityThresholdOnLaunch;
     this.commonService.session.style.widgets["ambiguity-threshold"] = ambiguityThresholdOnLaunch;
+    this.SelectedTn93MinimumOverlapVariable = Number.isFinite(minimumOverlapOnLaunch)
+      ? minimumOverlapOnLaunch
+      : 100;
+    this.commonService.session.style.widgets["tn93-minimum-overlap"] = this.SelectedTn93MinimumOverlapVariable;
     this.commonService.session.style.widgets["default-view"] = viewOnLaunch;
     this.commonService.GlobalSettingsModel.SelectedDistanceMetricVariable = metricOnLaunch;
     this.store.setMetricChanged(metricOnLaunch);
@@ -1567,9 +1916,126 @@ export class FilesComponent extends BaseComponentDirective implements OnInit {
   }
 
   /**
-   * Processes all files in following order (auspice, newick, matrix, link, node, fasta).
+   * Processes all files in following order (auspice, newick, matrix, link, node, MAPLE, FASTA).
    * Adds/Updates nodes and links. After processing all files, calls processData.
    */
+  private getAllelicProfileText(file: any): string {
+    const extension = String(file?.extension ?? file?.name?.split('.').pop() ?? '').toLowerCase();
+    if (extension === 'xls' || extension === 'xlsx') {
+      const workbook = XLSX.read(file.contents, { type: 'array', cellDates: false, raw: true });
+      return XLSX.utils.sheet_to_csv(workbook.Sheets[workbook.SheetNames[0]]);
+    }
+    if (extension === 'json') {
+      const data = typeof file.contents === 'string' ? JSON.parse(file.contents) : file.contents;
+      return Papa.unparse(Array.isArray(data) ? data : [data]);
+    }
+    if (typeof file.contents !== 'string') {
+      throw new Error('Allele profiles must be provided as CSV, TSV, Excel, or tabular JSON data.');
+    }
+    return file.contents;
+  }
+
+  private parseAllelicMissingTokens(value: string): string[] {
+    const tokens = value.split(',').map(token => token.trim());
+    if (value.trim().startsWith(',')) tokens.unshift('');
+    const normalized = tokens.map(token => token.toLocaleUpperCase());
+    if (!normalized.includes('')) tokens.unshift('');
+    return tokens.filter((token, index, values) => values.indexOf(token) === index);
+  }
+
+  private getAllelicFileConfiguration(file: any, row?: FileTableRow): AllelicFileConfiguration {
+    const saved = file?.allelicTreeConfiguration as Partial<AllelicFileConfiguration> | undefined;
+    const headers = row?.headers ?? this.fileTableRows.find(candidate => candidate.file === file)?.headers ?? [];
+    const sampleIdColumn = String(saved?.sampleIdColumn || file?.field1 || headers[0] || '');
+    const locusColumns = (saved?.locusColumns?.length
+      ? saved.locusColumns
+      : headers.filter(header => header !== sampleIdColumn))
+      .filter(column => column && column !== sampleIdColumn && (!headers.length || headers.includes(column)));
+    const minimumComparableFraction = Number(saved?.minimumComparableFraction);
+    return {
+      version: 1,
+      sampleIdColumn,
+      locusColumns,
+      missingTokens: saved?.missingTokens?.length ? [...saved.missingTokens] : [...DEFAULT_ALLELIC_MISSING_TOKENS],
+      distanceMethod: saved?.distanceMethod === 'normalized-mismatch' ? 'normalized-mismatch' : 'mismatch-count',
+      minimumComparableFraction: Number.isFinite(minimumComparableFraction)
+        ? Math.max(0, Math.min(1, minimumComparableFraction))
+        : 0.8,
+    };
+  }
+
+  private buildAllelicFileConfiguration(): AllelicFileConfiguration {
+    return {
+      version: 1,
+      sampleIdColumn: this.allelicSampleIdColumn,
+      locusColumns: [...this.allelicLocusColumns],
+      missingTokens: this.parseAllelicMissingTokens(this.allelicMissingTokensText),
+      distanceMethod: this.allelicDistanceMethod,
+      minimumComparableFraction: Math.max(0, Math.min(100, Number(this.allelicMinimumComparablePercent) || 0)) / 100,
+    };
+  }
+
+  get allelicAvailableLocusColumns(): string[] {
+    return (this.allelicConfigurationRow?.headers ?? []).filter(header => header !== this.allelicSampleIdColumn);
+  }
+
+  refreshAllelicImportPreview(): void {
+    const row = this.allelicConfigurationRow;
+    if (!row) {
+      this.allelicImportPreview = null;
+      return;
+    }
+    const parsed = Papa.parse<Record<string, unknown>>(this.getAllelicProfileText(row.file), {
+      header: true,
+      skipEmptyLines: 'greedy',
+    });
+    const missingTokens = new Set(this.parseAllelicMissingTokens(this.allelicMissingTokensText)
+      .map(token => token.toLocaleLowerCase()));
+    const seenIds = new Set<string>();
+    const duplicateIds = new Set<string>();
+    const profileKeys = new Set<string>();
+    let missingIdCount = 0;
+    let missingCellCount = 0;
+    parsed.data.forEach(record => {
+      const sampleId = String(record?.[this.allelicSampleIdColumn] ?? '').trim();
+      if (!sampleId) missingIdCount++;
+      else if (seenIds.has(sampleId)) duplicateIds.add(sampleId);
+      else seenIds.add(sampleId);
+      const profile = this.allelicLocusColumns.map(column => {
+        const value = String(record?.[column] ?? '').trim();
+        if (missingTokens.has(value.toLocaleLowerCase())) {
+          missingCellCount++;
+          return null;
+        }
+        return value;
+      });
+      profileKeys.add(JSON.stringify(profile));
+    });
+    const totalCells = parsed.data.length * this.allelicLocusColumns.length;
+    this.allelicImportPreview = {
+      sampleCount: parsed.data.length,
+      locusCount: this.allelicLocusColumns.length,
+      uniqueProfileCount: profileKeys.size,
+      missingCellCount,
+      missingCellFraction: totalCells > 0 ? missingCellCount / totalCells : 0,
+      missingIdCount,
+      duplicateIds: Array.from(duplicateIds).sort(),
+    };
+  }
+
+  private getAllelicLocusColumns(file: any): string[] {
+    const saved = file?.allelicTreeConfiguration as AllelicFileConfiguration | undefined;
+    if (saved?.locusColumns?.length) {
+      return saved.locusColumns.filter(column => column !== file.field1);
+    }
+    const row = this.fileTableRows.find(candidate => candidate.file === file || candidate.fileName === file.name);
+    if (row?.headers?.length) {
+      return row.headers.filter(header => header && header !== file.field1);
+    }
+    const parsed = Papa.parse(this.getAllelicProfileText(file), { header: true, preview: 1 });
+    return (parsed.meta.fields ?? []).map(header => String(header).trim()).filter(header => header && header !== file.field1);
+  }
+
   creatLaunchSequences(loadGeneration: number = this.commonService.getDataLoadGeneration()) {
     const isCurrentLoad = () => this.commonService.isCurrentDataLoad(loadGeneration);
     if (!isCurrentLoad()) {
@@ -1589,12 +2055,12 @@ export class FilesComponent extends BaseComponentDirective implements OnInit {
 
     // GeoJSON location files are merged in processData() after node-producing inputs
     // have populated session.data.nodes.
-    const hierarchy = ['geojson', 'auspice', 'newick', 'matrix', 'network', 'graphml', 'link', 'node', 'fasta'];
+    const hierarchy = ['geojson', 'auspice', 'newick', 'matrix', 'network', 'graphml', 'link', 'node', 'maple', 'fasta', 'allele'];
     this.commonService.session.files.sort((a, b) => hierarchy.indexOf(a.format) - hierarchy.indexOf(b.format));
 
 
     this.commonService.session.meta.anySequences = this.commonService.session.files.some(file => (
-      file.format === "fasta" ||
+      file.format === "fasta" || file.format === "maple" ||
       (file.format === "node" && !!file.field2 && file.field2 !== "None")
     ));
 
@@ -1624,7 +2090,7 @@ export class FilesComponent extends BaseComponentDirective implements OnInit {
             this.store.setMetricChanged('tn93');
             this.commonService.GlobalSettingsModel.SelectedDistanceMetricVariable = 'tn93';
             $('#default-distance-metric').val('tn93').trigger('change');
-            $('#default-distance-threshold').attr('step', 1).val(0.015).trigger('change');
+            $('#default-distance-threshold').attr('step', 'any').val(0.015).trigger('change');
             this.commonService.session.style.widgets['link-threshold'] = 0.015;
             this.SelectedDefaultDistanceThresholdVariable = '0.015';
             this.onLinkThresholdChange('0.015');
@@ -1692,15 +2158,26 @@ export class FilesComponent extends BaseComponentDirective implements OnInit {
         if(this.commonService.debugMode) {
           console.log(this.commonService.session);
         }
-      } else if (file.format === 'fasta') {
+      } else if (file.format === 'fasta' || file.format === 'maple') {
 
-        this.showMessage(`Parsing ${file.name} as FASTA...`);
+        const sequenceFormat = file.format === 'maple' ? 'MAPLE' : 'FASTA';
+        this.showMessage(`Parsing ${file.name} as ${sequenceFormat}...`);
         let newNodes = 0;
         const parseStart = Date.now();
-        this.commonService.parseFASTA(file.contents).then(seqs => {
+        const parseSequences = file.format === 'maple'
+          ? Promise.resolve().then(() => {
+              const parsed = parseMapleAlignment(file.contents);
+              if (!this.commonService.session.data.reference) {
+                this.commonService.session.data.reference = parsed.reference;
+              }
+              return parsed.sequences;
+            })
+          : this.commonService.parseFASTA(file.contents);
+
+        parseSequences.then(seqs => {
           if (!isCurrentLoad()) return;
 
-          this.commonService.recordPerformanceTiming('ingestion', 'parseFasta', parseStart, {
+          this.commonService.recordPerformanceTiming('ingestion', file.format === 'maple' ? 'parseMaple' : 'parseFasta', parseStart, {
             file: file.name,
             sequences: seqs.length,
             bytes: typeof file.contents === 'string' ? file.contents.length : null
@@ -1716,15 +2193,19 @@ export class FilesComponent extends BaseComponentDirective implements OnInit {
               origin: origin
             }, check);
           }
-          this.commonService.recordPerformanceTiming('ingestion', 'mergeFastaNodes', mergeStart, {
+          this.commonService.recordPerformanceTiming('ingestion', file.format === 'maple' ? 'mergeMapleNodes' : 'mergeFastaNodes', mergeStart, {
             file: file.name,
             newNodes,
             totalSequences: seqs.length
           });
 
-          console.log('FASTA Merge time:', (Date.now() - start).toLocaleString(), 'ms');
-          this.showMessage(` - Parsed ${newNodes} New, ${seqs.length} Total Nodes from FASTA.`);
+          console.log(`${sequenceFormat} Merge time:`, (Date.now() - start).toLocaleString(), 'ms');
+          this.showMessage(` - Parsed ${newNodes} New, ${seqs.length} Total Nodes from ${sequenceFormat}.`);
           if (fileNum === nFiles) this.processData(loadGeneration);
+        }).catch(error => {
+          console.error(`Unable to parse ${sequenceFormat} file ${file.name}:`, error);
+          this.showMessage(` - Unable to parse ${file.name} as ${sequenceFormat}: ${error?.message || error}`);
+          this.commonService.session.network.isFullyLoaded = false;
         });
 
       } else if (file.format === 'network' || file.format === 'graphml') {
@@ -1998,6 +2479,85 @@ export class FilesComponent extends BaseComponentDirective implements OnInit {
               }
             });
           }
+      } else if (file.format === 'allele') {
+
+        this.showMessage(`Validating loci in ${file.name}...`);
+        const configuration = this.getAllelicFileConfiguration(file);
+        const locusColumns = this.getAllelicLocusColumns(file);
+        const build = this.allelicTreeComputeService.build(
+          this.getAllelicProfileText(file),
+          {
+            sourceFileName: file.name,
+            sampleIdColumn: file.field1,
+            locusColumns,
+            missingTokens: configuration.missingTokens,
+            distancePolicy: {
+              method: configuration.distanceMethod,
+              minimumComparableFraction: configuration.minimumComparableFraction,
+              noOverlap: 'exclude',
+            },
+          },
+          progress => {
+            if (isCurrentLoad()) this.showMessage(`${progress.message}...`);
+          },
+        );
+        const cancelBuild = (): void => build.cancel();
+        this.commonService.temp.allelicTreeCancel = cancelBuild;
+
+        build.result.then(analysis => {
+          if (!isCurrentLoad()) return;
+          this.allelicTreeSessionService.setAnalysis(analysis);
+          let newNodes = 0;
+          analysis.samples.forEach(sample => {
+            const node: Record<string, any> = {
+              _id: this.commonService.filterXSS(sample.sampleId),
+              origin,
+              allelic_profile_id: analysis.sampleToProfileId[sample.sampleId],
+              allelic_called_loci: sample.calledLoci,
+              allelic_missing_loci: sample.missingLoci,
+            };
+            analysis.locusIds.forEach((locus, locusIndex) => {
+              node[this.commonService.filterXSS(locus)] = sample.alleles[locusIndex] ?? '';
+            });
+            Object.entries(sample.metadata).forEach(([key, value]) => {
+              node[this.commonService.filterXSS(key)] = this.commonService.filterXSS(value);
+            });
+            Object.keys(node).forEach(field => {
+              if (!this.commonService.includes(this.commonService.session.data.nodeFields, field)) {
+                this.commonService.session.data.nodeFields.push(field);
+              }
+            });
+            newNodes += this.commonService.addNode(node, check);
+          });
+          this.showMessage(` - Built Allelic MST with ${analysis.qc.profileCount.toLocaleString()} profiles, ${analysis.edges.length.toLocaleString()} branches, and ${analysis.componentCount.toLocaleString()} component${analysis.componentCount === 1 ? '' : 's'}.`);
+          analysis.qc.warnings.forEach(warning => this.showMessage(` - ${warning}`));
+          this.commonService.recordPerformanceTiming('ingestion', 'buildAllelicTree', start, {
+            file: file.name,
+            samples: analysis.qc.sampleCount,
+            loci: analysis.qc.locusCount,
+            profiles: analysis.qc.profileCount,
+            branches: analysis.edges.length,
+            components: analysis.componentCount,
+            newNodes,
+          });
+          if (fileNum === nFiles) this.processData(loadGeneration);
+        }).catch((error: any) => {
+          if (!isCurrentLoad()) return;
+          const message = String(error?.message || error);
+          if (message.toLocaleLowerCase().includes('cancelled')) {
+            this.showMessage(' - Allelic MST calculation cancelled. You can adjust the configuration and launch again.');
+          } else {
+            console.error('Allelic tree worker error:', error);
+            this.showMessage(` - Error building Allelic MST: ${message}`);
+          }
+          this.commonService.session.network.isFullyLoaded = false;
+          this.setLaunchButtonsDisabled(false, true);
+        }).finally(() => {
+          if (this.commonService.temp.allelicTreeCancel === cancelBuild) {
+            this.commonService.temp.allelicTreeCancel = null;
+          }
+        });
+
       } else if (file.format === 'node') {
 
         this.showMessage(`Parsing ${file.name} as Node List...`);
@@ -2334,7 +2894,10 @@ export class FilesComponent extends BaseComponentDirective implements OnInit {
             timings: treeReady.timings
           });
 
-          this.applyPatristicDistanceDefaults(treeReady.maxDistance);
+          const useNewickForNetwork = this.shouldUseNetworkDistanceSource('newick');
+          if (useNewickForNetwork) {
+            this.applyPatristicDistanceDefaults(treeReady.maxDistance);
+          }
           const leafNames = treeReady.leafNames?.length
             ? treeReady.leafNames.map(this.commonService.filterXSS)
             : this.workerComputeService.getPatristicLeafNames().map(this.commonService.filterXSS);
@@ -2352,57 +2915,74 @@ export class FilesComponent extends BaseComponentDirective implements OnInit {
             totalLeaves: leafNames.length
           });
 
-          const analysisStart = Date.now();
-          const analysisResult = await this.workerComputeService.collectPatristicDistanceAnalysisEdges(
-            this.commonService.session
-          );
-          if (!isCurrentLoad()) return;
+          let activeThreshold = Number(this.commonService.session.style.widgets['link-threshold']);
+          let newLinks = 0;
+          let links = 0;
+          let guardrail: any = null;
 
-          if (!analysisResult.skipped && analysisResult.edges.length > 0) {
-            this.commonService.setPatristicThresholdAnalysisEdges('distance', leafNames, analysisResult.edges);
-          }
-          this.commonService.recordPerformanceTiming('ingestion', 'buildNewickThresholdAnalysis', analysisStart, {
-            file: file.name,
-            totalPairs: analysisResult.totalPairs,
-            sampledPairs: analysisResult.edges.length,
-            method: analysisResult.method,
-            skipped: analysisResult.skipped,
-            skipReason: analysisResult.skipReason
-          });
+          if (useNewickForNetwork) {
+            const analysisStart = Date.now();
+            const analysisResult = await this.workerComputeService.collectPatristicDistanceAnalysisEdges(
+              this.commonService.session
+            );
+            if (!isCurrentLoad()) return;
 
-          // Newick threshold analysis must be available before the first edge
-          // query so Smart Launch cannot generate a guardrailed partial network
-          // with the pre-launch default and apply its recommendation afterward.
-          await this.applySmartLaunchRecommendation(loadGeneration);
-          if (!isCurrentLoad()) return;
-          const activeThreshold = Number(this.commonService.session.style.widgets['link-threshold']);
-          const requeryStart = Date.now();
-          const patristicResult = await this.workerComputeService.ensurePatristicEdgesForThreshold(
-            activeThreshold,
-            this.commonService.addLink.bind(this.commonService),
-            this.commonService.filterXSS,
-            this.commonService.session,
-            {
-              origin,
-              distanceOrigin: file.name,
-              check,
-              newickString: normalizedNewick,
+            if (!analysisResult.skipped && analysisResult.edges.length > 0) {
+              this.commonService.setPatristicThresholdAnalysisEdges('distance', leafNames, analysisResult.edges);
             }
-          );
+            this.commonService.recordPerformanceTiming('ingestion', 'buildNewickThresholdAnalysis', analysisStart, {
+              file: file.name,
+              totalPairs: analysisResult.totalPairs,
+              sampledPairs: analysisResult.edges.length,
+              method: analysisResult.method,
+              skipped: analysisResult.skipped,
+              skipReason: analysisResult.skipReason
+            });
 
-          if (!isCurrentLoad()) return;
+            // Newick threshold analysis must be available before the first edge
+            // query so Smart Launch cannot generate a guardrailed partial network
+            // with the pre-launch default and apply its recommendation afterward.
+            await this.applySmartLaunchRecommendation(loadGeneration);
+            if (!isCurrentLoad()) return;
+            activeThreshold = Number(this.commonService.session.style.widgets['link-threshold']);
+            const requeryStart = Date.now();
+            const patristicResult = await this.workerComputeService.ensurePatristicEdgesForThreshold(
+              activeThreshold,
+              this.commonService.addLink.bind(this.commonService),
+              this.commonService.filterXSS,
+              this.commonService.session,
+              {
+                origin,
+                distanceOrigin: file.name,
+                check,
+                newickString: normalizedNewick,
+              }
+            );
 
-          this.commonService.recordPerformanceTiming('ingestion', 'computeNewickPatristicEdges', requeryStart, {
-            file: file.name,
-            leaves: leafNames.length,
-            threshold: activeThreshold,
-            totalLinks: patristicResult?.totalLinks ?? 0,
-            newLinks: patristicResult?.newLinks ?? 0
-          });
+            if (!isCurrentLoad()) return;
 
-          let newLinks = patristicResult?.newLinks ?? 0;
-          let links = patristicResult?.totalLinks ?? 0;
-          let guardrail = patristicResult?.guardrail;
+            this.commonService.recordPerformanceTiming('ingestion', 'computeNewickPatristicEdges', requeryStart, {
+              file: file.name,
+              leaves: leafNames.length,
+              threshold: activeThreshold,
+              totalLinks: patristicResult?.totalLinks ?? 0,
+              newLinks: patristicResult?.newLinks ?? 0
+            });
+
+            newLinks = patristicResult?.newLinks ?? 0;
+            links = patristicResult?.totalLinks ?? 0;
+            guardrail = patristicResult?.guardrail;
+          } else {
+            this.commonService.recordPerformanceTiming('ingestion', 'computeNewickPatristicEdges', Date.now(), {
+              file: file.name,
+              leaves: leafNames.length,
+              threshold: activeThreshold,
+              totalLinks: 0,
+              newLinks: 0,
+              skipped: true,
+              reason: `network-distance-source-${this.getNetworkDistanceSource()}`
+            });
+          }
 
           if (!isCurrentLoad()) return;
 
@@ -2423,7 +3003,11 @@ export class FilesComponent extends BaseComponentDirective implements OnInit {
           if (guardrail?.message) {
             this.showMessage(` - ${guardrail.message}`);
           }
-          this.showMessage(` - Parsed ${newLinks} New, ${links} Total Links from Newick Tree.`);
+          if (useNewickForNetwork) {
+            this.showMessage(` - Parsed ${newLinks} New, ${links} Total Links from Newick Tree.`);
+          } else {
+            this.showMessage(` - Kept ${file.name} for the Phylogenetic Tree without generating network links.`);
+          }
           if (fileNum === nFiles) this.processData(loadGeneration);
         }).catch((error: any) => {
           if (!isCurrentLoad()) return;
@@ -2448,8 +3032,6 @@ export class FilesComponent extends BaseComponentDirective implements OnInit {
 
     this.applyGeoJSONLocationFiles();
 
-    this.applyPendingEmbedLaunchOptions(true);
-
     this.flushNetworkImportWarnings();
 
     let nodes = this.commonService.session.data.nodes;
@@ -2457,6 +3039,8 @@ export class FilesComponent extends BaseComponentDirective implements OnInit {
       console.log(nodes);
     }
     this.commonService.session.data.nodeFilteredValues = nodes;
+    this.applyPendingEmbedLaunchOptions(true);
+    this.commonService.refreshUncertaintyMissingnessLayer();
     //Add links for nodes with no edges
     // TODO: This was here before but not sure why we needed this
     // this.uniqueNodes.forEach(x => {
@@ -2474,7 +3058,7 @@ export class FilesComponent extends BaseComponentDirective implements OnInit {
   }
 
   /**
-   * Applies the same highest Component Structure Score recommendation shown in
+   * Applies the same highest Component Structure Score suggestion shown in
    * Global Settings before the initial view is rendered.
    */
   private async applySmartLaunchRecommendation(loadGeneration = this.commonService.getDataLoadGeneration()): Promise<void> {
@@ -2489,7 +3073,11 @@ export class FilesComponent extends BaseComponentDirective implements OnInit {
     let renderLimit: number | null = null;
     let noRenderableThreshold = false;
 
-    if (recommendedIndex >= 0 && this.commonService.session.data.newickSource === 'newick') {
+    if (
+      recommendedIndex >= 0
+      && this.commonService.session.data.newickSource === 'newick'
+      && this.shouldUseNetworkDistanceSource('newick')
+    ) {
       const renderable = await this.workerComputeService.findMaxRenderablePatristicThresholdIndex(
         summary.thresholds,
         this.commonService.session,
@@ -2511,7 +3099,7 @@ export class FilesComponent extends BaseComponentDirective implements OnInit {
     const threshold = Number(summary.thresholds[recommendedIndex]);
 
     if (recommendedIndex < 0 || !Number.isFinite(threshold)) {
-      this.showMessage(' - Smart Launch found no genetic threshold recommendation; using the selected threshold.');
+      this.showMessage(' - Smart Launch found no genetic threshold suggestion; using the selected threshold.');
       return;
     }
 
@@ -2530,9 +3118,9 @@ export class FilesComponent extends BaseComponentDirective implements OnInit {
       };
     }
     if (noRenderableThreshold) {
-      this.showMessage(` - Smart Launch found no clustered threshold within the ${renderLimit.toLocaleString()}-link browser limit; using a bounded network backbone at the composite-score leader ${threshold}.`);
+      this.showMessage(` - Smart Launch found no clustered threshold within the recommended ${renderLimit.toLocaleString()}-link All-links display limit; using the composite-score leader ${threshold}. Drawing all links may require confirmation in the 2D view.`);
     } else if (renderLimit !== null && recommendedIndex !== summary.recommendedIndex) {
-      this.showMessage(` - Smart Launch selected threshold ${threshold} (Component Structure Score ${score.toFixed(1)}), the highest-scoring option within the ${renderLimit.toLocaleString()}-link browser limit.`);
+      this.showMessage(` - Smart Launch selected threshold ${threshold} (Component Structure Score ${score.toFixed(1)}), the highest-scoring option within the recommended ${renderLimit.toLocaleString()}-link All-links display limit.`);
     } else {
       this.showMessage(` - Smart Launch selected threshold ${threshold} (Component Structure Score ${score.toFixed(1)}).`);
     }
@@ -2553,6 +3141,17 @@ export class FilesComponent extends BaseComponentDirective implements OnInit {
         skipped: true,
         reason: 'no-sequences'
       });
+      await this.applySmartLaunchRecommendation(loadGeneration);
+      if (!isCurrentLoad()) return;
+      return this.commonService.runHamsters();
+    }
+
+    if (!this.shouldUseNetworkDistanceSource('sequences')) {
+      this.commonService.recordPerformanceTiming('sequence', 'processSequenceTotal', processSequenceStart, {
+        skipped: true,
+        reason: `network-distance-source-${this.getNetworkDistanceSource()}`
+      });
+      this.showMessage(` - Kept sequence data without recomputing network links; using ${this.getNetworkDistanceSource()} distances.`);
       await this.applySmartLaunchRecommendation(loadGeneration);
       if (!isCurrentLoad()) return;
       return this.commonService.runHamsters();
@@ -2686,6 +3285,7 @@ export class FilesComponent extends BaseComponentDirective implements OnInit {
       await Promise.all(fileArray.map(file => this.processFile(file)));
     } finally {
       this.isLoadingFiles = false;
+      this.refreshPreLaunchEvidenceReview();
       this.refreshTemplateState();
     }
 
@@ -2870,13 +3470,13 @@ export class FilesComponent extends BaseComponentDirective implements OnInit {
   private inferTabularFileFormat(
     file: any,
     headers: any[] = [],
-    hints: { isFasta?: boolean; isNewick?: boolean; isAuspice?: boolean; isNetworkDocument?: boolean; isNetworkXml?: boolean } = {}
+    hints: { isFasta?: boolean; isMaple?: boolean; isNewick?: boolean; isAuspice?: boolean; isNetworkDocument?: boolean; isNetworkXml?: boolean } = {}
   ): string {
     const explicitFormat = String(file?.format ?? '').toLowerCase();
     if (explicitFormat === 'network' || explicitFormat === 'graphml') {
       return 'network';
     }
-    const knownFormats = ['link', 'node', 'matrix', 'fasta', 'newick', 'auspice', 'geojson'];
+    const knownFormats = ['link', 'node', 'allele', 'matrix', 'fasta', 'maple', 'newick', 'auspice', 'geojson'];
     if (knownFormats.includes(explicitFormat)) {
       return explicitFormat;
     }
@@ -2890,6 +3490,9 @@ export class FilesComponent extends BaseComponentDirective implements OnInit {
     if (hints.isFasta) {
       return 'fasta';
     }
+    if (hints.isMaple) {
+      return 'maple';
+    }
     if (hints.isNewick) {
       return 'newick';
     }
@@ -2901,15 +3504,21 @@ export class FilesComponent extends BaseComponentDirective implements OnInit {
     const fileNameIncludes = (signals: string[]) => signals.some(signal => normalizedFileName.includes(this.normalizeFileTypeSignal(signal)));
 
     const hasLinkHeaders = hasHeaderPair(
-      ['source', 'src', 'from', 'id1', 'node1', 'nodea', 'sample1', 'case1'],
-      ['target', 'dst', 'to', 'id2', 'node2', 'nodeb', 'sample2', 'case2']
+      ['source', 'src', 'from', 'id1', 'node1', 'nodea', 'sample1', 'case1', 'sequence1', 'seq1'],
+      ['target', 'dst', 'to', 'id2', 'node2', 'nodeb', 'sample2', 'case2', 'sequence2', 'seq2']
     );
 
     if (hasLinkHeaders) {
       return 'link';
     }
 
-    if (fileNameIncludes(['link', 'links', 'linklist', 'edge', 'edges', 'edgelist', 'contacttracing', 'contacttrace'])) {
+    if (this.allelicTreeEnabled
+      && normalizedHeaders.length >= 4
+      && fileNameIncludes(['allele', 'allelic', 'mlst', 'wgmlst', 'cgmlst', 'profile'])) {
+      return 'allele';
+    }
+
+    if (fileNameIncludes(['link', 'links', 'linklist', 'edge', 'edges', 'edgelist', 'contacttracing', 'contacttrace', 'molten'])) {
       return 'link';
     }
 
@@ -2948,7 +3557,8 @@ export class FilesComponent extends BaseComponentDirective implements OnInit {
 
     //debugger;
     const extension = file.extension ? file.extension : this.commonService.filterXSS(file.name).split('.').pop().toLowerCase();
-    const isFasta = extension.indexOf('fas') > -1;
+    const isFasta = ['fa', 'faa', 'fasta', 'fas', 'fna'].includes(extension);
+    const isMaple = extension === 'maple' || looksLikeMapleAlignment(file.contents);
     const isNewick = extension.indexOf('nwk') > -1 || extension.indexOf('newick') > -1;
     // Some network formats are uploaded as generic XML/JSON/text, so detect by
     // extension first and then by document shape.
@@ -2971,7 +3581,7 @@ export class FilesComponent extends BaseComponentDirective implements OnInit {
       }
     }
 
-    const tableFormatHints = { isFasta, isNewick, isAuspice, isNetworkDocument };
+    const tableFormatHints = { isFasta, isMaple, isNewick, isAuspice, isNetworkDocument };
     if (isXL) {
       try {
         const workbook = XLSX.read(file.contents, { type: 'array', cellDates: true, dateNF: 'mm/dd/yyyy' });
@@ -3049,12 +3659,24 @@ export class FilesComponent extends BaseComponentDirective implements OnInit {
         if (detectedFormat === 'node') {
           this.loadNodes(file.name, data, true);
         }
+        if (detectedFormat === 'allele') {
+          this.loadAllelicNodeIds(file, data);
+        }
         if (detectedFormat === 'link') {
           this.loadEdges(file.name, data, true);
         }
 
         this.nodeEdgeCheck();
 
+    } else if (isMaple) {
+      try {
+        parseMapleAlignment(file.contents);
+        addTableTile(["id", "seq"], this);
+        this.nodeEdgeCheck();
+      } catch (error) {
+        console.error('Unable to read MAPLE file: ', file.name, error);
+        addTableTile(["id", "seq"], this);
+      }
     } else if (isFasta) {
       //let that = this;
       this.commonService.parseFASTA(file.contents).then((output) => {
@@ -3071,6 +3693,9 @@ export class FilesComponent extends BaseComponentDirective implements OnInit {
 
           if (detectedFormat === 'node') {
             this.loadNodes(file.name, output, false);
+          }
+          if (detectedFormat === 'allele') {
+            this.loadAllelicNodeIds(file, output.data);
           }
           if (detectedFormat === 'link') {
             this.loadEdges(file.name, output, false);
@@ -3159,6 +3784,16 @@ export class FilesComponent extends BaseComponentDirective implements OnInit {
     }
   }
 
+  private loadAllelicNodeIds(file: any, rows: any[]): void {
+    const sampleIdColumn = file.field1;
+    const ids = (rows ?? [])
+      .map(row => String(row?.[sampleIdColumn] ?? '').trim())
+      .filter(Boolean);
+    const current = this.nodeIds.find(entry => entry.fileName === file.name);
+    if (current) current.ids = ids;
+    else this.nodeIds.push({ fileName: file.name, ids });
+  }
+
   /**
    * Populated this.edgeIds
    */
@@ -3240,19 +3875,24 @@ export class FilesComponent extends BaseComponentDirective implements OnInit {
   }
 
   /**
-   * Async function that reads sequencing data from fasta files or from csv/excel files with sequence data
+   * Async function that reads sequencing data from FASTA/MAPLE files or from csv/excel files with sequence data
    * 
    * @returns An array of sequencing objects [{id, seq},]
    */
   async readFastas() {
-    const fastas = this.commonService.session.files.filter(f => this.commonService.includes(f.extension, 'fas'));
+    const fastas = this.commonService.session.files.filter(f => f.format === 'fasta');
+    const maples = this.commonService.session.files.filter(f => f.format === 'maple');
     const nodeFilesWithSeqs = this.commonService.session.files.filter(f => f.format === "node" && !!f.field2 && f.field2 != "None" && f.field2 != "");
-    if (fastas.length === 0 && nodeFilesWithSeqs.length === 0) return [];
+    if (fastas.length === 0 && maples.length === 0 && nodeFilesWithSeqs.length === 0) return [];
     let data = [];
     for (let i = 0; i < fastas.length; i++) {
       let fasta = fastas[i];
       let nodes = await this.commonService.parseFASTA(fasta.contents);
       data = data.concat(nodes);
+    }
+
+    for (let i = 0; i < maples.length; i++) {
+      data = data.concat(parseMapleAlignment(maples[i].contents).sequences);
     }
     
     for(let j = 0; j < nodeFilesWithSeqs.length; j++){
@@ -3330,7 +3970,12 @@ export class FilesComponent extends BaseComponentDirective implements OnInit {
       return;
     }
 
-    const parsedValue = parseFloat(newValue);
+    const parsedValue = this.commonService.normalizeDistanceThresholdValue(
+      parseFloat(newValue),
+      'distance',
+      undefined,
+      this.commonService.session.style.widgets['default-distance-metric']
+    );
     if (!Number.isFinite(parsedValue)) {
       return;
     }
@@ -3371,7 +4016,7 @@ export class FilesComponent extends BaseComponentDirective implements OnInit {
       this.SelectedDefaultDistanceThresholdVariable = 16;
       this.onLinkThresholdChange('16'); 
     } else { // tn93
-      $('#default-distance-threshold').attr('step', 0.001);
+      $('#default-distance-threshold').attr('step', 'any');
       $("#ambiguities-row").slideDown();
 
       this.SelectedDefaultDistanceThresholdVariable = 0.015;
@@ -3383,12 +4028,31 @@ export class FilesComponent extends BaseComponentDirective implements OnInit {
     return String(this.SelectedDefaultDistanceMetricVariable || '').toLowerCase() === 'mlst';
   }
 
+  getDefaultDistanceThresholdInputStep(): 1 | 'any' {
+    const metric = this.commonService.normalizeDistanceMetric(
+      this.SelectedDefaultDistanceMetricVariable
+        || this.commonService.session.style.widgets['default-distance-metric']
+    );
+    return this.commonService.getDistanceThresholdInputStep(
+      'distance',
+      undefined,
+      metric
+    );
+  }
+
   onAmbiguityStrategyChanged() {
     this.commonService.session.style.widgets['ambiguity-resolution-strategy'] = this.SelectedAmbiguityResolutionStrategyVariable;
   }
 
   onAmbiguityThresholdChanged() {
     this.commonService.session.style.widgets['ambiguity-threshold'] = this.SelectedAmbiguityThresholdVariable;
+  }
+
+  onTn93MinimumOverlapChanged() {
+    const parsed = Math.floor(Number(this.SelectedTn93MinimumOverlapVariable));
+    if (Number.isFinite(parsed) && parsed >= 0) {
+      this.commonService.session.style.widgets['tn93-minimum-overlap'] = parsed;
+    }
   }
 
   applyStyleFileSettings() {
@@ -3402,6 +4066,10 @@ export class FilesComponent extends BaseComponentDirective implements OnInit {
 
     if (this.SelectedAmbiguityThresholdVariable != this.commonService.session.style.widgets['ambiguity-threshold']) {
       this.SelectedAmbiguityThresholdVariable = this.commonService.session.style.widgets['ambiguity-threshold'];
+    }
+
+    if (this.SelectedTn93MinimumOverlapVariable != this.commonService.session.style.widgets['tn93-minimum-overlap']) {
+      this.SelectedTn93MinimumOverlapVariable = this.commonService.session.style.widgets['tn93-minimum-overlap'] ?? 100;
     }
 
     if (this.SelectedDefaultDistanceThresholdVariable != this.commonService.session.style.widgets['link-threshold']){

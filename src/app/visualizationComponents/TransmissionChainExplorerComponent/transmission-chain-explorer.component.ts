@@ -2896,19 +2896,14 @@ export class TransmissionChainExplorerComponent extends BaseComponentDirective i
         if (!Number.isFinite(numericValue)) {
             return `${value ?? ''}`;
         }
-        if (String(this.widgets['default-distance-metric'] || '').toLowerCase() === 'snps') {
-            return `${Math.round(numericValue)}`;
-        }
-        const usePercentageDisplay = String(this.widgets['default-distance-metric'] || '').toLowerCase() === 'tn93'
-            && String(this.widgets['tn93-distance-display-format'] || 'decimal').toLowerCase() === 'percentage';
-        const displayedValue = usePercentageDisplay ? numericValue * 100 : numericValue;
         if (decimalLength === undefined || decimalLength === null || Number.isNaN(Number(decimalLength))) {
-            const formattedValue = displayedValue.toFixed(3).replace(/\.?0+$/, '');
-            return usePercentageDisplay ? `${formattedValue}%` : formattedValue;
+            return this.commonService.formatDisplayedDistanceValue(numericValue, 'distance');
         }
         const decimals = Math.max(0, Math.floor(Number(decimalLength)));
-        const formattedValue = displayedValue.toFixed(decimals);
-        return usePercentageDisplay ? `${formattedValue}%` : formattedValue;
+        return this.commonService.formatDisplayedDistanceValue(numericValue, 'distance', {
+            decimals,
+            trimTrailingZeros: false
+        });
     }
     /**
      * Gets the label for a link based on link label variable

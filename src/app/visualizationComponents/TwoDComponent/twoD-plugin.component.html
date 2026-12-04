@@ -23,10 +23,19 @@
         [ngClass]="commonService.session.network.allPinned ? 'disabled' : ''">
         <i class="flaticon-refresh primary"></i></a>
     </span>
+    <span style="overflow: visible; position: relative; width: 110px;">
+      <button type="button" title="Explore threshold sensitivity" data-testid="threshold-sensitivity-open"
+        class="btn btn-sm btn-clean btn-icon btn-icon-md" style="float:left"
+        [attr.aria-pressed]="thresholdSensitivityActive"
+        [class.threshold-sensitivity-toolbar-active]="thresholdSensitivityActive"
+        (click)="openThresholdSensitivity()">
+        <i class="pi pi-sliders-h primary" aria-hidden="true"></i>
+      </button>
+    </span>
   }
 </div>
 
-@if (sigmaRequested && sigmaActive) {
+@if (sigmaRequested && sigmaActive && !thresholdSensitivityActive) {
   <div class="network-detail-control" data-testid="network-detail-control">
     <div class="network-detail-control__header">
       <div class="network-detail-control__title">
@@ -44,7 +53,7 @@
           </p>
           <p><strong>Overview</strong> uses a link allowance based on network size and zoom. When links need to be reduced, it keeps a stable shortest-link backbone, then favors short links that connect nodes and groups in the current view, nearby links per node, and links just outside the view. Zoom in to reveal more; zoom out to show fewer.</p>
           <p><strong>Detailed</strong> uses the same selection rules with a higher link allowance and more nearby connections per node. Zoom still adjusts what is shown.</p>
-          <p><strong>All links</strong> draws every link remaining after your filters and Link Threshold. Zoom and camera position do not hide links. Large networks may look crowded and respond more slowly.</p>
+          <p><strong>All links</strong> draws every link remaining after your filters and Link Threshold. Zoom and camera position do not hide links. Above the recommended 100,000-link display limit, MicrobeTrace shows the expected link count and asks before drawing the complete network.</p>
           <p class="network-detail-control__tooltip-note">
             In Overview or Detailed, selecting nodes shows all links connected to any selected node. Hovering also shows that node's links when <strong>Highlight neighbors</strong> is enabled.
           </p>
@@ -74,10 +83,25 @@
         (click)="setSigmaEdgeDetailMode('detail')">Detailed</button>
       <button type="button" data-testid="network-detail-all"
         [class.active]="sigmaSummary.edgeDetailMode === 'all'"
+        [class.network-detail-control__segment--warning]="sigmaAllLinksExceedsRecommendedLimit && sigmaSummary.edgeDetailMode !== 'all'"
         [attr.aria-pressed]="sigmaSummary.edgeDetailMode === 'all'"
+        [attr.aria-label]="sigmaAllLinksExceedsRecommendedLimit ? sigmaAllLinksLabel + ', large network warning' : sigmaAllLinksLabel"
         title="Draw every link remaining after filters and Link Threshold."
-        (click)="setSigmaEdgeDetailMode('all')">All links</button>
+        (click)="setSigmaEdgeDetailMode('all')">
+        {{ sigmaAllLinksLabel }}
+        @if (sigmaAllLinksExceedsRecommendedLimit) {
+          <span class="network-detail-control__warning-mark" aria-hidden="true">!</span>
+        }
+      </button>
     </div>
+    @if (!sigmaLoading && sigmaAllLinksExceedsRecommendedLimit) {
+      <div class="network-detail-control__guidance" data-testid="network-all-links-guidance" role="status">
+        {{ sigmaAllLinksLabel }} {{ sigmaSummary.edgeDetailMode === 'all' ? 'is drawing' : 'would draw' }}
+        <strong>{{ sigmaSummary.residentLinkCount.toLocaleString() }}</strong> links.
+        Networks above the recommended
+        <strong>{{ sigmaRecommendedAllLinksLimit.toLocaleString() }}</strong>-link display limit may respond more slowly.
+      </div>
+    }
     @if (!sigmaLoading) {
       <div class="network-detail-control__metrics" data-testid="network-render-summary"
         aria-live="polite" aria-atomic="true">
@@ -94,6 +118,36 @@
     }
   </div>
 }
+
+<p-dialog
+  data-testid="network-all-links-confirmation"
+  [header]="'Draw ' + sigmaAllLinksLabel.toLowerCase() + '?'"
+  [(visible)]="showAllLinksConfirmation"
+  [modal]="true"
+  [closable]="true"
+  [style]="{ width: '440px', maxWidth: '92vw' }"
+  appendTo="body"
+  (onHide)="cancelSigmaAllLinks()">
+  <div class="network-all-links-dialog__content">
+    <p>
+      {{ sigmaAllLinksLabel }} would draw
+      <strong>{{ sigmaSummary.residentLinkCount.toLocaleString() }}</strong> links.
+    </p>
+    <p>
+      This exceeds the recommended
+      {{ sigmaRecommendedAllLinksLimit.toLocaleString() }}-link display limit and may make the network slower to navigate.
+      Your data, filters, and Link Threshold will not change.
+    </p>
+  </div>
+  <ng-template #footer>
+    <button type="button" class="btn btn-sm btn-outline-secondary"
+      data-testid="network-all-links-cancel"
+      (click)="cancelSigmaAllLinks()">Keep {{ sigmaPriorDetailModeLabel }}</button>
+    <button type="button" class="btn btn-sm btn-primary"
+      data-testid="network-all-links-confirm"
+      (click)="confirmSigmaAllLinks()">Draw {{ sigmaAllLinksLabel.toLowerCase() }}</button>
+  </ng-template>
+</p-dialog>
 
     <!-- <div #cy id="cy" style="width: 100%; height: 100%;"></div> -->
 
@@ -118,11 +172,36 @@
           <p>{{ sigmaFallbackReason }}</p>
         </section>
       }
+      @if (thresholdSensitivityActive) {
+        <app-threshold-sensitivity-panel
+          [thresholdOptions]="thresholdSensitivityOptions"
+          [baselineThreshold]="thresholdSensitivityBaseline"
+          [previewIndex]="thresholdSensitivityPreviewIndex"
+          [rangeStartIndex]="thresholdSensitivityRangeStartIndex"
+          [rangeEndIndex]="thresholdSensitivityRangeEndIndex"
+          [comparison]="thresholdSensitivityComparison"
+          [report]="thresholdSensitivityReport"
+          [metric]="thresholdSensitivityMetric"
+          [distanceMetric]="thresholdSensitivityDistanceMetric"
+          [cohortSize]="thresholdSensitivityCohortSize"
+          [applying]="thresholdSensitivityApplying"
+          [overlayTruncated]="thresholdSensitivityOverlayTruncated"
+          (previewIndexChange)="onThresholdSensitivityPreviewIndexChange($event)"
+          (rangeStartIndexChange)="onThresholdSensitivityRangeStartIndexChange($event)"
+          (rangeEndIndexChange)="onThresholdSensitivityRangeEndIndexChange($event)"
+          (applyThreshold)="applyThresholdSensitivityThreshold()"
+          (closePanel)="closeThresholdSensitivity()">
+        </app-threshold-sensitivity-panel>
+      }
       <div class="grid-overlay" [class.hidden]="!widgets['network-gridlines-show']"></div>
 
       <!-- Static Watermark (Optional) -->
       <div id="watermark" class="watermark"></div>
     </div>
+    <app-connection-evidence-panel
+      [explanation]="selectedConnectionEvidence"
+      (closePanel)="closeConnectionEvidence()">
+    </app-connection-evidence-panel>
     <div id="network-renderer-keyboard-instructions" class="sr-only">
       Use arrow keys, Home, or End to move through nodes. Press Enter or Space to toggle selection. Press Escape to clear selection.
     </div>
@@ -330,6 +409,64 @@
                   <div class="col-8"><input type="number" class="form-control form-control-sm" id="link-label-decimal-length" min="0" step="1" max="6" value="3"  [(ngModel)]="SelectedLinkDecimalVariable"  (ngModelChange)="onLinkDecimalVariableChange($event)">
                   </div>
                 </div>
+              </div>
+            </p-accordion-content>
+          </p-accordion-panel>
+          <p-accordion-panel value="link-evidence" style="color:#495057">
+            <p-accordion-header>Evidence</p-accordion-header>
+            <p-accordion-content>
+              <div class="connection-evidence-settings" data-testid="connection-evidence-settings">
+                <p class="connection-evidence-settings__intro">
+                  MicrobeTrace compares genetic distance with the active Link Threshold. Map additional fields to evaluate independent evidence. Missing values remain unknown and are never treated as contradictions.
+                </p>
+                <div class="form-group row" title="A non-empty mapped value is treated as documented contact. Explicit No, False, or 0 values conflict.">
+                  <div class="col-4"><label for="connection-evidence-contact-field">Contact field</label></div>
+                  <div class="col-8">
+                    <p-select id="connection-evidence-contact-field" data-testid="connection-evidence-contact-field"
+                      [options]="EvidenceLinkFieldList" appendTo="body" class="width-percent-100"
+                      [(ngModel)]="connectionEvidenceConfig.contactField"
+                      (ngModelChange)="onEvidenceConfigurationChange()"></p-select>
+                  </div>
+                </div>
+                <div class="form-group row" title="Matching endpoint values support geographic overlap; different values conflict.">
+                  <div class="col-4"><label for="connection-evidence-geography-field">Geography field</label></div>
+                  <div class="col-8">
+                    <p-select id="connection-evidence-geography-field" data-testid="connection-evidence-geography-field"
+                      [options]="EvidenceNodeFieldList" appendTo="body" class="width-percent-100"
+                      [(ngModel)]="connectionEvidenceConfig.geographyField"
+                      (ngModelChange)="onEvidenceConfigurationChange()"></p-select>
+                  </div>
+                </div>
+                <div class="form-group row" title="When no geography field is selected, configured Map latitude and longitude fields are compared using this distance.">
+                  <div class="col-4"><label for="connection-evidence-geography-distance">Maximum distance (km)</label></div>
+                  <div class="col-8">
+                    <input id="connection-evidence-geography-distance" data-testid="connection-evidence-geography-distance"
+                      type="number" min="0" step="1" class="form-control form-control-sm"
+                      [(ngModel)]="connectionEvidenceConfig.maxGeographicDistanceKm"
+                      (change)="onEvidenceConfigurationChange()">
+                  </div>
+                </div>
+                <div class="form-group row" title="Dates on the two endpoint nodes are compared for temporal compatibility.">
+                  <div class="col-4"><label for="connection-evidence-temporal-field">Date field</label></div>
+                  <div class="col-8">
+                    <p-select id="connection-evidence-temporal-field" data-testid="connection-evidence-temporal-field"
+                      [options]="EvidenceNodeFieldList" appendTo="body" class="width-percent-100"
+                      [(ngModel)]="connectionEvidenceConfig.temporalField"
+                      (ngModelChange)="onEvidenceConfigurationChange()"></p-select>
+                  </div>
+                </div>
+                <div class="form-group row" title="Endpoint dates farther apart than this value conflict.">
+                  <div class="col-4"><label for="connection-evidence-temporal-gap">Maximum date gap (days)</label></div>
+                  <div class="col-8">
+                    <input id="connection-evidence-temporal-gap" data-testid="connection-evidence-temporal-gap"
+                      type="number" min="0" step="1" class="form-control form-control-sm"
+                      [(ngModel)]="connectionEvidenceConfig.maxTemporalGapDays"
+                      (change)="onEvidenceConfigurationChange()">
+                  </div>
+                </div>
+                <p class="connection-evidence-settings__note">
+                  Confidence describes completeness of this assessment, not the probability of transmission.
+                </p>
               </div>
             </p-accordion-content>
           </p-accordion-panel>

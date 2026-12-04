@@ -672,3 +672,198 @@ body {
 .css-1k1k6gy-background {
     opacity: 0 !important;
 }
+
+// Files: uncertainty and missingness review. These selectors are intentionally
+// unique so the panel can live outside the Files component style budget.
+.evidence-review-card {
+    position: relative;
+    z-index: 2;
+    display: flex;
+    align-items: center;
+    gap: 0.85rem;
+    width: min(960px, calc(100% - 2rem));
+    margin-top: 0;
+    margin-bottom: 1rem;
+    padding: 0.85rem 1rem;
+    border: 1px solid #b8cff7;
+    border-radius: 0.5rem;
+    background: #f4f8ff;
+    box-shadow: 0 2px 8px rgba(24, 68, 138, 0.08);
+
+    &__icon {
+        display: grid;
+        flex: 0 0 2rem;
+        width: 2rem;
+        height: 2rem;
+        color: #174ea6;
+        border-radius: 50%;
+        background: #dbe9ff;
+        place-items: center;
+    }
+
+    &__body {
+        flex: 1;
+        min-width: 0;
+    }
+
+    h2 {
+        margin: 0;
+        color: #172b4d;
+        font-size: 1rem;
+        font-weight: 700;
+    }
+
+    p {
+        margin: 0.2rem 0 0;
+        color: #42526e;
+        font-size: 0.82rem;
+    }
+
+    &__badges {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.35rem;
+        margin-top: 0.45rem;
+    }
+}
+
+.evidence-review-badge,
+.evidence-review-fields li span {
+    padding: 0.12rem 0.45rem;
+    color: #174ea6;
+    border: 1px solid #b8cff7;
+    border-radius: 999px;
+    background: #fff;
+    font-size: 0.72rem;
+    font-weight: 600;
+}
+
+.evidence-review-badge--warning,
+.evidence-review-issue-count {
+    color: #7a4b00;
+}
+
+.evidence-review-badge--warning {
+    border-color: #e8c978;
+    background: #fff8e1;
+}
+
+.evidence-review-intro {
+    margin: 0 0 1rem;
+    color: #344563;
+    line-height: 1.45;
+}
+
+.evidence-review-scope {
+    padding: 1rem 0;
+    border-top: 1px solid #dfe1e6;
+
+    h3 {
+        margin: 0;
+        color: #172b4d;
+        font-size: 1rem;
+        font-weight: 700;
+    }
+
+    p {
+        margin: 0.2rem 0 0;
+        color: #42526e;
+        font-size: 0.82rem;
+    }
+
+    &__heading {
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 1rem;
+    }
+}
+
+.evidence-review-issue-count {
+    font-size: 0.78rem;
+    font-weight: 700;
+}
+
+.evidence-review-counts {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+    gap: 0.5rem;
+    margin-top: 0.8rem;
+}
+
+.evidence-review-count {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    padding: 0.55rem 0.65rem;
+    border-left: 4px solid #4c78a8;
+    border-radius: 0.25rem;
+    background: #f7f8fa;
+    font-size: 0.78rem;
+
+    &[data-state='confirmed_negative'] {
+        border-left: 4px double #2e7d32;
+    }
+
+    &[data-state='unknown'],
+    &[data-state='not_collected'],
+    &[data-state='not_applicable'],
+    &[data-state='withheld'] {
+        border-left: 4px dashed #6b778c;
+    }
+
+    &[data-state='uncertain'] {
+        border-left: 4px dotted #b05c00;
+    }
+}
+
+.evidence-review-fields {
+    margin-top: 0.9rem;
+    color: #344563;
+    font-size: 0.8rem;
+
+    ul {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.45rem;
+        margin: 0.5rem 0 0;
+        padding: 0;
+        list-style: none;
+    }
+
+    li {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.3rem;
+        padding: 0.35rem 0.45rem;
+        border: 1px solid #dfe1e6;
+        border-radius: 0.35rem;
+        background: #fff;
+
+        span {
+            padding: 0.05rem 0.3rem;
+            font-size: 0.65rem;
+        }
+    }
+}
+
+.evidence-review-note {
+    padding: 0.75rem;
+    color: #344563;
+    border-radius: 0.35rem;
+    background: #eef3f8;
+    font-size: 0.8rem;
+    line-height: 1.4;
+}
+
+@media (max-width: 640px) {
+    .evidence-review-card {
+        align-items: flex-start;
+        flex-wrap: wrap;
+
+        button {
+            margin-left: 2.85rem;
+        }
+    }
+}

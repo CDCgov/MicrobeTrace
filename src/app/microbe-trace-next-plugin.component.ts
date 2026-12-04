@@ -29,7 +29,12 @@ import { LocalSessionLinkService } from './local-session-link.service';
 import { KeyTablesComponent } from './visualizationComponents/KeyTablesComponent/key-tables.component';
 import { KEY_TABLE_NAMES, KeyTableName, KeyTablesController } from './visualizationComponents/KeyTablesComponent/key-tables.controller';
 import { NetworkStatisticsComponent } from './visualizationComponents/NetworkStatisticsComponent/network-statistics-plugin.component';
+import { ClusterPrioritizationComponent } from './visualizationComponents/ClusterPrioritizationComponent/cluster-prioritization.component';
 import type { ThresholdSweepSummary } from './contactTraceCommonServices/threshold-analysis';
+import type {
+    TemporalComparisonBaselineMode,
+    TemporalComparisonResult
+} from './contactTraceCommonServices/temporal-comparison';
 import { FEATURE_FLAGS } from './feature-flags';
 import {
     computeComponentStructureMetrics,
@@ -87,12 +92,14 @@ import { validateStyleFileSchema } from './contactTraceCommonServices/style-file
 import { AnalyticsService } from './contactTraceCommonServices/analytics.service';
 import { encodeCanvasOffMainThread } from './visualizationComponents/TwoDComponent/canvas-export-encoder';
 import { RELEASE_NOTES } from './updates/release-notes';
+import { chooseDistanceThresholdMidpoint } from './contactTraceCommonServices/distance-threshold-policy';
 
 const UPDATES_LAST_VIEWED_VERSION_KEY = 'microbetrace_updates_last_viewed_version';
 
 type ThresholdSweepSnapshot = ComponentStructureMetrics & {
     threshold: number;
     sourceThreshold: number | null;
+    linkCount: number;
     maximumClusterCount: number;
     componentStructureScore: number;
     componentStructureScoreBreakdown: ComponentStructureScoreBreakdown;
@@ -188,6 +195,7 @@ function buildNodeShapeTreeOptions(groups: NodeShapeOptionGroup[], defaultExpand
 export class MicrobeTraceNextHomeComponent extends AppComponentBase implements AfterViewInit, OnInit, OnDestroy {
 
     readonly componentStructureThresholdRecommendationEnabled = FEATURE_FLAGS.componentStructureThresholdRecommendation;
+    readonly allelicTreeEnabled = FEATURE_FLAGS.allelicTree;
 
     colorTransparencyPercent = 100;
     readonly shapeTreeSelectPassThrough = NODE_SHAPE_TREE_SELECT_PASS_THROUGH;
@@ -372,7 +380,13 @@ export class MicrobeTraceNextHomeComponent extends AppComponentBase implements A
         { label: 'Percentage', value: 'percentage' }
     ];
     thresholdSweepMetricLabel: string = '';
+    thresholdSweepUnitsLabel: string = '';
+    thresholdSweepScopeLabel: string = '';
     thresholdSweepSampleCount: number = 0;
+    thresholdSweepNodeCount: number = 0;
+    thresholdSweepAvailablePairCount: number = 0;
+    thresholdSweepPossiblePairCount: number = 0;
+    thresholdSweepCompleteCoverage: boolean = false;
     thresholdScoreRecommendationNote: string = '';
     thresholdStabilityExpanded: boolean = false;
     thresholdScoreExplanationExpanded: boolean = false;
@@ -380,6 +394,7 @@ export class MicrobeTraceNextHomeComponent extends AppComponentBase implements A
     activeThresholdMetricHelp: string | null = null;
     thresholdStabilityCurrent: ThresholdSweepSnapshot | null = null;
     thresholdScoreRecommendation: ThresholdSweepSnapshot | null = null;
+    thresholdPreviewCandidate: ThresholdSweepSnapshot | null = null;
     thresholdStabilityRegions: ThresholdStabilityRegion[] = [];
     thresholdStabilityMessage: string = '';
 
@@ -402,6 +417,17 @@ export class MicrobeTraceNextHomeComponent extends AppComponentBase implements A
     SelectedLinkColorVariable: string = '#1f77b4';
     SelectedColorLinksByVariable: string = 'origin';
     SelectedTimelineVariable: string = 'None';
+    SelectedTimelineChangeHighlightVariable: boolean = false;
+    SelectedTimelineComparisonBaselineMode: TemporalComparisonBaselineMode = 'previous';
+    timelineComparisonCustomBaselineInput: string = '';
+    timelineComparisonFadeContext: boolean = true;
+    timelineComparisonDrawerOpen: boolean = true;
+    timelineComparisonResult: TemporalComparisonResult | null = null;
+    readonly timelineComparisonBaselineOptions = [
+        { label: 'Previous observed date', value: 'previous' },
+        { label: 'Start of timeline window', value: 'range-start' },
+        { label: 'Specific date…', value: 'custom' }
+    ];
     timelineSpeedOptions: number[] = [50, 100, 200, 300, 400, 500, 600, 700, 800, 900, 1000];
     timelineSpeed: number = 200;
     timelineSpeedIndex: number = this.timelineSpeedOptions.indexOf(this.timelineSpeed);
@@ -483,6 +509,10 @@ export class MicrobeTraceNextHomeComponent extends AppComponentBase implements A
     public timelineRangeEndInput: string = '';
 
     private rangeSelection: any;
+
+    private timelineComparisonMarker: any;
+
+    private timelineComparisonMarkerLabel: any;
 
     private timelineDomainStart: Date | null = null;
 
@@ -755,6 +785,7 @@ export class MicrobeTraceNextHomeComponent extends AppComponentBase implements A
         this.SelectedColorLinksByVariable = this.commonService.GlobalSettingsModel.SelectedColorLinksByVariable;
 
         this.SelectedTimelineVariable = this.commonService.session.style.widgets['node-timeline-variable'];
+        this.syncTimelineComparisonSettingsFromWidgets();
         this.SelectedColorVariable = this.commonService.session.style.widgets['selected-color'];
 
         this.setKeyTableDisplayMode('node-color', this.normalizeKeyTableDisplayMode(this.commonService.GlobalSettingsModel.SelectedNodeColorTableTypesVariable ?? this.SelectedNodeColorTableTypesVariable));
@@ -937,6 +968,15 @@ export class MicrobeTraceNextHomeComponent extends AppComponentBase implements A
     private clearLoadingInformationModal(): void {
         this.displayloadingInformationModal = false;
         this.messages = [];
+    }
+
+    cancelAllelicTreeBuild(): void {
+        const cancel = this.commonService.temp?.allelicTreeCancel;
+        if (typeof cancel !== 'function') return;
+        this.commonService.temp.allelicTreeCancel = null;
+        this.messages = [...this.messages, 'Cancelling allelic tree build...'];
+        cancel();
+        this.cdref.detectChanges();
     }
 
     private normalizeDashboardLabel(value: string): string {
@@ -1993,8 +2033,12 @@ export class MicrobeTraceNextHomeComponent extends AppComponentBase implements A
             this.commonService.session.style.widgets['link-sort-variable'] ||
             'distance';
 
-        const rawThreshold = this.commonService.fromDisplayedDistanceValue(
+        const convertedThreshold = this.commonService.fromDisplayedDistanceValue(
             parsedThreshold,
+            thresholdField
+        );
+        const rawThreshold = this.commonService.normalizeDistanceThresholdValue(
+            convertedThreshold,
             thresholdField
         );
 
@@ -2009,6 +2053,10 @@ export class MicrobeTraceNextHomeComponent extends AppComponentBase implements A
         // Update UI immediately
         this.SelectedLinkThresholdVariable = formattedThreshold;
         this.commonService.GlobalSettingsModel.SelectedLinkThresholdVariable = this.SelectedLinkThresholdVariable;
+        this.SelectedLinkThresholdDisplayVariable = this.commonService.toDisplayedDistanceValue(
+            rawThreshold,
+            thresholdField
+        );
         
         // Emit the new threshold value to the debouncer for actual threshold change
         this.thresholdDebouncer.next(rawThreshold);
@@ -2138,19 +2186,23 @@ export class MicrobeTraceNextHomeComponent extends AppComponentBase implements A
         this.commonService.session.style.widgets["link-sort-variable"] = this.SelectedLinkSortVariable;
         // this.commonService.updateThresholdHistogram();
 
-        // 1) Parse the threshold value to a number
-        const linkThresholdValue = parseFloat(String(this.commonService.session.style.widgets["link-threshold"]));
+        const linkThresholdValue = this.commonService.normalizeDistanceThresholdValue(
+            this.commonService.session.style.widgets["link-threshold"],
+            this.SelectedLinkSortVariable
+        );
 
-        // 2) Now you can safely call toFixed on a numeric value
-        const decimals = (this.commonService.session.style.widgets['default-distance-metric'].toLowerCase() === "tn93") ? 3 : 0;
-        const fixedThresholdValue = linkThresholdValue.toFixed(decimals);
+        if (!Number.isFinite(linkThresholdValue)) {
+            return;
+        }
 
-        // 3) If you want to store it back as a number (not a string), parseFloat again:
-        this.SelectedLinkThresholdVariable = parseFloat(fixedThresholdValue);
+        this.commonService.session.style.widgets["link-threshold"] = linkThresholdValue;
+        this.SelectedLinkThresholdVariable = linkThresholdValue;
+        this.commonService.GlobalSettingsModel.SelectedLinkThresholdVariable = linkThresholdValue;
+        this.syncThresholdDisplayFromStoredValue();
 
         // If not loading all settings at once, update link threshold
         if(!silent) {
-            this.onLinkThresholdChanged();
+            this.onLinkThresholdChanged(linkThresholdValue);
         } else {
             this.refreshThresholdStabilityPanel();
         }
@@ -2390,6 +2442,7 @@ export class MicrobeTraceNextHomeComponent extends AppComponentBase implements A
 
     applyStyleFileSettings() {
         this.widgets = this.commonService.session.style.widgets;
+        this.syncTimelineComparisonSettingsFromWidgets();
 
         if (this.SelectedClusterMinimumSizeVariable != this.widgets['cluster-minimum-size']){
             this.SelectedClusterMinimumSizeVariable = this.widgets['cluster-minimum-size'];
@@ -3234,7 +3287,7 @@ ${warnings.join('\n')}`,
         this.onNodeShapeByChanged(true, false, 'None');
     }
 
-    public resetKeyTablesForNewDataset(): void {
+    public resetKeyTablesForNewDataset(defaultDisplayMode: KeyTableDisplayMode = 'Dock'): void {
         if (!this.commonService.session.style.widgets) {
             this.commonService.session.style.widgets = this.commonService.defaultWidgets();
         }
@@ -3270,7 +3323,7 @@ ${warnings.join('\n')}`,
         this.linkColorAssignmentStatus = null;
 
         KEY_TABLE_NAMES.forEach(table => {
-            this.setKeyTableDisplayMode(table, 'Dock');
+            this.setKeyTableDisplayMode(table, defaultDisplayMode);
             this.getFloatingKeyTableDialog(table)?.setVisibility(false);
             this.clearFloatingKeyTable(table);
         });
@@ -3747,6 +3800,7 @@ ${warnings.join('\n')}`,
             .text((date: Date) => this.timelineTickDateFormat?.(date) ?? '');
 
         this.syncTimelineRangeGraphics();
+        this.syncTimelineComparisonGraphics();
         const activeX = this.xAttribute(activeDate);
         this.currentTimelineValue = activeX;
         this.handle?.attr('cx', activeX);
@@ -3776,12 +3830,176 @@ ${warnings.join('\n')}`,
     }
 
     private applyTimelineVisibility(): void {
-        // Timeline-only changes notify the views that subscribe to visibility
-        // events. Explorer and other static views keep their current graph.
-        this.commonService.setNodeVisibility(false);
-        this.commonService.setLinkVisibility(false);
+        // Recalculate the full temporal state before notifying graph views. If
+        // node visibility emits first, a view can render the previous link and
+        // comparison state until another date change triggers a second render.
+        this.commonService.setNodeVisibility(true);
+        this.commonService.setLinkVisibility(true);
+        this.refreshTimelineComparison();
+        $(document).trigger("node-visibility");
         this.commonService.updateStatistics();
         this.scheduleTimelineTablesRefresh();
+    }
+
+    private syncTimelineComparisonSettingsFromWidgets(): void {
+        const widgets = this.commonService.session.style.widgets;
+        this.SelectedTimelineChangeHighlightVariable = widgets['timeline-change-highlight'] === true;
+        const baselineMode = String(widgets['timeline-change-baseline-mode'] || 'previous');
+        this.SelectedTimelineComparisonBaselineMode = (
+            baselineMode === 'range-start' || baselineMode === 'custom'
+                ? baselineMode
+                : 'previous'
+        );
+        this.timelineComparisonCustomBaselineInput = String(widgets['timeline-change-custom-baseline'] || '');
+        this.timelineComparisonFadeContext = widgets['timeline-change-fade-context'] !== false;
+        this.refreshTimelineComparison();
+    }
+
+    private refreshTimelineComparison(): void {
+        this.timelineComparisonResult = this.commonService.getTemporalComparisonResult();
+        this.syncTimelineComparisonGraphics();
+        this.cdref.markForCheck();
+    }
+
+    public onTimelineChangeHighlightChanged(enabled: boolean): void {
+        this.SelectedTimelineChangeHighlightVariable = enabled;
+        this.commonService.session.style.widgets['timeline-change-highlight'] = enabled;
+        if (enabled) this.timelineComparisonDrawerOpen = true;
+        this.applyTimelineVisibility();
+    }
+
+    public onTimelineComparisonBaselineChanged(mode: TemporalComparisonBaselineMode): void {
+        this.SelectedTimelineComparisonBaselineMode = mode;
+        this.commonService.session.style.widgets['timeline-change-baseline-mode'] = mode;
+        if (mode === 'custom' && this.getTimelineComparisonCustomBaselineError()) {
+            const rangeStart = this.formatTimelineDateInput(this.getSelectedTimelineStart());
+            this.timelineComparisonCustomBaselineInput = rangeStart;
+            this.commonService.session.style.widgets['timeline-change-custom-baseline'] = rangeStart;
+        }
+        this.applyTimelineVisibility();
+    }
+
+    public onTimelineComparisonCustomBaselineChanged(value: string): void {
+        this.timelineComparisonCustomBaselineInput = value;
+        if (this.getTimelineComparisonCustomBaselineError()) {
+            this.cdref.markForCheck();
+            return;
+        }
+        this.commonService.session.style.widgets['timeline-change-custom-baseline'] = value;
+        this.applyTimelineVisibility();
+    }
+
+    public onTimelineComparisonFadeContextChanged(enabled: boolean): void {
+        this.timelineComparisonFadeContext = enabled;
+        this.commonService.session.style.widgets['timeline-change-fade-context'] = enabled;
+        this.applyTimelineVisibility();
+    }
+
+    public toggleTimelineComparisonDrawer(): void {
+        this.timelineComparisonDrawerOpen = !this.timelineComparisonDrawerOpen;
+    }
+
+    public formatTimelineComparisonDate(value: Date | string | null | undefined): string {
+        if (!value) return '—';
+        const parsed = moment(value);
+        return parsed.isValid() ? parsed.format('MMM D, YYYY') : '—';
+    }
+
+    public getTimelineComparisonCustomMinInput(): string {
+        return this.formatTimelineDateInput(this.getSelectedTimelineStart());
+    }
+
+    public getTimelineComparisonCustomMaxInput(): string {
+        return this.formatTimelineDateInput(this.getActiveTimelineEnd());
+    }
+
+    public getTimelineComparisonCustomBaselineError(): string {
+        if (this.SelectedTimelineComparisonBaselineMode !== 'custom') return '';
+
+        const customDate = this.parseTimelineDate(this.timelineComparisonCustomBaselineInput);
+        if (!customDate) return 'Choose a valid comparison date.';
+
+        const rangeStart = this.getSelectedTimelineStart();
+        const currentDate = this.getActiveTimelineEnd();
+        if (customDate.getTime() < rangeStart.getTime()) {
+            return 'Choose a date on or after the start of the timeline window.';
+        }
+        if (customDate.getTime() > currentDate.getTime()) {
+            return 'Choose a date on or before the current date.';
+        }
+        return '';
+    }
+
+    public getTimelineComparisonModeDescription(): string {
+        if (this.SelectedTimelineComparisonBaselineMode === 'range-start') {
+            return 'Fixed at the start of the timeline window.';
+        }
+        if (this.SelectedTimelineComparisonBaselineMode === 'custom') {
+            return 'Fixed date; does not move with the timeline.';
+        }
+        return 'Updates automatically to the most recent observed date.';
+    }
+
+    public getTimelineComparisonEmptyTitle(): string {
+        return this.SelectedTimelineComparisonBaselineMode === 'custom'
+            && this.getTimelineComparisonCustomBaselineError()
+            ? 'Current date is before the comparison date'
+            : 'First date in the timeline window';
+    }
+
+    public getTimelineComparisonEmptyDescription(): string {
+        if (this.SelectedTimelineComparisonBaselineMode === 'custom'
+            && this.getTimelineComparisonCustomBaselineError()) {
+            return 'Move the current-date marker forward or choose an earlier comparison date.';
+        }
+        return 'There is no earlier date to compare yet. Press Play or move the current-date marker forward.';
+    }
+
+    public getTimelineComparisonScopeLabel(): string {
+        if (this.SelectedTimelineComparisonBaselineMode === 'range-start') {
+            return 'Showing changes since the start of the timeline window.';
+        }
+        if (this.SelectedTimelineComparisonBaselineMode === 'custom') {
+            return 'Showing changes since the date you selected.';
+        }
+        return 'Showing changes since the previous available date.';
+    }
+
+    public getTimelineComparisonSummaryLabel(): string {
+        const summary = this.timelineComparisonResult?.summary;
+        if (!summary) return 'Choose an active timeline checkpoint to compare.';
+        if (this.timelineComparisonResult
+            && this.timelineComparisonResult.baselineDate.getTime() === this.timelineComparisonResult.currentDate.getTime()) {
+            return 'Move to another checkpoint to compare changes.';
+        }
+        const totalChanges = summary.newCases + summary.newLinks + summary.expandedClusters
+            + summary.mergedClusters + summary.createdBridges;
+        if (totalChanges === 0) return 'No network changes between these checkpoints.';
+        return `${summary.newCases} new case${summary.newCases === 1 ? '' : 's'}, `
+            + `${summary.newLinks} new link${summary.newLinks === 1 ? '' : 's'}, `
+            + `${summary.mergedClusters} merge${summary.mergedClusters === 1 ? '' : 's'}.`;
+    }
+
+    private syncTimelineComparisonGraphics(): void {
+        if (!this.timelineComparisonMarker || !this.timelineComparisonMarkerLabel || !this.xAttribute) {
+            return;
+        }
+
+        const result = this.timelineComparisonResult;
+        const visible = this.SelectedTimelineChangeHighlightVariable
+            && !!result
+            && result.baselineDate.getTime() !== result.currentDate.getTime();
+        this.timelineComparisonMarker.style('display', visible ? null : 'none');
+        this.timelineComparisonMarkerLabel.style('display', visible ? null : 'none');
+        if (!visible || !result) return;
+
+        const baselineX = this.xAttribute(result.baselineDate);
+        this.timelineComparisonMarker
+            .attr('x1', baselineX)
+            .attr('x2', baselineX);
+        this.timelineComparisonMarkerLabel
+            .attr('x', baselineX)
+            .text('Earlier date');
     }
 
     private setTimelineRange(
@@ -3847,6 +4065,8 @@ ${warnings.join('\n')}`,
             console.log('timeline changed: ', e);
         }
         d3.select('#global-timeline svg').remove();
+        this.timelineComparisonMarker = null;
+        this.timelineComparisonMarkerLabel = null;
         this.stopTimelinePlayback();
         this.timelineDomainStart = null;
         this.timelineDomainEnd = null;
@@ -4007,6 +4227,16 @@ ${warnings.join('\n')}`,
             .attr("class", "timeline-selected-range")
             .attr("x1", this.xAttribute.range()[0])
             .attr("x2", this.xAttribute.range()[1]);
+        this.timelineComparisonMarker = slider.append('line')
+            .attr('class', 'timeline-comparison-marker')
+            .attr('y1', -20)
+            .attr('y2', 18)
+            .style('display', 'none');
+        this.timelineComparisonMarkerLabel = slider.append('text')
+            .attr('class', 'timeline-comparison-marker-label')
+            .attr('text-anchor', 'middle')
+            .attr('y', -28)
+            .style('display', 'none');
         slider.append('line')
             // Pre D3
             // .select(function() { return this.parentNode.appendChild(this.cloneNode(true)); })
@@ -4875,13 +5105,7 @@ ${warnings.join('\n')}`,
     }
 
     getDisplayedThresholdStepSize() {
-        const step = Number(this.getCurrentThresholdStepSize());
-
-        if (!Number.isFinite(step)) {
-            return 1;
-        }
-
-        return this.commonService.toDisplayedDistanceValue(step, this.getThresholdFieldName());
+        return this.commonService.getDistanceThresholdInputStep(this.getThresholdFieldName());
     }
 
     public syncThresholdDisplayFromStoredValue(): void {
@@ -5184,12 +5408,14 @@ ${warnings.join('\n')}`,
                 value: this.SelectedNetworkSubsetLinkValue
             }
         });
+        this.refreshThresholdStabilityPanel();
     }
 
     clearNetworkSubsetFilter(): void {
         this.commonService.clearNetworkSubsetFilter(false);
         this.loadNetworkSubsetFilterSettings();
         this.commonService.updateNetworkVisuals(false, true);
+        this.refreshThresholdStabilityPanel();
     }
 
     isNetworkSubsetFilterActive(): boolean {
@@ -5616,6 +5842,9 @@ ${warnings.join('\n')}`,
     }
 
     private buildSessionStash(): StashObjects {
+        // Debounced camera events may still be pending when the user saves.
+        // Serialize the renderer state that is visible at this exact moment.
+        this.commonService.visuals.twoD?.flushRendererViewStatePersistence();
         this.commonService.visuals.threeD?.persistViewState();
         this.commonService.session.files.forEach(file => {
             if (file.extension === 'xlsx' || file.extension === 'xls') {
@@ -6071,7 +6300,9 @@ ${warnings.join('\n')}`,
             const instance = this._goldenLayoutHostComponent.getComponentRef(container).instance as any;
             console.log('--- viewClick exisitng view - load settings');
 
-            if ((viewName === '2D Network' || viewName === 'Transmission Chain Explorer') && !instance.cy) {
+            if (viewName === 'Allelic Tree' && instance.onLoadNewData) {
+                instance.onLoadNewData();
+            } else if ((viewName === '2D Network' || viewName === 'Transmission Chain Explorer') && !instance.cy) {
                 if (instance.onLoadNewData) {
                     instance.onLoadNewData();
                 }
@@ -6080,7 +6311,7 @@ ${warnings.join('\n')}`,
                     void instance._rerender();
                 }
             } else if (
-                ['Table', NetworkStatisticsComponent.componentTypeName, 'Crosstab', 'Aggregate'].includes(viewName) &&
+                ['Table', NetworkStatisticsComponent.componentTypeName, ClusterPrioritizationComponent.componentTypeName, 'Crosstab', 'Aggregate'].includes(viewName) &&
                 instance.onLoadNewData
             ) {
                 instance.onLoadNewData();
@@ -6515,6 +6746,18 @@ ${warnings.join('\n')}`,
 
                 break;
             }
+            case "Allelic Tree": {
+
+                this.showSettings = false;
+                this.showExport = true;
+                this.showCenter = true;
+                this.showPinAllNodes = false;
+                this.showRefresh = false;
+                this.showButtonGroup = false;
+                this.showSorting = false;
+
+                break;
+            }
             case "Table": {
 
                 this.showSettings = false;
@@ -6536,6 +6779,18 @@ ${warnings.join('\n')}`,
                 this.showRefresh = false;
                 this.showButtonGroup = true;
                 this.showSorting = true;
+
+                break;
+            }
+            case ClusterPrioritizationComponent.componentTypeName: {
+
+                this.showSettings = true;
+                this.showExport = true;
+                this.showCenter = false;
+                this.showPinAllNodes = false;
+                this.showRefresh = true;
+                this.showButtonGroup = false;
+                this.showSorting = false;
 
                 break;
             }
@@ -7230,7 +7485,7 @@ ${warnings.join('\n')}`,
       this.commonService.session.style.widgets["link-threshold"] = 16;
     } else {
       $('#default-distance-threshold')
-        .attr('step', 0.001)
+        .attr('step', 'any')
         .val(0.015)
         .trigger('change');
       this.commonService.session.style.widgets['default-distance-metric'] = 'tn93';
@@ -7260,7 +7515,7 @@ ${warnings.join('\n')}`,
   }
 
     private getThresholdSweepSnapshotAtThreshold(summary: ThresholdSweepSummary, threshold: number): ThresholdSweepSnapshot {
-        const nodeCount = this.commonService.session.data.nodes.length;
+        const nodeCount = summary.nodeCount;
 
         if (summary.thresholds.length === 0 || threshold < summary.thresholds[0]) {
             const componentMetrics = computeComponentStructureMetrics(
@@ -7276,6 +7531,7 @@ ${warnings.join('\n')}`,
                 ...componentMetrics,
                 threshold,
                 sourceThreshold: null,
+                linkCount: 0,
                 maximumClusterCount: summary.maximumClusterCount,
                 componentStructureScore: scoreResult.score,
                 componentStructureScoreBreakdown: scoreResult.breakdown
@@ -7300,6 +7556,7 @@ ${warnings.join('\n')}`,
             ...summary.componentMetrics[matchIndex],
             threshold,
             sourceThreshold: summary.thresholds[matchIndex],
+            linkCount: summary.linkCounts[matchIndex],
             maximumClusterCount: summary.maximumClusterCount,
             componentStructureScore: summary.componentStructureScores[matchIndex],
             componentStructureScoreBreakdown: summary.componentStructureScoreBreakdowns[matchIndex]
@@ -7327,10 +7584,21 @@ ${warnings.join('\n')}`,
                 return;
             }
 
+            const thresholdPolicy = this.commonService.getDistanceThresholdPolicy(
+                summary.metric,
+                summary.thresholds
+            );
+            const suggestedThreshold = chooseDistanceThresholdMidpoint(
+                summary.thresholds,
+                startIndex,
+                endIndex,
+                thresholdPolicy
+            );
+
             regions.push({
                 startThreshold,
                 endThreshold,
-                suggestedThreshold: startThreshold + width / 2,
+                suggestedThreshold,
                 width,
                 samples,
                 clusterCount: summary.clusterCounts[startIndex],
@@ -7375,14 +7643,69 @@ ${warnings.join('\n')}`,
             .slice(0, 3);
     }
 
+    private getThresholdMetricDisplayName(metric: string): string {
+        const normalizedMetric = String(metric || 'distance').toLowerCase();
+        const defaultMetric = String(this.commonService.session.style.widgets['default-distance-metric'] || '').toLowerCase();
+
+        if (normalizedMetric === 'distance') {
+            if (defaultMetric === 'tn93') return 'TN93 genetic distance';
+            if (defaultMetric === 'mlst') return 'MLST distance';
+            if (defaultMetric === 'snps') return 'SNP distance';
+        }
+
+        return this.commonService.titleize(metric);
+    }
+
+    private getThresholdMetricUnits(metric: string): string {
+        const normalizedMetric = String(metric || 'distance').toLowerCase();
+        const defaultMetric = String(this.commonService.session.style.widgets['default-distance-metric'] || '').toLowerCase();
+        const resolvedMetric = normalizedMetric === 'distance' ? defaultMetric : normalizedMetric;
+
+        if (resolvedMetric === 'tn93') {
+            return this.usesPercentageThresholdDisplay() ? 'percent divergence' : 'substitutions per site';
+        }
+        if (resolvedMetric === 'snps' || resolvedMetric === 'snp') return 'SNP differences';
+        if (resolvedMetric === 'mlst') return 'allelic differences';
+        return 'numeric units supplied by the dataset';
+    }
+
+    private describeThresholdSuggestion(
+        current: ThresholdSweepSnapshot | null,
+        suggestion: ThresholdSweepSnapshot | null
+    ): string {
+        if (!current || !suggestion) return '';
+        if (Math.abs(current.threshold - suggestion.threshold) < 1e-12) {
+            return 'The current threshold already matches the highest-scoring observed component structure.';
+        }
+
+        if (suggestion.clusterCount < current.clusterCount) {
+            const difference = current.clusterCount - suggestion.clusterCount;
+            return `The sweep shows ${difference.toLocaleString()} ${difference === 1 ? 'component merger' : 'component mergers'} by this threshold, while the composite score balances clustering participation against dominance by the largest component.`;
+        }
+
+        if (suggestion.clusterCount > current.clusterCount) {
+            const difference = suggestion.clusterCount - current.clusterCount;
+            return `The sweep preserves ${difference.toLocaleString()} more non-singleton ${difference === 1 ? 'component' : 'components'} at this threshold while retaining the highest composite balance across the scored terms.`;
+        }
+
+        return 'The score peaks within a stable component-count plateau; the component count is unchanged, while participation, size balance, and largest-component dominance differ.';
+    }
+
     refreshThresholdStabilityPanel(markForCheck = true): void {
         const nodes = this.commonService.session.data.nodes;
 
         if (!nodes || nodes.length === 0) {
             this.thresholdSweepMetricLabel = '';
+            this.thresholdSweepUnitsLabel = '';
+            this.thresholdSweepScopeLabel = '';
             this.thresholdSweepSampleCount = 0;
+            this.thresholdSweepNodeCount = 0;
+            this.thresholdSweepAvailablePairCount = 0;
+            this.thresholdSweepPossiblePairCount = 0;
+            this.thresholdSweepCompleteCoverage = false;
             this.thresholdStabilityCurrent = null;
             this.thresholdScoreRecommendation = null;
+            this.thresholdPreviewCandidate = null;
             this.thresholdScoreRecommendationNote = '';
             this.thresholdStabilityRegions = [];
             this.thresholdStabilityMessage = '';
@@ -7396,8 +7719,17 @@ ${warnings.join('\n')}`,
         const threshold = Number(this.commonService.session.style.widgets["link-threshold"]);
         const summary = this.commonService.getThresholdSweepSummary(metric);
 
-        this.thresholdSweepMetricLabel = metric;
+        this.thresholdPreviewCandidate = null;
+        this.thresholdSweepMetricLabel = this.getThresholdMetricDisplayName(metric);
+        this.thresholdSweepUnitsLabel = this.getThresholdMetricUnits(metric);
+        this.thresholdSweepScopeLabel = summary.subsetActive
+            ? `Active subset: ${summary.subsetLabel}`
+            : 'Full network';
         this.thresholdSweepSampleCount = summary.thresholds.length;
+        this.thresholdSweepNodeCount = summary.nodeCount;
+        this.thresholdSweepAvailablePairCount = summary.availablePairCount;
+        this.thresholdSweepPossiblePairCount = summary.possiblePairCount;
+        this.thresholdSweepCompleteCoverage = summary.completePairwiseCoverage;
         this.thresholdStabilityCurrent = this.getThresholdSweepSnapshotAtThreshold(summary, threshold);
         if (this.componentStructureThresholdRecommendationEnabled) {
             const smartLaunchRecommendation = this.commonService.session.meta?.smartLaunchRecommendation;
@@ -7406,15 +7738,19 @@ ${warnings.join('\n')}`,
                 ? summary.thresholds.indexOf(smartLaunchRecommendation.threshold)
                 : -1;
             const recommendationIndex = constrainedIndex >= 0 ? constrainedIndex : summary.recommendedIndex;
-            this.thresholdScoreRecommendationNote = constrainedIndex >= 0
-                ? `Highest composite score within the ${Number(smartLaunchRecommendation.hardLimit).toLocaleString()}-link browser limit. The overall score leader exceeds that limit.`
-                : '';
             this.thresholdScoreRecommendation = recommendationIndex >= 0
                 ? this.getThresholdSweepSnapshotAtThreshold(
                     summary,
                     summary.thresholds[recommendationIndex]
                 )
                 : null;
+            const structuralObservation = this.describeThresholdSuggestion(
+                this.thresholdStabilityCurrent,
+                this.thresholdScoreRecommendation
+            );
+            this.thresholdScoreRecommendationNote = constrainedIndex >= 0
+                ? `Highest composite score within the ${Number(smartLaunchRecommendation.hardLimit).toLocaleString()}-link browser limit; the overall score leader exceeds that limit. ${structuralObservation}`
+                : structuralObservation;
         } else {
             this.thresholdScoreRecommendation = null;
             this.thresholdScoreRecommendationNote = '';
@@ -7434,19 +7770,29 @@ ${warnings.join('\n')}`,
         }
     }
 
-    applyThresholdStabilitySuggestion(region: ThresholdStabilityRegion): void {
-        this.threshold = String(region.suggestedThreshold);
-        this.SelectedLinkThresholdVariable = region.suggestedThreshold;
-        this.commonService.GlobalSettingsModel.SelectedLinkThresholdVariable = this.SelectedLinkThresholdVariable;
-        this.executeThresholdChange(region.suggestedThreshold);
+    previewThresholdStabilitySuggestion(region: ThresholdStabilityRegion): void {
+        const metric = this.SelectedLinkSortVariable || this.commonService.session.style.widgets["link-sort-variable"];
+        const summary = this.commonService.getThresholdSweepSummary(metric);
+        this.thresholdPreviewCandidate = this.getThresholdSweepSnapshotAtThreshold(summary, region.suggestedThreshold);
     }
 
-    applyThresholdScoreRecommendation(): void {
+    previewThresholdScoreSuggestion(): void {
         if (!this.componentStructureThresholdRecommendationEnabled || !this.thresholdScoreRecommendation) {
             return;
         }
 
-        const threshold = this.thresholdScoreRecommendation.threshold;
+        this.thresholdPreviewCandidate = this.thresholdScoreRecommendation;
+    }
+
+    cancelThresholdPreview(): void {
+        this.thresholdPreviewCandidate = null;
+    }
+
+    applyThresholdPreview(): void {
+        if (!this.thresholdPreviewCandidate) return;
+
+        const threshold = this.thresholdPreviewCandidate.threshold;
+        this.thresholdPreviewCandidate = null;
         this.threshold = String(threshold);
         this.SelectedLinkThresholdVariable = threshold;
         this.commonService.GlobalSettingsModel.SelectedLinkThresholdVariable = threshold;

@@ -26,6 +26,8 @@ const fixedScope = `      let c1;
       if (resolvable(c1, c2))`;
 const brokenSignature = 'tn93.onInts = function(s1, s2, matchMode){';
 const fixedSignature = 'tn93.onInts = function(s1, s2, matchMode, maxAmbigFraction=1){';
+const brokenInclusiveBoundary = 'return totalNonGap * maxAmbigFraction <= totalResolvable;';
+const fixedInclusiveBoundary = 'return totalNonGap * maxAmbigFraction < totalResolvable;';
 
 if (!fs.existsSync(target)) {
   throw new Error(`Expected tn93 runtime was not installed: ${target}`);
@@ -45,6 +47,16 @@ if (!source.includes(fixedSignature)) {
     throw new Error(`Unable to repair the TN93 integer API in ${target}`);
   }
   source = source.replace(brokenSignature, fixedSignature);
+}
+
+// TN93 documents the threshold as inclusive: comparisons with no more than
+// the configured fraction are resolved. Fall back only when the fraction is
+// strictly greater than the threshold.
+if (!source.includes(fixedInclusiveBoundary)) {
+  if (!source.includes(brokenInclusiveBoundary)) {
+    throw new Error(`Unable to repair the TN93 ambiguity-threshold boundary in ${target}`);
+  }
+  source = source.replace(brokenInclusiveBoundary, fixedInclusiveBoundary);
 }
 
 fs.writeFileSync(target, source, 'utf8');

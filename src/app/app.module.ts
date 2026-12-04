@@ -53,8 +53,11 @@ import { TwoDComponent } from './visualizationComponents/TwoDComponent/twoD-plug
 import { ThreeDComponent } from './visualizationComponents/ThreeDComponent/three-d-plugin.component';
 import { ThreeDShapeLegendComponent } from './visualizationComponents/ThreeDComponent/three-d-shape-legend.component';
 import { TransmissionChainExplorerComponent } from './visualizationComponents/TransmissionChainExplorerComponent/transmission-chain-explorer.component';
+import { AllelicTreeComponent } from './features/tree-analytics/components/allelic-tree/allelic-tree.component';
+import { ThresholdSensitivityPanelComponent } from './visualizationComponents/TwoDComponent/threshold-sensitivity-panel.component';
 import { TableComponent } from './visualizationComponents/TableComponent/table-plugin-component';
 import { NetworkStatisticsComponent } from './visualizationComponents/NetworkStatisticsComponent/network-statistics-plugin.component';
+import { ClusterPrioritizationComponent } from './visualizationComponents/ClusterPrioritizationComponent/cluster-prioritization.component';
 import { MapComponent } from './visualizationComponents/MapComponent/map-plugin.component';
 import { AlignmentViewComponent } from './visualizationComponents/AlignmentViewComponent/alignment-view-plugin-component';
 import { LeafletModule } from '@bluehalo/ngx-leaflet';
@@ -89,6 +92,7 @@ import { KeyTablesComponent } from './visualizationComponents/KeyTablesComponent
 import { StyleKeyTableComponent } from './visualizationComponents/KeyTablesComponent/style-key-table.component';
 import { ContinuousColorRampComponent } from './visualizationComponents/KeyTablesComponent/continuous-color-ramp.component';
 import { UpdatesDialogComponent } from './updates/updates-dialog.component';
+import { ConnectionEvidencePanelComponent } from './visualizationComponents/shared/connection-evidence-panel.component';
 import * as PlotlyJS from 'plotly.js-dist-min';
 import { PlotlyModule } from 'angular-plotly.js';
 import { GlobalErrorHandler } from './runtime-security/global-error-handler';
@@ -121,8 +125,11 @@ export class TestedComponent {
         ThreeDComponent,
         ThreeDShapeLegendComponent,
         TransmissionChainExplorerComponent,
+        AllelicTreeComponent,
+        ThresholdSensitivityPanelComponent,
         TableComponent,
         NetworkStatisticsComponent,
+        ClusterPrioritizationComponent,
         GoldenLayoutHostComponent,
         MapComponent,
         TestedComponent,
@@ -142,6 +149,7 @@ export class TestedComponent {
         StyleKeyTableComponent,
         ContinuousColorRampComponent,
         UpdatesDialogComponent,
+        ConnectionEvidencePanelComponent,
     ],
     exports: [
         SelectButtonModule

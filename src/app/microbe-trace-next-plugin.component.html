@@ -69,6 +69,9 @@
         <mat-menu #viewMenu="matMenu" overlapTrigger="false">
           <button data-testid="app-view-menu-2d-network" mat-menu-item (click)="Viewclick('2D Network')">2D Network</button>
           <button data-testid="app-view-menu-3d-network" mat-menu-item (click)="Viewclick('3D Network')">3D Network</button>
+          @if (allelicTreeEnabled) {
+            <button data-testid="app-view-menu-allelic-tree" mat-menu-item (click)="Viewclick('Allelic Tree')">Allelic Tree</button>
+          }
           <button data-testid="app-view-menu-aggregate" mat-menu-item (click)="Viewclick('Aggregate')">Aggregate</button>
           <button data-testid="app-view-menu-alignment" mat-menu-item (click)="Viewclick('Alignment View')">Alignment View</button>
           <button data-testid="app-view-menu-bubble" mat-menu-item (click)="Viewclick('Bubble')">Bubble</button>
@@ -78,6 +81,7 @@
           <button data-testid="app-view-menu-heatmap" mat-menu-item (click)="Viewclick('Heatmap')">Heatmap</button>
           <button data-testid="app-view-menu-map" mat-menu-item (click)="Viewclick('Map')">Map</button>
           <button data-testid="app-view-menu-network-statistics" mat-menu-item (click)="Viewclick('Network Statistics')">Network Statistics</button>
+          <button data-testid="app-view-menu-cluster-priorities" mat-menu-item (click)="Viewclick('Cluster Priorities')">Cluster Priorities</button>
           <button mat-menu-item (click)="Viewclick('Phylogenetic Tree')">Phylogenetic Tree</button>
           <button data-testid="app-view-menu-sankey" mat-menu-item (click)="Viewclick('Sankey')">Sankey</button>
           <button data-testid="app-view-menu-table" mat-menu-item (click)="Viewclick('Table')">Table</button>
@@ -155,6 +159,94 @@
           </div>
         </div>
       </div>
+
+      @if (SelectedTimelineChangeHighlightVariable && SelectedTimelineVariable !== 'None') {
+        @if (timelineComparisonDrawerOpen) {
+          <aside class="timeline-comparison-drawer" data-testid="timeline-comparison-drawer" aria-labelledby="timeline-comparison-title">
+            <header>
+              <div>
+                <span class="timeline-comparison-eyebrow">Change highlights</span>
+                <h2 id="timeline-comparison-title">What changed?</h2>
+              </div>
+              <button type="button" class="timeline-comparison-close" data-testid="timeline-comparison-close" aria-label="Collapse timeline comparison" (click)="toggleTimelineComparisonDrawer()">×</button>
+            </header>
+
+            <section class="timeline-comparison-controls" aria-label="Comparison date settings">
+              <label for="timeline-comparison-baseline">Compare current date with</label>
+              <p-select id="timeline-comparison-baseline" data-testid="timeline-comparison-baseline" appendTo="body" [options]="timelineComparisonBaselineOptions" [ngModel]="SelectedTimelineComparisonBaselineMode" (onChange)="onTimelineComparisonBaselineChanged($event.value)"></p-select>
+              <small>{{ getTimelineComparisonModeDescription() }}</small>
+              @if (SelectedTimelineComparisonBaselineMode === 'custom') {
+                <label for="timeline-comparison-custom-date">Specific earlier date</label>
+                <input type="date" id="timeline-comparison-custom-date" data-testid="timeline-comparison-custom-date" class="form-control form-control-sm" [min]="getTimelineComparisonCustomMinInput()" [max]="getTimelineComparisonCustomMaxInput()" [ngModel]="timelineComparisonCustomBaselineInput" (ngModelChange)="onTimelineComparisonCustomBaselineChanged($event)" [attr.aria-invalid]="getTimelineComparisonCustomBaselineError() ? 'true' : null" aria-describedby="timeline-comparison-custom-help">
+                <small id="timeline-comparison-custom-help" [class.timeline-comparison-control-error]="getTimelineComparisonCustomBaselineError()" [attr.role]="getTimelineComparisonCustomBaselineError() ? 'alert' : null">{{ getTimelineComparisonCustomBaselineError() || 'Choose a date from the timeline window, no later than the current date.' }}</small>
+              }
+            </section>
+
+            @if (timelineComparisonResult; as comparison) {
+              @if (comparison.baselineDate.getTime() === comparison.currentDate.getTime()) {
+                <div class="timeline-comparison-empty timeline-comparison-empty--first" data-testid="timeline-comparison-first-date">
+                  <strong>{{ getTimelineComparisonEmptyTitle() }}</strong>
+                  <span>{{ getTimelineComparisonEmptyDescription() }}</span>
+                </div>
+              } @else {
+                <div class="timeline-comparison-dates">
+                  <div><span>Earlier date</span><strong>{{ formatTimelineComparisonDate(comparison.baselineDate) }}</strong></div>
+                  <span class="timeline-comparison-arrow" aria-hidden="true">→</span>
+                  <div><span>Current date</span><strong>{{ formatTimelineComparisonDate(comparison.currentDate) }}</strong></div>
+                </div>
+                <p class="timeline-comparison-scope" data-testid="timeline-comparison-scope">{{ getTimelineComparisonScopeLabel() }}</p>
+
+                <div class="timeline-change-summary" aria-live="polite" data-testid="timeline-change-summary">
+                  <div class="timeline-change-stat timeline-change-stat--new"><strong>{{ comparison.summary.newCases }}</strong><span>New cases</span></div>
+                  <div class="timeline-change-stat timeline-change-stat--link"><strong>{{ comparison.summary.newLinks }}</strong><span>New links</span></div>
+                  <div class="timeline-change-stat timeline-change-stat--merge"><strong>{{ comparison.summary.mergedClusters }}</strong><span>Merges</span></div>
+                  <div class="timeline-change-stat timeline-change-stat--growth"><strong>{{ comparison.summary.expandedClusters }}</strong><span>Expansions</span></div>
+                </div>
+
+              <p class="timeline-comparison-narrative">{{ getTimelineComparisonSummaryLabel() }}</p>
+
+              @if (comparison.clusterChanges.length > 0) {
+                <section class="timeline-cluster-change-list" aria-labelledby="timeline-cluster-change-heading">
+                  <h3 id="timeline-cluster-change-heading">Structural changes</h3>
+                  @for (change of comparison.clusterChanges; track change.id) {
+                    <div class="timeline-cluster-change-item">
+                      <span class="timeline-cluster-change-icon" [class.timeline-cluster-change-icon--merge]="change.type === 'merge'" aria-hidden="true">{{ change.type === 'merge' ? '⇢' : '+' }}</span>
+                      <div>
+                        <strong>{{ change.type === 'merge' ? 'Cluster merge' : 'Cluster expanded' }}</strong>
+                        <span>
+                          @if (change.type === 'merge') {
+                            {{ change.baselineClusterCount }} earlier-date clusters joined
+                          } @else {
+                            {{ change.newNodeCount }} case{{ change.newNodeCount === 1 ? '' : 's' }} and {{ change.newLinkCount }} link{{ change.newLinkCount === 1 ? '' : 's' }} added
+                          }
+                        </span>
+                      </div>
+                    </div>
+                  }
+                </section>
+              }
+
+              <section class="timeline-change-legend" aria-label="Change highlight legend">
+                <span><i class="timeline-legend-node-new" aria-hidden="true"></i>New case</span>
+                <span><i class="timeline-legend-link-new" aria-hidden="true"></i>New link</span>
+                <span title="New link that first connected groups which were separate at the earlier date."><i class="timeline-legend-link-bridge" aria-hidden="true"></i>Merge-forming link</span>
+                @if (timelineComparisonFadeContext) {
+                  <span><i class="timeline-legend-context" aria-hidden="true"></i>Unchanged context</span>
+                }
+              </section>
+
+              @if (comparison.summary.createdBridges > 0) {
+                <div class="timeline-comparison-callout"><strong>{{ comparison.summary.createdBridges }}</strong> merge-forming link{{ comparison.summary.createdBridges === 1 ? '' : 's' }} first connected groups that were separate at the earlier date</div>
+              }
+              }
+            } @else {
+              <div class="timeline-comparison-empty" data-testid="timeline-comparison-empty">Move the timeline to a dated checkpoint to see what changed.</div>
+            }
+          </aside>
+        } @else {
+          <button type="button" class="timeline-comparison-reopen" data-testid="timeline-comparison-reopen" (click)="toggleTimelineComparisonDrawer()"><span aria-hidden="true">＋</span> What changed?</button>
+        }
+      }
 
       <p-dialog class="table-z-index" id="global-settings-link-color-table"
         position="right"
@@ -411,6 +503,7 @@
       <button mat-menu-item (click)="updateLaunchView('3D Network')">3D Network</button>
       <button mat-menu-item (click)="updateLaunchView('Table')">Table</button>
       <button mat-menu-item (click)="updateLaunchView('Network Statistics')">Network Statistics</button>
+      <button mat-menu-item (click)="updateLaunchView('Cluster Priorities')">Cluster Priorities</button>
       <button mat-menu-item (click)="updateLaunchView('Map')">Bubbles</button>
       <button mat-menu-item (click)="updateLaunchView('Phylogenetic Tree')">Phylogenetic Tree</button>
     </mat-menu> -->
@@ -523,8 +616,8 @@
                       [attr.aria-expanded]="thresholdStabilityExpanded"
                       (click)="toggleThresholdStabilityPanel()">
                       <span class="threshold-stability-toggle__text">
-                        <span class="threshold-stability-toggle__title">Genetic Threshold Recommendation</span>
-                        <span class="threshold-stability-toggle__subtitle">Compare genetic component structure across thresholds.</span>
+                        <span class="threshold-stability-toggle__title">Genetic Threshold Exploration</span>
+                        <span class="threshold-stability-toggle__subtitle">Explore what candidate thresholds mean for network structure.</span>
                       </span>
                       <span class="threshold-stability-toggle__meta" title="Distinct threshold values drawn from the current distance data.">
                         @if (thresholdSweepSampleCount > 0) {
@@ -537,16 +630,34 @@
                     @if (thresholdStabilityExpanded) {
                       <div class="threshold-stability-panel" data-testid="threshold-stability-panel">
                         <div class="threshold-stability-panel__hint">
-                          Genetic-link analysis only.
+                          Genetic evidence only.
                           <i
                             class="pi pi-info-circle threshold-help-icon"
-                            title="Only links with genetic-distance values participate in this sweep. Epi/contact-only links do not affect the recommendation or metrics."></i>
+                            title="Only links with genetic-distance values participate in this sweep. Epidemiologic and contact links do not affect the suggestion or its metrics."></i>
+                        </div>
+                        <div class="threshold-analysis-context" data-testid="threshold-analysis-context">
+                          <div><strong>Metric:</strong> {{ thresholdSweepMetricLabel }} <span>({{ thresholdSweepUnitsLabel }})</span></div>
+                          <div><strong>Scope:</strong> {{ thresholdSweepScopeLabel }}; {{ thresholdSweepNodeCount.toLocaleString() }} nodes held fixed across the sweep.</div>
+                        </div>
+                        <div
+                          class="threshold-coverage-note"
+                          [class.threshold-coverage-note--warning]="!thresholdSweepCompleteCoverage"
+                          data-testid="threshold-coverage-note">
+                          @if (thresholdSweepCompleteCoverage) {
+                            Complete pairwise distance coverage: {{ thresholdSweepAvailablePairCount.toLocaleString() }} of {{ thresholdSweepPossiblePairCount.toLocaleString() }} possible node pairs have numeric values.
+                          } @else {
+                            Distance coverage is incomplete: {{ thresholdSweepAvailablePairCount.toLocaleString() }} of {{ thresholdSweepPossiblePairCount.toLocaleString() }} possible node pairs have numeric values. Missing pairs are not treated as distant, so thresholds beyond the supplied distances cannot be evaluated reliably.
+                          }
+                        </div>
+                        <div class="threshold-genetic-caution" data-testid="threshold-genetic-caution">
+                          <p>Genetic links indicate sequence similarity under the selected metric and threshold. They do not establish direct transmission or transmission direction. <a href="https://www.cdc.gov/hivpartners/php/cdr/index.html" target="_blank" rel="noopener noreferrer">CDC guidance</a></p>
+                          <p>Published thresholds are context-specific. For example, CDC HIV workflows use 0.5% with additional diagnosis-time criteria and also display 1.5%; these are not universal MicrobeTrace defaults. <a href="https://wwwnc.cdc.gov/eid/article/31/13/24-1143_article" target="_blank" rel="noopener noreferrer">CDC methods</a></p>
                         </div>
                         @if (thresholdScoreRecommendation) {
                           <div class="threshold-score-recommendation" data-testid="threshold-score-recommendation">
                             <div class="threshold-score-recommendation__header">
                               <div>
-                                <span class="threshold-score-recommendation__eyebrow">Recommended genetic threshold</span>
+                                <span class="threshold-score-recommendation__eyebrow">Suggested threshold for exploration</span>
                                 <span class="threshold-score-recommendation__threshold">
                                   {{ formatThresholdStabilityValue(thresholdScoreRecommendation.threshold) }}
                                 </span>
@@ -690,7 +801,7 @@
                                   </span>
                                 </div>
                                 <strong class="threshold-score-explanation__equation">{{ formatThresholdScoreEquation(thresholdScoreRecommendation) }}</strong>
-                                <span class="threshold-score-explanation__caution">Decision support only; review the network and epidemiologic context before applying it.</span>
+                                <span class="threshold-score-explanation__caution">Structural decision support only. This score does not establish epidemiologic validity.</span>
                               </div>
                             }
                             <div class="threshold-score-recommendation__footer">
@@ -698,11 +809,36 @@
                               <button
                                 type="button"
                                 class="btn btn-primary btn-sm"
-                                data-testid="threshold-score-apply"
+                                data-testid="threshold-score-preview"
                                 [attr.data-threshold]="thresholdScoreRecommendation.threshold"
-                                (click)="applyThresholdScoreRecommendation()">
-                                Use threshold {{ formatThresholdStabilityValue(thresholdScoreRecommendation.threshold) }}
+                                (click)="previewThresholdScoreSuggestion()">
+                                Preview threshold {{ formatThresholdStabilityValue(thresholdScoreRecommendation.threshold) }}
                               </button>
+                            </div>
+                          </div>
+                        }
+                        @if (thresholdPreviewCandidate && thresholdStabilityCurrent) {
+                          <div class="threshold-preview" data-testid="threshold-preview">
+                            <div class="threshold-preview__header">
+                              <div>
+                                <span class="threshold-score-recommendation__eyebrow">Preview before applying</span>
+                                <strong>{{ formatThresholdStabilityValue(thresholdStabilityCurrent.threshold) }} → {{ formatThresholdStabilityValue(thresholdPreviewCandidate.threshold) }}</strong>
+                              </div>
+                              <span>{{ thresholdSweepMetricLabel }} · {{ thresholdSweepUnitsLabel }}</span>
+                            </div>
+                            <div class="threshold-preview__table" role="table" aria-label="Current and suggested threshold comparison">
+                              <div class="threshold-preview__row threshold-preview__row--header" role="row">
+                                <span role="columnheader">Measure</span><span role="columnheader">Current</span><span role="columnheader">Suggested</span>
+                              </div>
+                              <div class="threshold-preview__row" role="row"><span role="cell">Genetic links</span><span role="cell">{{ thresholdStabilityCurrent.linkCount.toLocaleString() }}</span><span role="cell">{{ thresholdPreviewCandidate.linkCount.toLocaleString() }}</span></div>
+                              <div class="threshold-preview__row" role="row"><span role="cell">Isolates</span><span role="cell">{{ thresholdStabilityCurrent.singletonCount.toLocaleString() }}</span><span role="cell">{{ thresholdPreviewCandidate.singletonCount.toLocaleString() }}</span></div>
+                              <div class="threshold-preview__row" role="row"><span role="cell">Non-singleton components</span><span role="cell">{{ thresholdStabilityCurrent.clusterCount.toLocaleString() }}</span><span role="cell">{{ thresholdPreviewCandidate.clusterCount.toLocaleString() }}</span></div>
+                              <div class="threshold-preview__row" role="row"><span role="cell">Largest-component fraction</span><span role="cell">{{ formatThresholdMetricPercent(thresholdStabilityCurrent.largestClusterFraction) }}</span><span role="cell">{{ formatThresholdMetricPercent(thresholdPreviewCandidate.largestClusterFraction) }}</span></div>
+                            </div>
+                            <p>No threshold has been changed. Applying affects genetic threshold-controlled links only.</p>
+                            <div class="threshold-preview__actions">
+                              <button type="button" class="btn btn-light btn-sm" data-testid="threshold-preview-cancel" (click)="cancelThresholdPreview()">Cancel</button>
+                              <button type="button" class="btn btn-primary btn-sm" data-testid="threshold-preview-apply" [attr.data-threshold]="thresholdPreviewCandidate.threshold" (click)="applyThresholdPreview()">Apply suggested threshold</button>
                             </div>
                           </div>
                         }
@@ -713,6 +849,10 @@
                             <div class="threshold-stability-stat">
                               <span class="threshold-stability-stat__label">Threshold</span>
                               <span class="threshold-stability-stat__value">{{ formatThresholdStabilityValue(thresholdStabilityCurrent.threshold) }}</span>
+                            </div>
+                            <div class="threshold-stability-stat">
+                              <span class="threshold-stability-stat__label">Genetic links</span>
+                              <span class="threshold-stability-stat__value">{{ thresholdStabilityCurrent.linkCount.toLocaleString() }}</span>
                             </div>
                             <div class="threshold-stability-stat">
                               <span class="threshold-stability-stat__label">Genetic clusters</span>
@@ -730,7 +870,7 @@
                                     <i class="pi pi-info-circle" aria-hidden="true"></i>
                                   </button>
                                   <span id="current-score-tooltip" class="threshold-metric-help__tooltip" [class.threshold-metric-help__tooltip--visible]="activeThresholdMetricHelp === 'currentScore'" role="tooltip">
-                                    This is the Component Structure Score at the current threshold {{ formatThresholdStabilityValue(thresholdStabilityCurrent.threshold) }}. The recommendation above shows the score at threshold {{ formatThresholdStabilityValue(thresholdScoreRecommendation.threshold) }}, so the values can differ.
+                                    This is the Component Structure Score at the current threshold {{ formatThresholdStabilityValue(thresholdStabilityCurrent.threshold) }}. The suggestion above shows the score at threshold {{ formatThresholdStabilityValue(thresholdScoreRecommendation.threshold) }}, so the values can differ.
                                     <strong>{{ formatThresholdScoreEquation(thresholdStabilityCurrent) }}</strong>
                                   </span>
                                 </span>
@@ -834,10 +974,10 @@
                                   <button
                                     type="button"
                                     class="btn btn-light btn-sm threshold-stability-region__action"
-                                    data-testid="threshold-stability-apply"
+                                    data-testid="threshold-stability-preview"
                                     [attr.data-threshold]="region.suggestedThreshold"
-                                    (click)="applyThresholdStabilitySuggestion(region)">
-                                    Use midpoint {{ formatThresholdStabilityValue(region.suggestedThreshold) }}
+                                    (click)="previewThresholdStabilitySuggestion(region)">
+                                    Preview midpoint {{ formatThresholdStabilityValue(region.suggestedThreshold) }}
                                   </button>
                                 </div>
                               }
@@ -1235,35 +1375,79 @@
 
               <tab heading="{{'Timeline' | localize}}" customClass="m-tabs__item" style='width: 100%; height: 100%;'>
                 <div id="timeline-config" role="tabpanel" aria-labelledby="timeline-tab">
+                  <div class="timeline-settings-heading">
+                    <strong>Timeline window</strong>
+                    <small>Choose the dates available for playback and comparison.</small>
+                  </div>
                   <div class="form-group row" title="By what variable timeline applied?">
-                    <div class="col-6"><label for="node-timeline-variable">Timeline By</label></div>
+                    <div class="col-6"><label for="node-timeline-variable">Date field</label></div>
                     <div class="col-6">
                       <p-select id="node-timeline-variable" class="width-percent-100" [options]="FieldList" appendTo="body" [(ngModel)]="SelectedTimelineVariable" (onChange)="onTimelineChanged($event.value)"></p-select>
                     </div>
                   </div>
-                  <div class="form-group row" title="Start date for the temporary timeline range filter.">
-                    <div class="col-6"><label for="timeline-range-start">Range Start</label></div>
+                  <div class="form-group row" title="First date available in the timeline window.">
+                    <div class="col-6"><label for="timeline-range-start">Start date</label></div>
                     <div class="col-6">
                       <input type="date" id="timeline-range-start" data-testid="timeline-range-start" class="form-control form-control-sm" [ngModel]="timelineRangeStartInput" (ngModelChange)="onTimelineRangeStartInputChanged($event)" [disabled]="SelectedTimelineVariable === 'None'">
                     </div>
                   </div>
-                  <div class="form-group row" title="End date for the temporary timeline range filter.">
-                    <div class="col-6"><label for="timeline-range-end">Range End</label></div>
+                  <div class="form-group row" title="Last date available in the timeline window.">
+                    <div class="col-6"><label for="timeline-range-end">End date</label></div>
                     <div class="col-6">
                       <input type="date" id="timeline-range-end" data-testid="timeline-range-end" class="form-control form-control-sm" [ngModel]="timelineRangeEndInput" (ngModelChange)="onTimelineRangeEndInputChanged($event)" [disabled]="SelectedTimelineVariable === 'None'">
                     </div>
                   </div>
-                  <div class="form-group row" title="Reset the timeline range to all dates in the selected timeline field.">
+                  <div class="form-group row" title="Use every date in the selected date field.">
                     <div class="col-6"></div>
                     <div class="col-6">
-                      <button type="button" id="timeline-range-reset" data-testid="timeline-range-reset" class="btn btn-light btn-sm width-percent-100" (click)="resetTimelineRange()" [disabled]="SelectedTimelineVariable === 'None'">Reset Range</button>
+                      <button type="button" id="timeline-range-reset" data-testid="timeline-range-reset" class="btn btn-light btn-sm width-percent-100" (click)="resetTimelineRange()" [disabled]="SelectedTimelineVariable === 'None'">Use full range</button>
                     </div>
                   </div>
                   <div class="form-group row " title="How much time between ticks of the timeline (ms)?">
-                    <div class="col-6"><label>Timeline Speed: {{ timelineSpeed }} ms</label></div>
+                    <div class="col-6"><label>Playback delay: {{ timelineSpeed }} ms</label></div>
                     <div class="col-6"><input type="range" class="custom-range" min="0" step="1" [max]="timelineSpeedOptions.length - 1" [ngModel]="timelineSpeedIndex" (ngModelChange)="onTimelineSpeedIndexChanged($event)"></div>
                   </div>
-                  <div>Timeline works on 2D Network, 3D Network, Map, and Bubble Views.</div>
+                  <div class="timeline-change-settings" [class.timeline-change-settings--disabled]="SelectedTimelineVariable === 'None'">
+                    <div class="form-group row timeline-change-toggle-row" title="Highlight what appeared or changed at the current timeline date.">
+                      <div class="col-6">
+                        <label for="timeline-change-highlight">Show what changed</label>
+                        <small>Compare the current date with an earlier date</small>
+                      </div>
+                      <div class="col-6 timeline-change-switch-cell">
+                        <label class="timeline-change-switch" for="timeline-change-highlight">
+                          <input type="checkbox" id="timeline-change-highlight" data-testid="timeline-change-highlight" [ngModel]="SelectedTimelineChangeHighlightVariable" (ngModelChange)="onTimelineChangeHighlightChanged($event)" [disabled]="SelectedTimelineVariable === 'None'">
+                          <span aria-hidden="true"></span>
+                        </label>
+                      </div>
+                    </div>
+                    @if (SelectedTimelineChangeHighlightVariable) {
+                      <div class="timeline-change-helper">Your current date stays where it is. Press Play or move the timeline marker to inspect changes over time.</div>
+                      <div class="form-group row" title="Choose the earlier network state used for comparison.">
+                        <div class="col-6"><label for="timeline-change-baseline">Compare current date with</label></div>
+                        <div class="col-6">
+                          <p-select id="timeline-change-baseline" data-testid="timeline-change-baseline" class="width-percent-100" appendTo="body" [options]="timelineComparisonBaselineOptions" [ngModel]="SelectedTimelineComparisonBaselineMode" (onChange)="onTimelineComparisonBaselineChanged($event.value)"></p-select>
+                        </div>
+                      </div>
+                      @if (SelectedTimelineComparisonBaselineMode === 'custom') {
+                        <div class="form-group row" title="Choose an earlier date inside the timeline window.">
+                          <div class="col-6"><label for="timeline-change-custom-baseline">Earlier date</label></div>
+                          <div class="col-6">
+                            <input type="date" id="timeline-change-custom-baseline" data-testid="timeline-change-custom-baseline" class="form-control form-control-sm" [min]="getTimelineComparisonCustomMinInput()" [max]="getTimelineComparisonCustomMaxInput()" [ngModel]="timelineComparisonCustomBaselineInput" (ngModelChange)="onTimelineComparisonCustomBaselineChanged($event)">
+                          </div>
+                        </div>
+                      }
+                      <div class="form-group row timeline-change-context-row" title="Dim unchanged nodes and links without removing them from the network.">
+                        <div class="col-6"><label for="timeline-change-fade-context">Dim unchanged network</label></div>
+                        <div class="col-6 timeline-change-switch-cell">
+                          <label class="timeline-change-switch" for="timeline-change-fade-context">
+                            <input type="checkbox" id="timeline-change-fade-context" data-testid="timeline-change-fade-context" [ngModel]="timelineComparisonFadeContext" (ngModelChange)="onTimelineComparisonFadeContextChanged($event)">
+                            <span aria-hidden="true"></span>
+                          </label>
+                        </div>
+                      </div>
+                    }
+                  </div>
+                  <div class="timeline-settings-footnote">Timeline playback is available in 2D Network, 3D Network, Map, and Bubble views. Change highlighting is available in 2D Network, Map, and Bubble views.</div>
                 </div>
               </tab>
             </tabset>
@@ -1497,6 +1681,10 @@
           </div>
 
           <p-footer>
+            @if (commonService.temp.allelicTreeCancel) {
+              <button type="button" class="btn btn-outline-danger" data-testid="cancel-allelic-tree-build"
+                (click)="cancelAllelicTreeBuild()">Cancel tree build</button>
+            }
             <button type="button" class="btn btn-success" data-dismiss="modal" (click)="displayloadingInformationModal=false">Close</button>
           </p-footer>
         </div><!-- /.modal-content -->
