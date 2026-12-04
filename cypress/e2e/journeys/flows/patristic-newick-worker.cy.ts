@@ -24,10 +24,10 @@ const NEGATIVE_TERMINAL_BRANCH_FILE = 'PatristicNegativeTerminalBranch.nwk';
 
 const tn93Profile = getProfile('load-twod-newick-tn93-angular-testing');
 
-const highThresholdGuardrailProfile: DatasetProfile = {
+const highThresholdGuidanceProfile: DatasetProfile = {
   ...tn93Profile,
-  id: 'patristic-guardrail-initial-fallback',
-  title: 'TN93 Newick renders a bounded backbone when initial threshold exceeds guardrail',
+  id: 'patristic-large-network-initial-guidance',
+  title: 'TN93 Newick retains the full graph above the recommended All-links limit',
   preLaunch: {
     ...tn93Profile.preLaunch,
     threshold: 0.02,
@@ -115,6 +115,19 @@ const assertVisibleLinkCount = (expected: number): void => {
   });
 };
 
+const assertSigmaResidentLinkCount = (expected: number): void => {
+  assertMetricCount('#numberOfVisibleLinks', expected, 30000);
+
+  cy.window({ timeout: 30000 }).should((win: any) => {
+    const twoD = win.commonService?.visuals?.twoD;
+    expect(twoD?.sigmaActive, 'Sigma production renderer').to.equal(true);
+    expect(
+      twoD.sigmaRenderer.getSummary().residentLinkCount,
+      'resident Sigma link count',
+    ).to.equal(expected);
+  });
+};
+
 const assertStoredNewickString = (): void => {
   cy.window().should((win: any) => {
     const newick = String(win.commonService.session.data.newickString || '').trim();
@@ -178,8 +191,30 @@ describe('Journey Flow - Patristic Newick worker safeguards', () => {
     setThresholdAndAssertVisibleLinks(0.015, 14);
   });
 
-  it('warns and skips additional Newick edges when a threshold exceeds the browser guardrail', () => {
-    visitAppAndAcceptEula();
+  it('reuses the cached Newick tree when only trailing whitespace changes', () => {
+    launchProfileToTwoD(tn93Profile);
+    assertVisibleLinkCount(14);
+
+    let initialTreeInitCount = 0;
+    cy.window().then((win: any) => {
+      initialTreeInitCount = Number(
+        win.commonService.session.meta.performance.patristic.treeInitCount || 0,
+      );
+      win.commonService.session.data.newickString += '\r\n  ';
+    });
+
+    setThresholdAndAssertVisibleLinks(0.02, 45);
+
+    cy.window().should((win: any) => {
+      expect(
+        Number(win.commonService.session.meta.performance.patristic.treeInitCount || 0),
+        'tree init count after whitespace-only Newick change',
+      ).to.equal(initialTreeInitCount);
+    });
+  });
+
+  it('keeps the full Newick graph and confirms All links above the recommended display limit', () => {
+    visitAppAndAcceptEula({ extraQuery: { renderer: 'sigma' } });
     cy.loadFiles(tn93Profile.files);
     applyPreLaunchFileSettings(tn93Profile);
     ensurePreLaunchProfileSynced(tn93Profile);
@@ -187,7 +222,95 @@ describe('Journey Flow - Patristic Newick worker safeguards', () => {
     cy.window().then((win: any) => {
       win.commonService.session.meta.guardrails = {
         newickVisibleLinkWarningThreshold: 20,
-        newickVisibleLinkHardLimit: 20,
+        newickAllLinksRecommendedLimit: 20,
+        newickVisibleLinkEmergencyLimit: 200,
+      };
+    });
+
+    launchAndWaitForProcessing(60000);
+    ensureTwoDNetworkView();
+    assertSigmaResidentLinkCount(14);
+
+    openGlobalFilteringTab();
+    setGlobalLinkThreshold(0.02);
+    cy.closeGlobalSettings();
+    waitForProcessingDialogToClear(60000);
+
+    assertSigmaResidentLinkCount(45);
+    cy.get('#network-guardrail-warning').should('not.exist');
+    cy.get('[data-testid="network-all-links-guidance"]', { timeout: 30000 })
+      .should('be.visible')
+      .and('contain.text', 'All links would draw 45 links')
+      .and('contain.text', 'recommended 20-link display limit');
+
+    cy.get('[data-testid="network-detail-all"]').click({ force: true });
+    cy.contains('.p-dialog-title', 'Draw all links?').parents('.p-dialog')
+      .should('be.visible')
+      .and('contain.text', '45 links')
+      .and('contain.text', 'recommended 20-link display limit');
+    cy.get('[data-testid="network-all-links-cancel"]').click({ force: true });
+    cy.contains('.p-dialog-title', 'Draw all links?').should('not.exist');
+    cy.get('[data-testid="network-detail-all"]').should('not.have.class', 'active');
+
+    cy.get('[data-testid="network-detail-all"]').click({ force: true });
+    cy.get('[data-testid="network-all-links-confirm"]').click({ force: true });
+    cy.get('[data-testid="network-detail-all"]', { timeout: 30000 })
+      .should('have.class', 'active')
+      .and('have.attr', 'aria-pressed', 'true');
+    cy.get('[data-testid="network-render-summary"]')
+      .should('contain.text', '45 links shown');
+
+    cy.window().should((win: any) => {
+      const guardrail = win.commonService.session.meta.performance.patristic.edgeGeneration.guardrail;
+      expect(guardrail.recommendedLimitExceeded, 'recommended limit exceeded').to.equal(true);
+      expect(guardrail.recommendedLimit, 'recommended limit').to.equal(20);
+      expect(guardrail.emergencyLimitHit, 'emergency limit hit').to.equal(false);
+      expect(guardrail.hardLimitHit, 'legacy blocking marker').to.equal(false);
+    });
+  });
+
+  it('retains the full initial Newick graph above the recommended display limit', () => {
+    visitAppAndAcceptEula({ extraQuery: { renderer: 'sigma' } });
+    cy.loadFiles(highThresholdGuidanceProfile.files);
+    applyPreLaunchFileSettings(highThresholdGuidanceProfile);
+    ensurePreLaunchProfileSynced(highThresholdGuidanceProfile);
+
+    cy.window().then((win: any) => {
+      win.commonService.session.meta.guardrails = {
+        newickVisibleLinkWarningThreshold: 20,
+        newickAllLinksRecommendedLimit: 20,
+        newickVisibleLinkEmergencyLimit: 200,
+      };
+    });
+
+    launchAndWaitForProcessing(60000);
+    ensureTwoDNetworkView();
+
+    assertSigmaResidentLinkCount(45);
+    cy.get('#network-guardrail-warning').should('not.exist');
+    cy.get('[data-testid="network-all-links-guidance"]', { timeout: 30000 })
+      .should('contain.text', 'All links would draw 45 links');
+
+    cy.window().should((win: any) => {
+      const edgeGeneration = win.commonService.session.meta.performance.patristic.edgeGeneration;
+      expect(edgeGeneration.totalLinks, 'full generated Newick links').to.equal(45);
+      expect(edgeGeneration.guardrail?.recommendedLimitExceeded).to.equal(true);
+      expect(edgeGeneration.guardrail?.emergencyLimitHit).to.equal(false);
+      expect(edgeGeneration.fallback, 'nearest-neighbor fallback').to.equal(undefined);
+    });
+  });
+
+  it('keeps the existing graph when the emergency generation limit is exceeded', () => {
+    visitAppAndAcceptEula();
+    cy.loadFiles(tn93Profile.files);
+    applyPreLaunchFileSettings(tn93Profile);
+    ensurePreLaunchProfileSynced(tn93Profile);
+
+    cy.window().then((win: any) => {
+      win.commonService.session.meta.guardrails = {
+        newickVisibleLinkWarningThreshold: 10,
+        newickAllLinksRecommendedLimit: 10,
+        newickVisibleLinkEmergencyLimit: 20,
       };
     });
 
@@ -200,61 +323,16 @@ describe('Journey Flow - Patristic Newick worker safeguards', () => {
     cy.closeGlobalSettings();
     waitForProcessingDialogToClear(60000);
 
-    cy.get('#network-guardrail-warning', { timeout: 30000 })
-      .should('be.visible')
-      .and('contain.text', 'exceeded the 20 visible-link browser guardrail');
-
     assertVisibleLinkCount(14);
-
-    cy.window().should((win: any) => {
-      const warning = win.commonService.session.warnings.find((entry: any) => (
-        entry?.type === 'newick-visible-link-guardrail'
-      ));
-      expect(warning, 'Newick visible-link guardrail warning').to.exist;
-      expect(warning.hardLimitHit, 'hard limit hit').to.equal(true);
-      expect(warning.hardLimit, 'hard limit').to.equal(20);
-      expect(
-        win.commonService.session.meta.performance.patristic.edgeGeneration.guardrail.hardLimitHit,
-        'patristic guardrail telemetry',
-      ).to.equal(true);
-    });
-  });
-
-  it('renders a nearest-neighbor backbone when the initial Newick threshold exceeds the browser guardrail', () => {
-    visitAppAndAcceptEula();
-    cy.loadFiles(highThresholdGuardrailProfile.files);
-    applyPreLaunchFileSettings(highThresholdGuardrailProfile);
-    ensurePreLaunchProfileSynced(highThresholdGuardrailProfile);
-
-    cy.window().then((win: any) => {
-      win.commonService.session.meta.guardrails = {
-        newickVisibleLinkWarningThreshold: 20,
-        newickVisibleLinkHardLimit: 20,
-      };
-    });
-
-    launchAndWaitForProcessing(60000);
-    ensureTwoDNetworkView();
-
-    cy.get('#network-guardrail-warning', { timeout: 30000 })
+    cy.get('#network-guardrail-warning')
       .should('be.visible')
-      .and('contain.text', 'exceeded the 20 visible-link browser guardrail')
-      .and('contain.text', 'nearest-neighbor tree backbone');
-
+      .and('contain.text', '20 emergency browser limit');
     cy.window().should((win: any) => {
-      const visibleEdges = win.cytoscapeInstance.edges(':visible');
-      const warning = win.commonService.session.warnings.find((entry: any) => (
-        entry?.type === 'newick-visible-link-guardrail'
-      ));
-      const fallback = win.commonService.session.meta.performance.patristic.edgeGeneration.fallback;
-
-      expect(visibleEdges.length, 'fallback visible Newick edge count').to.be.greaterThan(0);
-      expect(visibleEdges.length, 'fallback visible Newick edge count').to.be.at.most(20);
-      expect(warning?.hardLimitHit, 'hard limit hit').to.equal(true);
-      expect(warning?.fallbackApplied, 'fallback warning marker').to.equal(true);
-      expect(fallback?.type, 'fallback telemetry type').to.equal('nearest-neighbor-backbone');
-      expect(fallback?.totalLinks, 'fallback telemetry link count').to.be.greaterThan(0);
-      expect(warning?.fallbackLinkCount, 'fallback warning link count').to.equal(fallback.totalLinks);
+      const edgeGeneration = win.commonService.session.meta.performance.patristic.edgeGeneration;
+      expect(edgeGeneration.guardrail?.recommendedLimitExceeded).to.equal(true);
+      expect(edgeGeneration.guardrail?.emergencyLimitHit).to.equal(true);
+      expect(edgeGeneration.guardrail?.hardLimitHit).to.equal(true);
+      expect(edgeGeneration.fallback, 'no replacement when a safe graph already exists').to.equal(undefined);
     });
   });
 

@@ -1,4 +1,34 @@
 <div class="m-content">
+  @if (exportService.exportProgress$ | async; as exportProgress) {
+    @if (exportProgress.active) {
+      <div
+        class="export-progress-overlay"
+        data-testid="export-progress-overlay"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="export-progress-title"
+        [attr.aria-busy]="exportProgress.active">
+        <div class="export-progress-card">
+          <div class="export-progress-spinner" aria-hidden="true"></div>
+          <div class="export-progress-content">
+            <h2 id="export-progress-title">Exporting image</h2>
+            <p data-testid="export-progress-stage">{{ exportProgress.stage }}</p>
+            <div
+              class="export-progress-track"
+              role="progressbar"
+              aria-label="Image export progress"
+              aria-valuemin="0"
+              aria-valuemax="100"
+              [attr.aria-valuenow]="exportProgress.progress">
+              <div class="export-progress-value" [style.width.%]="exportProgress.progress"></div>
+            </div>
+            <span class="export-progress-percent">{{ exportProgress.progress }}%</span>
+            <small>Keep this page open while the image is prepared.</small>
+          </div>
+        </div>
+      </div>
+    }
+  }
   <div class="m-portlet m-portlet--mobile" style="height:100%;">
 
     @if (!officialInstance()) {
@@ -38,18 +68,23 @@
         <button class="navbar-item" data-testid="app-view-menu-button" mat-button [matMenuTriggerFor]="viewMenu"><i class="far nav-icon flaticon-web"></i>View<span class="dropdown-symbol">&#9660;</span></button>
         <mat-menu #viewMenu="matMenu" overlapTrigger="false">
           <button data-testid="app-view-menu-2d-network" mat-menu-item (click)="Viewclick('2D Network')">2D Network</button>
+          @if (allelicTreeEnabled) {
+            <button data-testid="app-view-menu-allelic-tree" mat-menu-item (click)="Viewclick('Allelic Tree')">Allelic Tree</button>
+          }
           <button data-testid="app-view-menu-aggregate" mat-menu-item (click)="Viewclick('Aggregate')">Aggregate</button>
           <button data-testid="app-view-menu-alignment" mat-menu-item (click)="Viewclick('Alignment View')">Alignment View</button>
           <button data-testid="app-view-menu-bubble" mat-menu-item (click)="Viewclick('Bubble')">Bubble</button>
           <button data-testid="app-view-menu-crosstab" mat-menu-item (click)="Viewclick('Crosstab')">CrossTab</button>
           <button data-testid="app-view-menu-epi-curve" mat-menu-item (click)="Viewclick('Epi Curve')">Epi Curve</button>
           <button mat-menu-item (click)="Viewclick('Gantt Chart')">Gantt Chart</button>
-          <button mat-menu-item (click)="Viewclick('Heatmap')">Heatmap</button>
+          <button data-testid="app-view-menu-heatmap" mat-menu-item (click)="Viewclick('Heatmap')">Heatmap</button>
           <button data-testid="app-view-menu-map" mat-menu-item (click)="Viewclick('Map')">Map</button>
           <button data-testid="app-view-menu-network-statistics" mat-menu-item (click)="Viewclick('Network Statistics')">Network Statistics</button>
+          <button data-testid="app-view-menu-cluster-priorities" mat-menu-item (click)="Viewclick('Cluster Priorities')">Cluster Priorities</button>
           <button mat-menu-item (click)="Viewclick('Phylogenetic Tree')">Phylogenetic Tree</button>
           <button data-testid="app-view-menu-sankey" mat-menu-item (click)="Viewclick('Sankey')">Sankey</button>
           <button data-testid="app-view-menu-table" mat-menu-item (click)="Viewclick('Table')">Table</button>
+          <button data-testid="app-view-menu-transmission-chain" mat-menu-item (click)="Viewclick('Transmission Chain Explorer')">Transmission Chain Explorer</button>
           <button data-testid="app-view-menu-waterfall" mat-menu-item (click)="Viewclick('Waterfall')">Waterfall</button>
         </mat-menu>
         <button class="navbar-item" mat-button [matMenuTriggerFor]="windowMenu"><i class="far nav-icon flaticon-web"></i>Window<span class="dropdown-symbol">&#9660;</span></button>
@@ -57,11 +92,21 @@
           <button mat-menu-item (click)="WindowClick('Reload Screen')">Reload</button>
           <button mat-menu-item (click)="WindowClick('Fullscreen')">Fullscreen</button>
         </mat-menu>
-        <button class="navbar-item" mat-button [matMenuTriggerFor]="helpMenu"><i class="far nav-icon flaticon-questions-circular-button"></i>Help<span class="dropdown-symbol">&#9660;</span></button>
+        <button class="navbar-item" mat-button [matMenuTriggerFor]="helpMenu" [attr.aria-describedby]="showUpdatesNotification ? 'updates-available-description' : null">
+          <i class="far nav-icon flaticon-questions-circular-button"></i>
+          <span class="updates-menu-label">Help @if (showUpdatesNotification) { <span class="updates-notification-dot" data-testid="help-updates-indicator" aria-hidden="true"></span> }</span>
+          <span class="dropdown-symbol">&#9660;</span>
+        </button>
+        @if (showUpdatesNotification) {
+          <span id="updates-available-description" class="sr-only">New updates available</span>
+        }
         <mat-menu #helpMenu="matMenu" overlapTrigger="false">
           <a href="https://github.com/CDCgov/MicrobeTrace/wiki" class="dropdown-item ifOnline" target="_blank" rel="noreferrer noopener" mat-menu-item>Help</a>
           <a href="https://github.com/CDCgov/MicrobeTrace/issues/new" class="dropdown-item ifOnline" target="_blank" rel="noreferrer noopener" mat-menu-item>Report Bug</a>
           <button (click)="openMT_Classic()" mat-menu-item>MicrobeTrace Classic</button>
+          <button type="button" data-testid="app-help-updates" (click)="HelpClick('Updates')" mat-menu-item [attr.aria-describedby]="showUpdatesNotification ? 'updates-available-description' : null">
+            <span class="updates-menu-label">Updates @if (showUpdatesNotification) { <span class="updates-notification-dot" data-testid="updates-menu-indicator" aria-hidden="true"></span> }</span>
+          </button>
           <button (click)="HelpClick('About')" mat-menu-item>About</button>
         </mat-menu>
         <!-- <button class="navbar-item" mat-button [matMenuTriggerFor]="langMenu"><i class="far nav-icon flaticon-earth-globe"></i>Language<span class="dropdown-symbol">&#9660;</span></button>
@@ -114,6 +159,94 @@
         </div>
       </div>
 
+      @if (SelectedTimelineChangeHighlightVariable && SelectedTimelineVariable !== 'None') {
+        @if (timelineComparisonDrawerOpen) {
+          <aside class="timeline-comparison-drawer" data-testid="timeline-comparison-drawer" aria-labelledby="timeline-comparison-title">
+            <header>
+              <div>
+                <span class="timeline-comparison-eyebrow">Change highlights</span>
+                <h2 id="timeline-comparison-title">What changed?</h2>
+              </div>
+              <button type="button" class="timeline-comparison-close" data-testid="timeline-comparison-close" aria-label="Collapse timeline comparison" (click)="toggleTimelineComparisonDrawer()">×</button>
+            </header>
+
+            <section class="timeline-comparison-controls" aria-label="Comparison date settings">
+              <label for="timeline-comparison-baseline">Compare current date with</label>
+              <p-select id="timeline-comparison-baseline" data-testid="timeline-comparison-baseline" appendTo="body" [options]="timelineComparisonBaselineOptions" [ngModel]="SelectedTimelineComparisonBaselineMode" (onChange)="onTimelineComparisonBaselineChanged($event.value)"></p-select>
+              <small>{{ getTimelineComparisonModeDescription() }}</small>
+              @if (SelectedTimelineComparisonBaselineMode === 'custom') {
+                <label for="timeline-comparison-custom-date">Specific earlier date</label>
+                <input type="date" id="timeline-comparison-custom-date" data-testid="timeline-comparison-custom-date" class="form-control form-control-sm" [min]="getTimelineComparisonCustomMinInput()" [max]="getTimelineComparisonCustomMaxInput()" [ngModel]="timelineComparisonCustomBaselineInput" (ngModelChange)="onTimelineComparisonCustomBaselineChanged($event)" [attr.aria-invalid]="getTimelineComparisonCustomBaselineError() ? 'true' : null" aria-describedby="timeline-comparison-custom-help">
+                <small id="timeline-comparison-custom-help" [class.timeline-comparison-control-error]="getTimelineComparisonCustomBaselineError()" [attr.role]="getTimelineComparisonCustomBaselineError() ? 'alert' : null">{{ getTimelineComparisonCustomBaselineError() || 'Choose a date from the timeline window, no later than the current date.' }}</small>
+              }
+            </section>
+
+            @if (timelineComparisonResult; as comparison) {
+              @if (comparison.baselineDate.getTime() === comparison.currentDate.getTime()) {
+                <div class="timeline-comparison-empty timeline-comparison-empty--first" data-testid="timeline-comparison-first-date">
+                  <strong>{{ getTimelineComparisonEmptyTitle() }}</strong>
+                  <span>{{ getTimelineComparisonEmptyDescription() }}</span>
+                </div>
+              } @else {
+                <div class="timeline-comparison-dates">
+                  <div><span>Earlier date</span><strong>{{ formatTimelineComparisonDate(comparison.baselineDate) }}</strong></div>
+                  <span class="timeline-comparison-arrow" aria-hidden="true">→</span>
+                  <div><span>Current date</span><strong>{{ formatTimelineComparisonDate(comparison.currentDate) }}</strong></div>
+                </div>
+                <p class="timeline-comparison-scope" data-testid="timeline-comparison-scope">{{ getTimelineComparisonScopeLabel() }}</p>
+
+                <div class="timeline-change-summary" aria-live="polite" data-testid="timeline-change-summary">
+                  <div class="timeline-change-stat timeline-change-stat--new"><strong>{{ comparison.summary.newCases }}</strong><span>New cases</span></div>
+                  <div class="timeline-change-stat timeline-change-stat--link"><strong>{{ comparison.summary.newLinks }}</strong><span>New links</span></div>
+                  <div class="timeline-change-stat timeline-change-stat--merge"><strong>{{ comparison.summary.mergedClusters }}</strong><span>Merges</span></div>
+                  <div class="timeline-change-stat timeline-change-stat--growth"><strong>{{ comparison.summary.expandedClusters }}</strong><span>Expansions</span></div>
+                </div>
+
+              <p class="timeline-comparison-narrative">{{ getTimelineComparisonSummaryLabel() }}</p>
+
+              @if (comparison.clusterChanges.length > 0) {
+                <section class="timeline-cluster-change-list" aria-labelledby="timeline-cluster-change-heading">
+                  <h3 id="timeline-cluster-change-heading">Structural changes</h3>
+                  @for (change of comparison.clusterChanges; track change.id) {
+                    <div class="timeline-cluster-change-item">
+                      <span class="timeline-cluster-change-icon" [class.timeline-cluster-change-icon--merge]="change.type === 'merge'" aria-hidden="true">{{ change.type === 'merge' ? '⇢' : '+' }}</span>
+                      <div>
+                        <strong>{{ change.type === 'merge' ? 'Cluster merge' : 'Cluster expanded' }}</strong>
+                        <span>
+                          @if (change.type === 'merge') {
+                            {{ change.baselineClusterCount }} earlier-date clusters joined
+                          } @else {
+                            {{ change.newNodeCount }} case{{ change.newNodeCount === 1 ? '' : 's' }} and {{ change.newLinkCount }} link{{ change.newLinkCount === 1 ? '' : 's' }} added
+                          }
+                        </span>
+                      </div>
+                    </div>
+                  }
+                </section>
+              }
+
+              <section class="timeline-change-legend" aria-label="Change highlight legend">
+                <span><i class="timeline-legend-node-new" aria-hidden="true"></i>New case</span>
+                <span><i class="timeline-legend-link-new" aria-hidden="true"></i>New link</span>
+                <span title="New link that first connected groups which were separate at the earlier date."><i class="timeline-legend-link-bridge" aria-hidden="true"></i>Merge-forming link</span>
+                @if (timelineComparisonFadeContext) {
+                  <span><i class="timeline-legend-context" aria-hidden="true"></i>Unchanged context</span>
+                }
+              </section>
+
+              @if (comparison.summary.createdBridges > 0) {
+                <div class="timeline-comparison-callout"><strong>{{ comparison.summary.createdBridges }}</strong> merge-forming link{{ comparison.summary.createdBridges === 1 ? '' : 's' }} first connected groups that were separate at the earlier date</div>
+              }
+              }
+            } @else {
+              <div class="timeline-comparison-empty" data-testid="timeline-comparison-empty">Move the timeline to a dated checkpoint to see what changed.</div>
+            }
+          </aside>
+        } @else {
+          <button type="button" class="timeline-comparison-reopen" data-testid="timeline-comparison-reopen" (click)="toggleTimelineComparisonDrawer()"><span aria-hidden="true">＋</span> What changed?</button>
+        }
+      }
+
       <p-dialog class="table-z-index" id="global-settings-link-color-table"
         position="right"
         [(visible)]="GlobalSettingsLinkColorDialogSettings.isVisible"
@@ -123,9 +256,23 @@
         >
         <ng-template #header>
           <div style="display: flex; justify-content: space-between; width: 100%;">
-            <span>Link Color Table</span>
+            <span>{{ getColorKeyTitle('link') }}</span>
             <span style="overflow: visible; position: relative;">
-              <button title="Settings" class="btn btn-sm btn-clean btn-icon btn-icon-md" style="float:left" (click)="toggleColorTableSettings('link-color')"><i class="pi pi-cog"></i></button>
+              @if (!isContinuousColorScale('link')) {
+                <button title="Settings" class="btn btn-sm btn-clean btn-icon btn-icon-md" style="float:left" (click)="toggleColorTableSettings('link-color')"><i class="pi pi-cog"></i></button>
+              }
+              @if (isContinuousColorScale('link')) {
+                <button
+                  type="button"
+                  title="Edit link color ramp"
+                  aria-label="Edit link color ramp"
+                  data-testid="floating-link-color-ramp-edit"
+                  class="btn btn-sm btn-clean btn-icon btn-icon-md"
+                  style="float:left"
+                  (click)="openContinuousColorEditor('link', $event)">
+                  <i class="pi pi-palette" aria-hidden="true"></i>
+                </button>
+              }
               <button [title]="getKeyTableDockButtonTitle('link-color')" class="btn btn-sm btn-clean btn-icon btn-icon-md" style="float:left" (click)="toggleKeyTableDocking('link-color')"><i [className]="isKeyTableDocked('link-color') ? 'pi pi-window-minimize' : 'pi pi-window-maximize'"></i></button>
               <div id="linkColorTableSettings" class="dropdown-menu" style="display: none;">
                 <button id="linkColorCounts" class="dropdown-item" (click)="toggleColorTableColumns('link-color', 'tableCounts')">
@@ -141,7 +288,17 @@
           </div>
         </ng-template>
         <div style="max-height: 50vh">
-          <style-key-table
+          @if (isContinuousColorScale('link')) {
+            <div id="link-color-legend">
+              <continuous-color-ramp
+                controlId="link-color-legend-ramp"
+                [label]="getColorLegendLabel('link')"
+                [resolved]="getResolvedVariableColorScale('link')"
+                [config]="getVariableColorConfig('link')">
+              </continuous-color-ramp>
+            </div>
+          } @else {
+            <style-key-table
             tableId="link-color-table"
             tableKey="link-color"
             controlType="color"
@@ -157,8 +314,10 @@
             (rowNameChange)="onLinkColorRowNameChange($event)"
             (sortChange)="onStyleKeyTableSort('link-color', $event)"
             (colorChange)="onLinkColorTableColorChange($event)"
-            (alphaRequest)="onLinkColorAlphaRequested($event)">
-          </style-key-table>
+            (alphaRequest)="onLinkColorAlphaRequested($event)"
+            (segmentAlphaChange)="onLinkColorSegmentAlphaChange($event)">
+            </style-key-table>
+          }
         </div>
       </p-dialog>
 
@@ -172,9 +331,23 @@
         >
         <ng-template #header>
           <div style="display: flex; justify-content: space-between; width: 100%;">
-            <span>Node Color Table</span>
+            <span>{{ getColorKeyTitle('node') }}</span>
             <span style="overflow: visible; position: relative;">
-              <button title="Settings" class="btn btn-sm btn-clean btn-icon btn-icon-md" style="float:left" (click)="toggleColorTableSettings('node-color')"><i class="pi pi-cog"></i></button>
+              @if (!isContinuousColorScale('node')) {
+                <button title="Settings" class="btn btn-sm btn-clean btn-icon btn-icon-md" style="float:left" (click)="toggleColorTableSettings('node-color')"><i class="pi pi-cog"></i></button>
+              }
+              @if (isContinuousColorScale('node')) {
+                <button
+                  type="button"
+                  title="Edit node color ramp"
+                  aria-label="Edit node color ramp"
+                  data-testid="floating-node-color-ramp-edit"
+                  class="btn btn-sm btn-clean btn-icon btn-icon-md"
+                  style="float:left"
+                  (click)="openContinuousColorEditor('node', $event)">
+                  <i class="pi pi-palette" aria-hidden="true"></i>
+                </button>
+              }
               <button [title]="getKeyTableDockButtonTitle('node-color')" class="btn btn-sm btn-clean btn-icon btn-icon-md" style="float:left" (click)="toggleKeyTableDocking('node-color')"><i [className]="isKeyTableDocked('node-color') ? 'pi pi-window-minimize' : 'pi pi-window-maximize'"></i></button>
               <div id="nodeColorTableSettings" class="dropdown-menu" style="display: none;">
                 <button id="nodeColorCounts" class="dropdown-item" (click)="toggleColorTableColumns('node-color', 'tableCounts')">
@@ -190,7 +363,17 @@
           </div>
         </ng-template>
         <div style="max-height: 50vh">
-          <style-key-table
+          @if (isContinuousColorScale('node')) {
+            <div id="node-color-legend">
+              <continuous-color-ramp
+                controlId="node-color-legend-ramp"
+                [label]="getColorLegendLabel('node')"
+                [resolved]="getResolvedVariableColorScale('node')"
+                [config]="getVariableColorConfig('node')">
+              </continuous-color-ramp>
+            </div>
+          } @else {
+            <style-key-table
             tableId="node-color-table"
             tableKey="node-color"
             controlType="color"
@@ -209,6 +392,7 @@
             (alphaRequest)="onNodeColorAlphaRequested($event)"
             (segmentAlphaChange)="onNodeColorSegmentAlphaChange($event)">
           </style-key-table>
+          }
         </div>
       </p-dialog>
 
@@ -225,7 +409,8 @@
             <span style="overflow: visible; position: relative;">
               <button title="Settings" class="btn btn-sm btn-clean btn-icon btn-icon-md" style="float:left" (click)="toggleColorTableSettings('node-shape')"><i class="pi pi-cog"></i></button>
               <button [title]="getKeyTableDockButtonTitle('node-shape')" class="btn btn-sm btn-clean btn-icon btn-icon-md" style="float:left" (click)="toggleKeyTableDocking('node-shape')"><i [className]="isKeyTableDocked('node-shape') ? 'pi pi-window-minimize' : 'pi pi-window-maximize'"></i></button>
-              <div id="globalNodeShapeTableSettings" class="dropdown-menu" style="display: none;">
+              <div #nodeShapeSettingsMenu id="globalNodeShapeTableSettings" class="dropdown-menu" style="display: none;"
+                (mouseleave)="nodeShapeSettingsMenu.style.display = 'none'">
                 <button id="nodeShapeCounts" class="dropdown-item" (click)="toggleColorTableColumns('node-shape', 'tableCounts')">
                   <span>Show Counts</span>
                   <i [className]="this.widgets['node-symbol-table-counts'] ? 'pi pi-check' : 'pi pi-times'" style="line-height: 1.5"></i>
@@ -316,6 +501,7 @@
       <button mat-menu-item (click)="updateLaunchView('2D Network')">2D Network</button>
       <button mat-menu-item (click)="updateLaunchView('Table')">Table</button>
       <button mat-menu-item (click)="updateLaunchView('Network Statistics')">Network Statistics</button>
+      <button mat-menu-item (click)="updateLaunchView('Cluster Priorities')">Cluster Priorities</button>
       <button mat-menu-item (click)="updateLaunchView('Map')">Bubbles</button>
       <button mat-menu-item (click)="updateLaunchView('Phylogenetic Tree')">Phylogenetic Tree</button>
     </mat-menu> -->
@@ -337,7 +523,7 @@
                 <div class="form-group row" [class.distance-control-disabled]="!hasDistanceDataAvailable" title="By what metric would you like to measure distance?">
                   <div class="col-4">Distance Metric</div>
                   <div class="col-8">
-                    <select id="default-distance-metric" class="form-control form-control-sm mr-5" [disabled]="!hasDistanceDataAvailable" [(ngModel)]="SelectedDistanceMetricVariable" (ngModelChange)="onDistanceMetricChanged()">
+                    <select id="default-distance-metric" class="form-control form-control-sm" [disabled]="!hasDistanceDataAvailable" [(ngModel)]="SelectedDistanceMetricVariable" (ngModelChange)="onDistanceMetricChanged()">
                       <option value="tn93">TN93</option>
                       <option value="snps">SNPs</option>
                       <option value="mlst">MLST</option>
@@ -401,72 +587,6 @@
                     <input type="number" id="cluster-minimum-size" data-testid="filter-minimum-cluster-size" class="form-control form-control-sm" min="1" value="1" step="1" [ngModel]="SelectedClusterMinimumSizeVariable" (ngModelChange)="onMinimumClusterSizeChanged($event)">
                   </div>
                 </div>
-                <div id="network-subset-filtering" class="network-subset-filtering" data-testid="network-subset-filtering">
-                  <hr>
-                  @if (isNetworkSubsetFilterActive()) {
-                    <div id="network-subset-active" class="alert alert-info py-2" data-testid="network-subset-active">
-                      <strong>Subset active:</strong> {{ getNetworkSubsetFilterLabel() }}
-                    </div>
-                  }
-                  <div class="form-group row" title="Show only nodes that match this field and value.">
-                    <div class="col-4"><label for="network-subset-node-field">Subset Nodes</label></div>
-                    <div class="col-8">
-                      <select id="network-subset-node-field" data-testid="network-subset-node-field" class="form-control form-control-sm" [ngModel]="SelectedNetworkSubsetNodeField" (ngModelChange)="onNetworkSubsetNodeFieldChanged($event)">
-                        @for (field of NetworkSubsetNodeFieldList; track field.value) {
-                          <option [value]="field.value">{{ field.label }}</option>
-                        }
-                      </select>
-                    </div>
-                    <div class="col-8 offset-4 mt-2">
-                      <select id="network-subset-node-operator" data-testid="network-subset-node-operator" class="form-control form-control-sm" [(ngModel)]="SelectedNetworkSubsetNodeOperator">
-                        @for (operator of NetworkSubsetOperatorTypes; track operator.value) {
-                          <option [value]="operator.value">{{ operator.label }}</option>
-                        }
-                      </select>
-                    </div>
-                    <div class="col-8 offset-4 mt-2">
-                      <input id="network-subset-node-value" data-testid="network-subset-node-value" type="text" class="form-control form-control-sm" placeholder="Value" list="network-subset-node-value-options" [ngModel]="SelectedNetworkSubsetNodeValue" (ngModelChange)="onNetworkSubsetNodeValueChanged($event)">
-                      <datalist id="network-subset-node-value-options" data-testid="network-subset-node-value-options">
-                        @for (option of NetworkSubsetNodeValueOptions; track option) {
-                          <option [value]="option"></option>
-                        }
-                      </datalist>
-                    </div>
-                  </div>
-                  <div class="form-group row" title="Show only links that match this field and value.">
-                    <div class="col-4"><label for="network-subset-link-field">Subset Links</label></div>
-                    <div class="col-8">
-                      <select id="network-subset-link-field" data-testid="network-subset-link-field" class="form-control form-control-sm" [ngModel]="SelectedNetworkSubsetLinkField" (ngModelChange)="onNetworkSubsetLinkFieldChanged($event)">
-                        @for (field of NetworkSubsetLinkFieldList; track field.value) {
-                          <option [value]="field.value">{{ field.label }}</option>
-                        }
-                      </select>
-                    </div>
-                    <div class="col-8 offset-4 mt-2">
-                      <select id="network-subset-link-operator" data-testid="network-subset-link-operator" class="form-control form-control-sm" [(ngModel)]="SelectedNetworkSubsetLinkOperator">
-                        @for (operator of NetworkSubsetOperatorTypes; track operator.value) {
-                          <option [value]="operator.value">{{ operator.label }}</option>
-                        }
-                      </select>
-                    </div>
-                    <div class="col-8 offset-4 mt-2">
-                      <input id="network-subset-link-value" data-testid="network-subset-link-value" type="text" class="form-control form-control-sm" placeholder="Value" list="network-subset-link-value-options" [ngModel]="SelectedNetworkSubsetLinkValue" (ngModelChange)="onNetworkSubsetLinkValueChanged($event)">
-                      <datalist id="network-subset-link-value-options" data-testid="network-subset-link-value-options">
-                        @for (option of NetworkSubsetLinkValueOptions; track option) {
-                          <option [value]="option"></option>
-                        }
-                      </datalist>
-                    </div>
-                  </div>
-                  <div class="form-group row">
-                    <div class="col-8 offset-4">
-                      <div class="d-flex">
-                        <button type="button" id="network-subset-apply" data-testid="network-subset-apply" class="btn btn-primary btn-sm flex-fill mr-2" (click)="applyNetworkSubsetFilter()">Apply Subset</button>
-                        <button type="button" id="network-subset-clear" data-testid="network-subset-clear" class="btn btn-light btn-sm flex-fill" (click)="clearNetworkSubsetFilter()">Clear</button>
-                      </div>
-                    </div>
-                  </div>
-                </div>
                 <div id="filtering-wrapper">
                   <div class="form-group row" [class.distance-control-disabled]="!hasDistanceDataAvailable" title="By what variable would you like to prune links from the network?">
                     <div class="col-4"><label for="link-sort-variable">Filter Links on</label></div>
@@ -494,6 +614,7 @@
                       </div>
                     </div>
                   </div>
+                  @if (componentStructureThresholdRecommendationEnabled) {
                   <div class="threshold-stability-shell" [class.distance-control-disabled]="!hasDistanceDataAvailable">
                     <button
                       type="button"
@@ -504,8 +625,8 @@
                       [attr.aria-expanded]="thresholdStabilityExpanded"
                       (click)="toggleThresholdStabilityPanel()">
                       <span class="threshold-stability-toggle__text">
-                        <span class="threshold-stability-toggle__title">Genetic Threshold Recommendation</span>
-                        <span class="threshold-stability-toggle__subtitle">Compare genetic component structure across thresholds.</span>
+                        <span class="threshold-stability-toggle__title">Genetic Threshold Exploration</span>
+                        <span class="threshold-stability-toggle__subtitle">Explore what candidate thresholds mean for network structure.</span>
                       </span>
                       <span class="threshold-stability-toggle__meta" title="Distinct threshold values drawn from the current distance data.">
                         @if (!hasDistanceDataAvailable) {
@@ -520,16 +641,34 @@
                     @if (thresholdStabilityExpanded) {
                       <div class="threshold-stability-panel" data-testid="threshold-stability-panel">
                         <div class="threshold-stability-panel__hint">
-                          Genetic-link analysis only.
+                          Genetic evidence only.
                           <i
                             class="pi pi-info-circle threshold-help-icon"
-                            title="Only links with genetic-distance values participate in this sweep. Epi/contact-only links do not affect the recommendation or metrics."></i>
+                            title="Only links with genetic-distance values participate in this sweep. Epidemiologic and contact links do not affect the suggestion or its metrics."></i>
+                        </div>
+                        <div class="threshold-analysis-context" data-testid="threshold-analysis-context">
+                          <div><strong>Metric:</strong> {{ thresholdSweepMetricLabel }} <span>({{ thresholdSweepUnitsLabel }})</span></div>
+                          <div><strong>Scope:</strong> {{ thresholdSweepScopeLabel }}; {{ thresholdSweepNodeCount.toLocaleString() }} nodes held fixed across the sweep.</div>
+                        </div>
+                        <div
+                          class="threshold-coverage-note"
+                          [class.threshold-coverage-note--warning]="!thresholdSweepCompleteCoverage"
+                          data-testid="threshold-coverage-note">
+                          @if (thresholdSweepCompleteCoverage) {
+                            Complete pairwise distance coverage: {{ thresholdSweepAvailablePairCount.toLocaleString() }} of {{ thresholdSweepPossiblePairCount.toLocaleString() }} possible node pairs have numeric values.
+                          } @else {
+                            Distance coverage is incomplete: {{ thresholdSweepAvailablePairCount.toLocaleString() }} of {{ thresholdSweepPossiblePairCount.toLocaleString() }} possible node pairs have numeric values. Missing pairs are not treated as distant, so thresholds beyond the supplied distances cannot be evaluated reliably.
+                          }
+                        </div>
+                        <div class="threshold-genetic-caution" data-testid="threshold-genetic-caution">
+                          <p>Genetic links indicate sequence similarity under the selected metric and threshold. They do not establish direct transmission or transmission direction. <a href="https://www.cdc.gov/hivpartners/php/cdr/index.html" target="_blank" rel="noopener noreferrer">CDC guidance</a></p>
+                          <p>Published thresholds are context-specific. For example, CDC HIV workflows use 0.5% with additional diagnosis-time criteria and also display 1.5%; these are not universal MicrobeTrace defaults. <a href="https://wwwnc.cdc.gov/eid/article/31/13/24-1143_article" target="_blank" rel="noopener noreferrer">CDC methods</a></p>
                         </div>
                         @if (thresholdScoreRecommendation) {
                           <div class="threshold-score-recommendation" data-testid="threshold-score-recommendation">
                             <div class="threshold-score-recommendation__header">
                               <div>
-                                <span class="threshold-score-recommendation__eyebrow">Recommended genetic threshold</span>
+                                <span class="threshold-score-recommendation__eyebrow">Suggested threshold for exploration</span>
                                 <span class="threshold-score-recommendation__threshold">
                                   {{ formatThresholdStabilityValue(thresholdScoreRecommendation.threshold) }}
                                 </span>
@@ -673,19 +812,44 @@
                                   </span>
                                 </div>
                                 <strong class="threshold-score-explanation__equation">{{ formatThresholdScoreEquation(thresholdScoreRecommendation) }}</strong>
-                                <span class="threshold-score-explanation__caution">Decision support only; review the network and epidemiologic context before applying it.</span>
+                                <span class="threshold-score-explanation__caution">Structural decision support only. This score does not establish epidemiologic validity.</span>
                               </div>
                             }
                             <div class="threshold-score-recommendation__footer">
-                              <span>Highest composite score in this threshold sweep.</span>
+                              <span>{{ thresholdScoreRecommendationNote || 'Highest composite score in this threshold sweep.' }}</span>
                               <button
                                 type="button"
                                 class="btn btn-primary btn-sm"
-                                data-testid="threshold-score-apply"
+                                data-testid="threshold-score-preview"
                                 [attr.data-threshold]="thresholdScoreRecommendation.threshold"
-                                (click)="applyThresholdScoreRecommendation()">
-                                Use threshold {{ formatThresholdStabilityValue(thresholdScoreRecommendation.threshold) }}
+                                (click)="previewThresholdScoreSuggestion()">
+                                Preview threshold {{ formatThresholdStabilityValue(thresholdScoreRecommendation.threshold) }}
                               </button>
+                            </div>
+                          </div>
+                        }
+                        @if (thresholdPreviewCandidate && thresholdStabilityCurrent) {
+                          <div class="threshold-preview" data-testid="threshold-preview">
+                            <div class="threshold-preview__header">
+                              <div>
+                                <span class="threshold-score-recommendation__eyebrow">Preview before applying</span>
+                                <strong>{{ formatThresholdStabilityValue(thresholdStabilityCurrent.threshold) }} → {{ formatThresholdStabilityValue(thresholdPreviewCandidate.threshold) }}</strong>
+                              </div>
+                              <span>{{ thresholdSweepMetricLabel }} · {{ thresholdSweepUnitsLabel }}</span>
+                            </div>
+                            <div class="threshold-preview__table" role="table" aria-label="Current and suggested threshold comparison">
+                              <div class="threshold-preview__row threshold-preview__row--header" role="row">
+                                <span role="columnheader">Measure</span><span role="columnheader">Current</span><span role="columnheader">Suggested</span>
+                              </div>
+                              <div class="threshold-preview__row" role="row"><span role="cell">Genetic links</span><span role="cell">{{ thresholdStabilityCurrent.linkCount.toLocaleString() }}</span><span role="cell">{{ thresholdPreviewCandidate.linkCount.toLocaleString() }}</span></div>
+                              <div class="threshold-preview__row" role="row"><span role="cell">Isolates</span><span role="cell">{{ thresholdStabilityCurrent.singletonCount.toLocaleString() }}</span><span role="cell">{{ thresholdPreviewCandidate.singletonCount.toLocaleString() }}</span></div>
+                              <div class="threshold-preview__row" role="row"><span role="cell">Non-singleton components</span><span role="cell">{{ thresholdStabilityCurrent.clusterCount.toLocaleString() }}</span><span role="cell">{{ thresholdPreviewCandidate.clusterCount.toLocaleString() }}</span></div>
+                              <div class="threshold-preview__row" role="row"><span role="cell">Largest-component fraction</span><span role="cell">{{ formatThresholdMetricPercent(thresholdStabilityCurrent.largestClusterFraction) }}</span><span role="cell">{{ formatThresholdMetricPercent(thresholdPreviewCandidate.largestClusterFraction) }}</span></div>
+                            </div>
+                            <p>No threshold has been changed. Applying affects genetic threshold-controlled links only.</p>
+                            <div class="threshold-preview__actions">
+                              <button type="button" class="btn btn-light btn-sm" data-testid="threshold-preview-cancel" (click)="cancelThresholdPreview()">Cancel</button>
+                              <button type="button" class="btn btn-primary btn-sm" data-testid="threshold-preview-apply" [attr.data-threshold]="thresholdPreviewCandidate.threshold" (click)="applyThresholdPreview()">Apply suggested threshold</button>
                             </div>
                           </div>
                         }
@@ -696,6 +860,10 @@
                             <div class="threshold-stability-stat">
                               <span class="threshold-stability-stat__label">Threshold</span>
                               <span class="threshold-stability-stat__value">{{ formatThresholdStabilityValue(thresholdStabilityCurrent.threshold) }}</span>
+                            </div>
+                            <div class="threshold-stability-stat">
+                              <span class="threshold-stability-stat__label">Genetic links</span>
+                              <span class="threshold-stability-stat__value">{{ thresholdStabilityCurrent.linkCount.toLocaleString() }}</span>
                             </div>
                             <div class="threshold-stability-stat">
                               <span class="threshold-stability-stat__label">Genetic clusters</span>
@@ -715,7 +883,7 @@
                                   <span id="current-score-tooltip" class="threshold-metric-help__tooltip" [class.threshold-metric-help__tooltip--visible]="activeThresholdMetricHelp === 'currentScore'" role="tooltip">
                                     This is the Component Structure Score at the current threshold {{ formatThresholdStabilityValue(thresholdStabilityCurrent.threshold) }}.
                                     @if (thresholdScoreRecommendation) {
-                                      The recommendation above shows the score at threshold {{ formatThresholdStabilityValue(thresholdScoreRecommendation.threshold) }}, so the values can differ.
+                                      The suggestion above shows the score at threshold {{ formatThresholdStabilityValue(thresholdScoreRecommendation.threshold) }}, so the values can differ.
                                     } @else {
                                       No genetic threshold recommendation is available for the selected metric.
                                     }
@@ -822,10 +990,10 @@
                                   <button
                                     type="button"
                                     class="btn btn-light btn-sm threshold-stability-region__action"
-                                    data-testid="threshold-stability-apply"
+                                    data-testid="threshold-stability-preview"
                                     [attr.data-threshold]="region.suggestedThreshold"
-                                    (click)="applyThresholdStabilitySuggestion(region)">
-                                    Use midpoint {{ formatThresholdStabilityValue(region.suggestedThreshold) }}
+                                    (click)="previewThresholdStabilitySuggestion(region)">
+                                    Preview midpoint {{ formatThresholdStabilityValue(region.suggestedThreshold) }}
                                   </button>
                                 </div>
                               }
@@ -835,6 +1003,86 @@
                       </div>
                     }
                   </div>
+                  }
+                <div id="network-subset-filtering" class="network-subset-filtering" data-testid="network-subset-filtering">
+                  @if (isNetworkSubsetFilterActive()) {
+                    <div id="network-subset-active" class="alert alert-info py-2" data-testid="network-subset-active">
+                      <strong>Subset active:</strong> {{ getNetworkSubsetFilterLabel() }}
+                    </div>
+                  }
+                  <p-accordion [(value)]="filteringSubsetAccordionPanels" [multiple]="true">
+                    <p-accordion-panel value="nodes">
+                      <p-accordion-header>Subset Nodes</p-accordion-header>
+                      <p-accordion-content>
+                  <div class="form-group row" title="Show only nodes that match this field and value.">
+                    <div class="col-4"><label for="network-subset-node-field">Field</label></div>
+                    <div class="col-8">
+                      <select id="network-subset-node-field" data-testid="network-subset-node-field" class="form-control form-control-sm" [ngModel]="SelectedNetworkSubsetNodeField" (ngModelChange)="onNetworkSubsetNodeFieldChanged($event)">
+                        @for (field of NetworkSubsetNodeFieldList; track field.value) {
+                          <option [value]="field.value">{{ field.label }}</option>
+                        }
+                      </select>
+                    </div>
+                    <div class="col-8 offset-4 mt-2">
+                      <label class="sr-only" for="network-subset-node-operator">Node subset condition</label>
+                      <select id="network-subset-node-operator" data-testid="network-subset-node-operator" class="form-control form-control-sm" [(ngModel)]="SelectedNetworkSubsetNodeOperator">
+                        @for (operator of NetworkSubsetOperatorTypes; track operator.value) {
+                          <option [value]="operator.value">{{ operator.label }}</option>
+                        }
+                      </select>
+                    </div>
+                    <div class="col-8 offset-4 mt-2">
+                      <label class="sr-only" for="network-subset-node-value">Node subset value</label>
+                      <input id="network-subset-node-value" data-testid="network-subset-node-value" type="text" class="form-control form-control-sm" placeholder="Value" list="network-subset-node-value-options" [ngModel]="SelectedNetworkSubsetNodeValue" (ngModelChange)="onNetworkSubsetNodeValueChanged($event)">
+                      <datalist id="network-subset-node-value-options" data-testid="network-subset-node-value-options">
+                        @for (option of NetworkSubsetNodeValueOptions; track option) {
+                          <option [value]="option"></option>
+                        }
+                      </datalist>
+                    </div>
+                  </div>
+                      </p-accordion-content>
+                    </p-accordion-panel>
+                    <p-accordion-panel value="links">
+                      <p-accordion-header>Subset Links</p-accordion-header>
+                      <p-accordion-content>
+                  <div class="form-group row" title="Show only links that match this field and value.">
+                    <div class="col-4"><label for="network-subset-link-field">Field</label></div>
+                    <div class="col-8">
+                      <select id="network-subset-link-field" data-testid="network-subset-link-field" class="form-control form-control-sm" [ngModel]="SelectedNetworkSubsetLinkField" (ngModelChange)="onNetworkSubsetLinkFieldChanged($event)">
+                        @for (field of NetworkSubsetLinkFieldList; track field.value) {
+                          <option [value]="field.value">{{ field.label }}</option>
+                        }
+                      </select>
+                    </div>
+                    <div class="col-8 offset-4 mt-2">
+                      <label class="sr-only" for="network-subset-link-operator">Link subset condition</label>
+                      <select id="network-subset-link-operator" data-testid="network-subset-link-operator" class="form-control form-control-sm" [(ngModel)]="SelectedNetworkSubsetLinkOperator">
+                        @for (operator of NetworkSubsetOperatorTypes; track operator.value) {
+                          <option [value]="operator.value">{{ operator.label }}</option>
+                        }
+                      </select>
+                    </div>
+                    <div class="col-8 offset-4 mt-2">
+                      <label class="sr-only" for="network-subset-link-value">Link subset value</label>
+                      <input id="network-subset-link-value" data-testid="network-subset-link-value" type="text" class="form-control form-control-sm" placeholder="Value" list="network-subset-link-value-options" [ngModel]="SelectedNetworkSubsetLinkValue" (ngModelChange)="onNetworkSubsetLinkValueChanged($event)">
+                      <datalist id="network-subset-link-value-options" data-testid="network-subset-link-value-options">
+                        @for (option of NetworkSubsetLinkValueOptions; track option) {
+                          <option [value]="option"></option>
+                        }
+                      </datalist>
+                    </div>
+                  </div>
+                      </p-accordion-content>
+                    </p-accordion-panel>
+                  </p-accordion>
+                  @if (filteringSubsetAccordionPanels.length > 0 || isNetworkSubsetFilterActive()) {
+                    <div class="network-subset-actions">
+                      <button type="button" id="network-subset-apply" data-testid="network-subset-apply" class="btn btn-primary btn-sm" (click)="applyNetworkSubsetFilter()">Apply Subset</button>
+                      <button type="button" id="network-subset-clear" data-testid="network-subset-clear" class="btn btn-light btn-sm" (click)="clearNetworkSubsetFilter()">Clear</button>
+                    </div>
+                  }
+                </div>
                   <div class="form-group row" title="Click to reveal all hidden elements of the network.">
                     <div class="col-4"><label for="reveal-all">Reveal</label></div>
                     <div class="col-8">
@@ -860,6 +1108,13 @@
               <tab heading="{{'Styling' | localize}}" customClass="m-tabs__item" style='width: 100%; height: 100%;'>
 
                 <div id="style-config" role="tabpanel" aria-labelledby="style-tab">
+                  <p-accordion
+                    [(value)]="stylingAccordionPanels"
+                    [multiple]="true"
+                    styleClass="global-styling-accordion">
+                    <p-accordion-panel value="node-color" style="color:#495057">
+                      <p-accordion-header>Node Color</p-accordion-header>
+                      <p-accordion-content>
                   <div class="form-group row" title="By what variable nodes be colored?">
                     <div class="col-5"><label for="node-color-variable">Color Nodes By</label></div>
                     <div class="col-7">
@@ -868,6 +1123,31 @@
                   </div>
 
                   @if (SelectedColorNodesByVariable !== 'None') {
+                    <div class="form-group row" title="Choose automatic, categorical, or continuous numeric coloring.">
+                      <div class="col-5"><label for="node-color-scale-mode">Node Color Scale</label></div>
+                      <div class="col-7">
+                        <p-select
+                          id="node-color-scale-mode"
+                          data-testid="node-color-scale-mode"
+                          class="width-percent-100"
+                          appendTo="body"
+                          [options]="getColorScaleModeOptions('node')"
+                          [ngModel]="getVariableColorConfig('node').mode"
+                          (ngModelChange)="onVariableColorModeChanged('node', $event)">
+                        </p-select>
+                      </div>
+                    </div>
+                    @if (isContinuousColorScale('node')) {
+                      <continuous-color-ramp
+                        id="node-continuous-color-editor"
+                        data-testid="node-continuous-color-editor"
+                        controlId="node-continuous-color-editor"
+                        [editable]="true"
+                        [resolved]="getResolvedVariableColorScale('node')"
+                        [config]="getVariableColorConfig('node')"
+                        (configChange)="onVariableColorConfigChanged('node', $event)">
+                      </continuous-color-ramp>
+                    }
                     <div class="form-group row" title="Show mixed values as hollow, multi-color rings. Add inline weights such as 2a:70/3a:30; counts, decimals, and percentages are normalized automatically.">
                       <div class="col-5"><label for="node-mixed-colors-enabled">Mixed Values</label></div>
                       <div class="col-7 mixed-values-toggle">
@@ -882,7 +1162,7 @@
                     }
                   }
 
-                  <div id="node-color-assignment-row" class="form-group row" title="Apply reusable colors and select the node variable declared by the file.">
+                  <div id="node-color-assignment-row" class="form-group row" title="Apply reusable category colors or continuous ramp stops and select the node variable declared by the file.">
                     <div class="col-5">Apply Color Assignment File
                       <a title="Click for more information" class="btn btn-sm" style="float:right; padding-left: 0px;" href="https://github.com/CDCgov/MicrobeTrace/wiki/Color-Assignment-File" target="_blank"><i class="pi pi-info-circle"></i></a>
                     </div>
@@ -891,9 +1171,9 @@
                         type="file"
                         id="node-color-assignment-file"
                         data-testid="node-color-assignment-file"
-                        class="d-none"
+                        class="global-styling-file-input"
+                        aria-label="Apply node color assignment file"
                         (change)="onApplyNodeColorAssignments($event)">
-                      <label class="custom-file-label" for="node-color-assignment-file">Choose File</label>
                     </div>
                   </div>
                   @if (nodeColorAssignmentStatus) {
@@ -911,18 +1191,24 @@
                     <div id="node-color-value-row" class="form-group row" title="What color should the nodes be?">
                       <div class="col-5"><label for="node-color">Nodes</label></div>
                       <div class="col-7">
-                        <input type="color" id="node-color" class="form-control form-control-sm" value="#1f77b4" [(ngModel)]="SelectedNodeColorVariable" (ngModelChange)="onNodeColorChanged()">
+                        <input type="color" id="node-color" class="form-control form-control-sm" value="#1f77b4" [ngModel]="SelectedNodeColorVariable" (change)="SelectedNodeColorVariable = $any($event.target).value; onNodeColorChanged()">
                       </div>
                     </div>
                   }
                   @if (hasNodeColorVariableSelected()) {
                     <div id="node-color-table-row" class="form-group row" title="Should MicrobeTrace display the table of colors?">
-                      <div class="col-5"><label>Node Color Table</label></div>
+                      <div class="col-5"><label>{{ getColorKeyTitle('node') }}</label></div>
                       <div class="col-7">
                         <p-select-button [options]="TableVisualizationOptions" [allowEmpty]="false" fluid [(ngModel)]="SelectedNodeColorTableTypesVariable" (onChange)="onNodeColorTableChanged()"></p-select-button>
                       </div>
                     </div>
                   }
+                      </p-accordion-content>
+                    </p-accordion-panel>
+
+                    <p-accordion-panel value="node-shape" style="color:#495057">
+                      <p-accordion-header>Node Shape</p-accordion-header>
+                      <p-accordion-content>
                   <div class="form-group row" title="Which variable should determine node shape?">
                     <div class="col-5"><label for="node-symbol-variable">Shape By</label></div>
                     <div class="col-7">
@@ -971,6 +1257,12 @@
                       </div>
                     </div>
                   }
+                      </p-accordion-content>
+                    </p-accordion-panel>
+
+                    <p-accordion-panel value="link-color" style="color:#495057">
+                      <p-accordion-header>Link Color</p-accordion-header>
+                      <p-accordion-content>
                   <div class="form-group row" title="By what variable should links be colored?">
                     <div class="col-5"><label for="link-color-variable">Color Links By</label></div>
                     <div class="col-7">
@@ -978,8 +1270,59 @@
                     </div>
                   </div>
                   @if (SelectedColorLinksByVariable !== 'None') {
+                    <div class="form-group row" title="Choose automatic, categorical, or continuous numeric coloring.">
+                      <div class="col-5"><label for="link-color-scale-mode">Link Color Scale</label></div>
+                      <div class="col-7">
+                        <p-select
+                          id="link-color-scale-mode"
+                          data-testid="link-color-scale-mode"
+                          class="width-percent-100"
+                          appendTo="body"
+                          [options]="getColorScaleModeOptions('link')"
+                          [ngModel]="getVariableColorConfig('link').mode"
+                          (ngModelChange)="onVariableColorModeChanged('link', $event)">
+                        </p-select>
+                      </div>
+                    </div>
+                    @if (isContinuousColorScale('link')) {
+                      <continuous-color-ramp
+                        id="link-continuous-color-editor"
+                        data-testid="link-continuous-color-editor"
+                        controlId="link-continuous-color-editor"
+                        [editable]="true"
+                        [resolved]="getResolvedVariableColorScale('link')"
+                        [config]="getVariableColorConfig('link')"
+                        (configChange)="onVariableColorConfigChanged('link', $event)">
+                      </continuous-color-ramp>
+                    }
+                  }
+                  <div id="link-color-assignment-row" class="form-group row" title="Apply reusable category colors or continuous ramp stops and select the link variable declared by the file.">
+                    <div class="col-5">Apply Link Color Assignment File
+                      <a title="Click for more information" class="btn btn-sm" style="float:right; padding-left: 0px;" href="https://github.com/CDCgov/MicrobeTrace/wiki/Color-Assignment-File" target="_blank"><i class="pi pi-info-circle"></i></a>
+                    </div>
+                    <div class="col-7">
+                      <input
+                        type="file"
+                        id="link-color-assignment-file"
+                        data-testid="link-color-assignment-file"
+                        class="global-styling-file-input"
+                        aria-label="Apply link color assignment file"
+                        (change)="onApplyLinkColorAssignments($event)">
+                    </div>
+                  </div>
+                  @if (linkColorAssignmentStatus) {
+                    <div
+                      id="link-color-assignment-status"
+                      data-testid="link-color-assignment-status"
+                      class="node-color-assignment-status"
+                      [ngClass]="'node-color-assignment-status--' + linkColorAssignmentStatus.kind"
+                      [attr.role]="linkColorAssignmentStatus.kind === 'error' ? 'alert' : 'status'">
+                      {{ linkColorAssignmentStatus.message }}
+                    </div>
+                  }
+                  @if (SelectedColorLinksByVariable !== 'None') {
                     <div id="link-color-table-row"  class="form-group row" title="Should MicrobeTrace display the table of colors?">
-                      <div class="col-5"><label>Link Color Table</label></div>
+                      <div class="col-5"><label>{{ getColorKeyTitle('link') }}</label></div>
                       <div class="col-7">
                         <p-select-button [options]="TableVisualizationOptions" [allowEmpty]="false" fluid [(ngModel)]="SelectedLinkColorTableTypesVariable" (onChange)="onLinkColorTableChanged()"></p-select-button>
                       </div>
@@ -990,10 +1333,13 @@
                     <div id="link-color-value-row" class="form-group row" title="What color should the links be?">
                       <div class="col-5"><label for="link-color">Links</label></div>
                       <div class="col-7">
-                        <input type="color" id="link-color" class="form-control form-control-sm" [value]="SelectedLinkColorVariable" (input)="onLinkColorChanged($any($event.target).value)" (change)="onLinkColorChanged($any($event.target).value)">
+                        <input type="color" id="link-color" class="form-control form-control-sm" [value]="SelectedLinkColorVariable" (change)="onLinkColorChanged($any($event.target).value)">
                       </div>
                     </div>
                   }
+                      </p-accordion-content>
+                    </p-accordion-panel>
+                  </p-accordion>
 
                   <!-- Hidden for now 5/19/26; to be removed if not needed-->
                   <!--div class="form-group row" title="Open a docked view for the node color, link color, and node shape key tables.">
@@ -1003,59 +1349,121 @@
                     </div>
                   </div-->
 
-                  <div class="form-group row" title="What color should denote selection?">
-                    <div class="col-5"><label for="selected-color">Selected</label></div>
-                    <div class="col-7">
-                      <input type="color" id="selected-color" class="form-control form-control-sm" value="#ff8300" [(ngModel)]="SelectedColorVariable" (ngModelChange)="updateGlobalSettingsModel()">
+                  <div class="global-styling-settings">
+                  <div class="global-styling-color-row" title="What color should denote selection?">
+                    <label for="selected-color">Selected node/link</label>
+                    <div class="global-styling-color-control">
+                      <input type="color" id="selected-color" value="#ff8300" [ngModel]="SelectedColorVariable" (change)="SelectedColorVariable = $any($event.target).value; onSelectedColorChanged()">
+                      <span class="global-styling-color-value" aria-hidden="true">{{ SelectedColorVariable }}</span>
                     </div>
                   </div>
-                  <div class="form-group row" title="What color should the background be?">
-                    <div class="col-5"><label for="background-color">Background</label></div>
-                    <div class="col-7">
-                      <input type="color" id="background-color" class="form-control form-control-sm" value="#ffffff" [(ngModel)]="SelectedBackgroundColorVariable" (ngModelChange)="onBackgroundChanged()">
+                  <div class="global-styling-color-row" title="What color should the background be?">
+                    <label for="background-color">Background</label>
+                    <div class="global-styling-color-control">
+                      <input type="color" id="background-color" value="#ffffff" [ngModel]="SelectedBackgroundColorVariable" (change)="SelectedBackgroundColorVariable = $any($event.target).value; onBackgroundChanged()">
+                      <span class="global-styling-color-value" aria-hidden="true">{{ SelectedBackgroundColorVariable }}</span>
                     </div>
                   </div>
-                  <div class="form-group row" title="Load an existing MicrobeTrace style file">
-                    <div class="col-3 padding-right-5">Apply Style</div>
-                    <div class="col-9">
-                      <input type="file" id="apply-style" class="d-none" accept=".style" [(ngModel)]="SelectedApplyStyleVariable" (change)="onApplyStyle($event)">
-                      <label class="custom-file-label" for="apply-style">Choose MicrobeTrace Style File</label>
+                  <div class="global-styling-file-row" title="Load an existing MicrobeTrace style file">
+                    <label for="apply-style">Apply Style</label>
+                    <input type="file" id="apply-style" class="global-styling-file-input" accept=".style" [(ngModel)]="SelectedApplyStyleVariable" (change)="onApplyStyle($event)">
+                  </div>
+                  @if (styleFileStatus) {
+                    <div
+                      id="style-file-status"
+                      data-testid="style-file-status"
+                      class="style-file-status"
+                      [ngClass]="'style-file-status--' + styleFileStatus.kind"
+                      [attr.role]="styleFileStatus.kind === 'error' ? 'alert' : 'status'">
+                      <div>{{ styleFileStatus.message }}</div>
+                      @if (styleFileStatus.details.length) {
+                        <ul class="style-file-status__details">
+                          @for (detail of styleFileStatus.details; track detail) {
+                            <li>{{ detail }}</li>
+                          }
+                        </ul>
+                      }
                     </div>
+                  }
                   </div>
                 </div>
               </tab>
 
               <tab heading="{{'Timeline' | localize}}" customClass="m-tabs__item" style='width: 100%; height: 100%;'>
                 <div id="timeline-config" role="tabpanel" aria-labelledby="timeline-tab">
+                  <div class="timeline-settings-heading">
+                    <strong>Timeline window</strong>
+                    <small>Choose the dates available for playback and comparison.</small>
+                  </div>
                   <div class="form-group row" title="By what variable timeline applied?">
-                    <div class="col-6"><label for="node-timeline-variable">Timeline By</label></div>
+                    <div class="col-6"><label for="node-timeline-variable">Date field</label></div>
                     <div class="col-6">
                       <p-select id="node-timeline-variable" class="width-percent-100" [options]="FieldList" appendTo="body" [(ngModel)]="SelectedTimelineVariable" (onChange)="onTimelineChanged($event.value)"></p-select>
                     </div>
                   </div>
-                  <div class="form-group row" title="Start date for the temporary timeline range filter.">
-                    <div class="col-6"><label for="timeline-range-start">Range Start</label></div>
+                  <div class="form-group row" title="First date available in the timeline window.">
+                    <div class="col-6"><label for="timeline-range-start">Start date</label></div>
                     <div class="col-6">
                       <input type="date" id="timeline-range-start" data-testid="timeline-range-start" class="form-control form-control-sm" [ngModel]="timelineRangeStartInput" (ngModelChange)="onTimelineRangeStartInputChanged($event)" [disabled]="SelectedTimelineVariable === 'None'">
                     </div>
                   </div>
-                  <div class="form-group row" title="End date for the temporary timeline range filter.">
-                    <div class="col-6"><label for="timeline-range-end">Range End</label></div>
+                  <div class="form-group row" title="Last date available in the timeline window.">
+                    <div class="col-6"><label for="timeline-range-end">End date</label></div>
                     <div class="col-6">
                       <input type="date" id="timeline-range-end" data-testid="timeline-range-end" class="form-control form-control-sm" [ngModel]="timelineRangeEndInput" (ngModelChange)="onTimelineRangeEndInputChanged($event)" [disabled]="SelectedTimelineVariable === 'None'">
                     </div>
                   </div>
-                  <div class="form-group row" title="Reset the timeline range to all dates in the selected timeline field.">
+                  <div class="form-group row" title="Use every date in the selected date field.">
                     <div class="col-6"></div>
                     <div class="col-6">
-                      <button type="button" id="timeline-range-reset" data-testid="timeline-range-reset" class="btn btn-light btn-sm width-percent-100" (click)="resetTimelineRange()" [disabled]="SelectedTimelineVariable === 'None'">Reset Range</button>
+                      <button type="button" id="timeline-range-reset" data-testid="timeline-range-reset" class="btn btn-light btn-sm width-percent-100" (click)="resetTimelineRange()" [disabled]="SelectedTimelineVariable === 'None'">Use full range</button>
                     </div>
                   </div>
                   <div class="form-group row " title="How much time between ticks of the timeline (ms)?">
-                    <div class="col-6"><label>Timeline Speed: {{ timelineSpeed }} ms</label></div>
+                    <div class="col-6"><label>Playback delay: {{ timelineSpeed }} ms</label></div>
                     <div class="col-6"><input type="range" class="custom-range" min="0" step="1" [max]="timelineSpeedOptions.length - 1" [ngModel]="timelineSpeedIndex" (ngModelChange)="onTimelineSpeedIndexChanged($event)"></div>
                   </div>
-                  <div>Timeline works on 2D Network, Map, and Bubble Views.</div>
+                  <div class="timeline-change-settings" [class.timeline-change-settings--disabled]="SelectedTimelineVariable === 'None'">
+                    <div class="form-group row timeline-change-toggle-row" title="Highlight what appeared or changed at the current timeline date.">
+                      <div class="col-6">
+                        <label for="timeline-change-highlight">Show what changed</label>
+                        <small>Compare the current date with an earlier date</small>
+                      </div>
+                      <div class="col-6 timeline-change-switch-cell">
+                        <label class="timeline-change-switch" for="timeline-change-highlight">
+                          <input type="checkbox" id="timeline-change-highlight" data-testid="timeline-change-highlight" [ngModel]="SelectedTimelineChangeHighlightVariable" (ngModelChange)="onTimelineChangeHighlightChanged($event)" [disabled]="SelectedTimelineVariable === 'None'">
+                          <span aria-hidden="true"></span>
+                        </label>
+                      </div>
+                    </div>
+                    @if (SelectedTimelineChangeHighlightVariable) {
+                      <div class="timeline-change-helper">Your current date stays where it is. Press Play or move the timeline marker to inspect changes over time.</div>
+                      <div class="form-group row" title="Choose the earlier network state used for comparison.">
+                        <div class="col-6"><label for="timeline-change-baseline">Compare current date with</label></div>
+                        <div class="col-6">
+                          <p-select id="timeline-change-baseline" data-testid="timeline-change-baseline" class="width-percent-100" appendTo="body" [options]="timelineComparisonBaselineOptions" [ngModel]="SelectedTimelineComparisonBaselineMode" (onChange)="onTimelineComparisonBaselineChanged($event.value)"></p-select>
+                        </div>
+                      </div>
+                      @if (SelectedTimelineComparisonBaselineMode === 'custom') {
+                        <div class="form-group row" title="Choose an earlier date inside the timeline window.">
+                          <div class="col-6"><label for="timeline-change-custom-baseline">Earlier date</label></div>
+                          <div class="col-6">
+                            <input type="date" id="timeline-change-custom-baseline" data-testid="timeline-change-custom-baseline" class="form-control form-control-sm" [min]="getTimelineComparisonCustomMinInput()" [max]="getTimelineComparisonCustomMaxInput()" [ngModel]="timelineComparisonCustomBaselineInput" (ngModelChange)="onTimelineComparisonCustomBaselineChanged($event)">
+                          </div>
+                        </div>
+                      }
+                      <div class="form-group row timeline-change-context-row" title="Dim unchanged nodes and links without removing them from the network.">
+                        <div class="col-6"><label for="timeline-change-fade-context">Dim unchanged network</label></div>
+                        <div class="col-6 timeline-change-switch-cell">
+                          <label class="timeline-change-switch" for="timeline-change-fade-context">
+                            <input type="checkbox" id="timeline-change-fade-context" data-testid="timeline-change-fade-context" [ngModel]="timelineComparisonFadeContext" (ngModelChange)="onTimelineComparisonFadeContextChanged($event)">
+                            <span aria-hidden="true"></span>
+                          </label>
+                        </div>
+                      </div>
+                    }
+                  </div>
+                  <div class="timeline-settings-footnote">Available in 2D Network, Map, and Bubble views.</div>
                 </div>
               </tab>
             </tabset>
@@ -1063,11 +1471,9 @@
         </div>
       </div>
 
-      <div class="modal-footer">
-        <div class="btn-group" data-toggle="buttons">
-          <button type="button" class="btn btn-primary" (click)="GlobalSettingsDialogSettings.setVisibility(false)">Done</button>
-        </div>
-      </div>
+      <ng-template #footer>
+        <button type="button" class="btn btn-primary" (click)="GlobalSettingsDialogSettings.setVisibility(false)">Done</button>
+      </ng-template>
     </p-dialog><!-- /.modal -->
 
 
@@ -1165,11 +1571,11 @@
           <div class="flex align-items-center row">
             <div class="col-5">
               <input type="checkbox" id="checkbox1" [(ngModel)]="exportTables['node-color']" [disabled]="SelectedColorNodesByVariable=='None'" style="margin-left: 10px;"/>
-              <label for="checkbox1" [class.disabled]="SelectedColorNodesByVariable=='None'">Node Color Table</label>
+              <label for="checkbox1" [class.disabled]="SelectedColorNodesByVariable=='None'">{{ getColorKeyTitle('node') }}</label>
             </div>
             <div class="col-5">
               <input type="checkbox" id="checkbox2" [(ngModel)]="exportTables['link-color']" [disabled]="SelectedColorLinksByVariable=='None'" style="margin-left: 10px;"/>
-              <label for="checkbox2" [class.disabled]="SelectedColorLinksByVariable=='None'">Link Color Table</label>
+              <label for="checkbox2" [class.disabled]="SelectedColorLinksByVariable=='None'">{{ getColorKeyTitle('link') }}</label>
             </div>
             <div class="col-5">
               <input type="checkbox" id="checkbox3" [(ngModel)]="exportTables['node-symbol']" [disabled]="commonService.session.style.widgets['node-symbol-variable']=='None'" style="margin-left: 10px;"/>
@@ -1213,17 +1619,17 @@
   <!-- /.modal-dialog -->
 </p-dialog>
 
-<p-dialog id="session-stash-modal" [(visible)]="displayStashDialog" header="Save Session">
+<p-dialog id="session-stash-modal" [(visible)]="displayStashDialog" [modal]="true" [closable]="!localSessionLinkSaving" [baseZIndex]="1400" header="Save Session">
   <div class="modal-dialog" role="document">
     <div class="modal-content">
 
       <div class="modal-body">
         <div class="form-group row" title="What would you like to call this session?">
           <div class="col-7">
-            <input style="height:42px" type="text" id="stash-name" class="form-control form-control-sm" [(ngModel)]="saveFileName" placeholder="Name your session!">
+            <input style="height:42px" type="text" id="stash-name" class="form-control form-control-sm" [(ngModel)]="saveFileName" (ngModelChange)="clearLocalSessionLinkResult()" placeholder="Name your session!">
           </div>
           <div class="col-5">
-            <p-select [options]="saveFileTypeOptions" [(ngModel)]="selectedSaveFileType" appendTo="body"></p-select>
+            <p-select [options]="saveFileTypeOptions" [(ngModel)]="selectedSaveFileType" (ngModelChange)="clearLocalSessionLinkResult()" appendTo="body"></p-select>
           </div>
         </div>
         @if (selectedSaveFileType=='session') {
@@ -1240,14 +1646,34 @@
             </div>
           </div>
         }
+        @if (selectedSaveFileType === 'local-link') {
+          <p class="mb-2">Save this session in this browser and create a link you can bookmark. The link works only on this browser and this MicrobeTrace site. Clearing site data removes the session.</p>
+          @if (localSessionLinkUrl) {
+            <label for="local-session-link-url">Your local session link</label>
+            <div class="input-group">
+              <input id="local-session-link-url" class="form-control" type="text" [value]="localSessionLinkUrl" readonly aria-label="Local session link">
+              <button type="button" class="btn btn-primary" (click)="copyLocalSessionLink()">{{ localSessionLinkCopied ? 'Copied' : 'Copy link' }}</button>
+            </div>
+          }
+        }
+        @if (localSessionLinkError) {
+          <p class="text-danger" role="alert">{{ localSessionLinkError }}</p>
+        }
       </div>
       <div class="modal-footer">
-        <button type="button" class="btn btn-error" (click)="DisplayStashDialog('Cancel')">Cancel</button>
-        <button type="button" id="stash-data" class="btn btn-primary" (click)="DisplayStashDialog('Save')" [disabled]="saveFileName === undefined || saveFileName === ''">Save</button>
+        <button type="button" class="btn btn-error" (click)="DisplayStashDialog('Cancel')" [disabled]="localSessionLinkSaving">{{ localSessionLinkUrl ? 'Done' : 'Cancel' }}</button>
+        @if (!localSessionLinkUrl) {
+          <button type="button" id="stash-data" class="btn btn-primary" (click)="DisplayStashDialog('Save')" [disabled]="localSessionLinkSaving || saveFileName === undefined || saveFileName === ''">{{ localSessionLinkSaving ? 'Saving...' : 'Save' }}</button>
+        }
       </div>
     </div><!-- /.modal-content -->
   </div><!-- /.modal-dialog -->
 </p-dialog><!-- /.modal -->
+
+<p-dialog id="local-session-unavailable-dialog" header="Local session unavailable" [visible]="!!localSessionLinkLoadError" [closable]="false" [modal]="true" [baseZIndex]="1400" [style]="{ width: '440px', maxWidth: '90vw' }">
+  <p role="alert">{{ localSessionLinkLoadError }}</p>
+  <button type="button" class="btn btn-primary" (click)="localSessionLinkLoadError = null">OK</button>
+</p-dialog>
 
 <div class="view-controls">
   <p-dialog id="loading-information-modal" [(visible)]="displayloadingInformationModal" header="Processing Files...">
@@ -1271,6 +1697,10 @@
           </div>
 
           <p-footer>
+            @if (commonService.temp.allelicTreeCancel) {
+              <button type="button" class="btn btn-outline-danger" data-testid="cancel-allelic-tree-build"
+                (click)="cancelAllelicTreeBuild()">Cancel tree build</button>
+            }
             <button type="button" class="btn btn-success" data-dismiss="modal" (click)="displayloadingInformationModal=false">Close</button>
           </p-footer>
         </div><!-- /.modal-content -->
@@ -1278,6 +1708,8 @@
     </p-dialog>
   </div><!-- Loading Files/.modal -->
 
+
+  <app-updates-dialog [(visible)]="displayUpdates" (viewed)="onUpdatesViewed($event)"></app-updates-dialog>
 
   <p-dialog id="about-dialog" [(visible)]="displayAbout" header="About Microbetrace">
     <div class="modal-dialog modal-lg" role="document">

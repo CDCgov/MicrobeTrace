@@ -355,10 +355,10 @@
           kind: 'node',
           mimeType: 'text/csv',
           contents: [
-            'id,seq,region,notes',
-            'case-001,ACTGAC,North,routine review',
-            'case-002,ACTAAC,North,=formula-like value',
-            'case-003,GCTAAC,South,approved subset'
+            'id,seq,region,notes,Latitude,Longitude',
+            'case-001,ACTGAC,North,routine review,33.7490,-84.3880',
+            'case-002,ACTAAC,North,=formula-like value,34.0522,-84.3915',
+            'case-003,GCTAAC,South,approved subset,32.0809,-81.0912'
           ].join('\n') + '\n',
           options: {
             extension: 'csv',
@@ -372,8 +372,9 @@
           mimeType: 'text/csv',
           contents: [
             'source,target,distance',
-            'case-001,case-002,1',
-            'case-002,case-003,2'
+            'case-001,case-002,0.005',
+            'case-001,case-003,0.0075',
+            'case-002,case-003,0.01'
           ].join('\n') + '\n',
           options: {
             extension: 'csv',
@@ -395,20 +396,41 @@
         },
         launch: {
           datasetName: 'Partner Embed POC',
-          defaultView: 'Table',
+          defaultView: 'Map',
           distanceMetric: 'tn93',
           linkThreshold: 0.015,
           ambiguityStrategy: 'AVERAGE',
           globalSettings: {
-            nodeColorBy: 'group',
+            nodeColorBy: 'region',
             linkColorBy: 'distance',
             nodeColor: '#1f77b4',
             linkColor: '#a6cee3',
             nodeShape: 'ellipse',
             selectedColor: '#ff8300',
-            clusterMinimumSize: 2,
+            clusterMinimumSize: 1,
             backgroundColor: '#ffffff',
             tn93DistanceDisplayFormat: 'decimal'
+          },
+          mapSettings: {
+            location: {
+              type: 'coordinates',
+              latitudeField: 'Latitude',
+              longitudeField: 'Longitude'
+            },
+            background: { type: 'vector' },
+            network: { showNodes: true, showLinks: true },
+            nodes: {
+              collapse: true,
+              autoExpandSelected: true,
+              transparency: 0,
+              jitter: -2,
+              tooltipField: '_id',
+              size: 24
+            },
+            links: {
+              transparency: 0,
+              tooltipField: 'distance'
+            }
           }
         }
       }, overrides || {});

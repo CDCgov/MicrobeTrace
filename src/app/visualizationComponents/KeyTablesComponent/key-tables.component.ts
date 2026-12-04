@@ -3,6 +3,10 @@ import { ComponentContainer } from 'golden-layout';
 import { BaseComponentDirective } from '@app/base-component.directive';
 import { MicobeTraceNextPluginEvents } from '@app/helperClasses/interfaces';
 import { MicrobeTraceNextVisuals } from '@app/microbe-trace-next-plugin-visuals';
+import {
+    createGlobalSettingsDialogRequest,
+    GlobalSettingsDialogRequest
+} from '@app/helperClasses/globalSettingsDialogRequest';
 import { NODE_SHAPE_TREE_SELECT_PASS_THROUGH } from '@app/contactTraceCommonServices/node-shape-picker';
 import { DOCKED_KEY_TABLES_VIEW_NAME, KeyTableName } from './key-tables.controller';
 import {
@@ -28,7 +32,7 @@ export class KeyTablesComponent extends BaseComponentDirective implements OnInit
     static readonly componentTypeName = DOCKED_KEY_TABLES_VIEW_NAME;
     readonly shapeTreeSelectPassThrough = NODE_SHAPE_TREE_SELECT_PASS_THROUGH;
 
-    @Output() DisplayGlobalSettingsDialogEvent = new EventEmitter<string>();
+    @Output() DisplayGlobalSettingsDialogEvent = new EventEmitter<GlobalSettingsDialogRequest>();
 
     viewActive = true;
     hasNodeColorTable = false;
@@ -44,6 +48,7 @@ export class KeyTablesComponent extends BaseComponentDirective implements OnInit
     linkTableCollapsed = false;
     nodeShapeTableCollapsed = false;
     polygonTableCollapsed = false;
+    private readonly lastSelectedTableVariables: Partial<Record<KeyTableName, string>> = {};
 
     constructor(
         @Inject(BaseComponentDirective.GoldenLayoutContainerInjectionToken) private container: ComponentContainer,
@@ -80,6 +85,15 @@ export class KeyTablesComponent extends BaseComponentDirective implements OnInit
         this.DisplayGlobalSettingsDialogEvent.emit('Styling');
     }
 
+    openContinuousColorEditor(target: 'node' | 'link', event?: MouseEvent): void {
+        event?.stopPropagation();
+        this.DisplayGlobalSettingsDialogEvent.emit(createGlobalSettingsDialogRequest(
+            'Styling',
+            event,
+            target === 'node' ? 'node-color-ramp' : 'link-color-ramp'
+        ));
+    }
+
     get widgets() {
         return this.visuals.microbeTrace?.widgets ?? {};
     }
@@ -102,6 +116,14 @@ export class KeyTablesComponent extends BaseComponentDirective implements OnInit
 
     get selectedLinkColorBy(): string {
         return this.visuals.microbeTrace?.SelectedColorLinksByVariable ?? 'None';
+    }
+
+    get nodeColorLegendLabel(): string {
+        return this.visuals.microbeTrace?.getColorLegendLabel('node') ?? 'Node Color Legend';
+    }
+
+    get linkColorLegendLabel(): string {
+        return this.visuals.microbeTrace?.getColorLegendLabel('link') ?? 'Link Color Legend';
     }
 
     get selectedNodeShapeBy(): string {
@@ -164,6 +186,30 @@ export class KeyTablesComponent extends BaseComponentDirective implements OnInit
         return this.visuals.microbeTrace?.linkColorTableEditable ?? true;
     }
 
+    get nodeColorContinuous(): boolean {
+        return !!this.visuals.microbeTrace?.isContinuousColorScale('node');
+    }
+
+    get linkColorContinuous(): boolean {
+        return !!this.visuals.microbeTrace?.isContinuousColorScale('link');
+    }
+
+    get nodeColorScale() {
+        return this.visuals.microbeTrace?.getResolvedVariableColorScale('node') ?? null;
+    }
+
+    get linkColorScale() {
+        return this.visuals.microbeTrace?.getResolvedVariableColorScale('link') ?? null;
+    }
+
+    get nodeColorScaleConfig() {
+        return this.visuals.microbeTrace?.getVariableColorConfig('node');
+    }
+
+    get linkColorScaleConfig() {
+        return this.visuals.microbeTrace?.getVariableColorConfig('link');
+    }
+
     private get dockController() {
         return this.visuals.microbeTrace?.keyTablesController;
     }
@@ -182,6 +228,7 @@ export class KeyTablesComponent extends BaseComponentDirective implements OnInit
             return;
         }
 
+        this.syncTableCollapsedStates();
         this.hasNodeColorTable = this.isTableDocked('node-color') && microbeTrace.SelectedColorNodesByVariable !== 'None';
         this.hasLinkColorTable = this.isTableDocked('link-color') && microbeTrace.SelectedColorLinksByVariable !== 'None';
         this.hasNodeShapeTable = this.isTableDocked('node-shape') && microbeTrace.SelectedNodeSymbolVariable !== 'None';
@@ -338,16 +385,62 @@ export class KeyTablesComponent extends BaseComponentDirective implements OnInit
 
     toggleTableCollapsed(table: KeyTableName, event?: Event): void {
         event?.stopPropagation();
+        this.setTableCollapsed(table, !this.isTableCollapsed(table));
+        this.cdref.markForCheck();
+    }
 
+    private isTableCollapsed(table: KeyTableName): boolean {
         if (table === 'node-color') {
-            this.nodeTableCollapsed = !this.nodeTableCollapsed;
-        } else if (table === 'link-color') {
-            this.linkTableCollapsed = !this.linkTableCollapsed;
-        } else {
-            this.nodeShapeTableCollapsed = !this.nodeShapeTableCollapsed;
+            return this.nodeTableCollapsed;
         }
 
-        this.cdref.markForCheck();
+        if (table === 'link-color') {
+            return this.linkTableCollapsed;
+        }
+
+        return this.nodeShapeTableCollapsed;
+    }
+
+    private setTableCollapsed(table: KeyTableName, collapsed: boolean): void {
+        if (table === 'node-color') {
+            this.nodeTableCollapsed = collapsed;
+        } else if (table === 'link-color') {
+            this.linkTableCollapsed = collapsed;
+        } else {
+            this.nodeShapeTableCollapsed = collapsed;
+        }
+    }
+
+    private getSelectedTableVariable(table: KeyTableName): string {
+        if (table === 'node-color') {
+            return this.selectedNodeColorBy;
+        }
+
+        if (table === 'link-color') {
+            return this.selectedLinkColorBy;
+        }
+
+        return this.selectedNodeShapeBy;
+    }
+
+    private syncTableCollapsedStates(): void {
+        const tables: KeyTableName[] = ['node-color', 'link-color', 'node-shape'];
+
+        tables.forEach(table => {
+            const selectedVariable = this.getSelectedTableVariable(table);
+            const previousVariable = this.lastSelectedTableVariables[table];
+            if (selectedVariable === previousVariable) {
+                return;
+            }
+
+            if (selectedVariable === 'None') {
+                this.setTableCollapsed(table, true);
+            } else if (previousVariable === 'None') {
+                this.setTableCollapsed(table, false);
+            }
+
+            this.lastSelectedTableVariables[table] = selectedVariable;
+        });
     }
 
     togglePolygonColorTableDocking(event?: Event): void {
@@ -497,6 +590,11 @@ export class KeyTablesComponent extends BaseComponentDirective implements OnInit
 
     onLinkColorAlphaRequested(request: StyleKeyTableAlphaRequest): void {
         this.visuals.microbeTrace?.onLinkColorAlphaRequested(request);
+        this.cdref.markForCheck();
+    }
+
+    onLinkColorSegmentAlphaChange(change: StyleKeyTableSegmentAlphaChange): void {
+        this.visuals.microbeTrace?.onLinkColorSegmentAlphaChange(change);
         this.cdref.markForCheck();
     }
 

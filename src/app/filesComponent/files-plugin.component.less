@@ -360,3 +360,282 @@ mat-drawer-content {
 #file-settings-pane .distance-controls-unavailable .pi {
     margin-right: 4px;
 }
+
+.allelic-config-steps {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 8px;
+    margin: 0 0 22px;
+}
+
+.allelic-config-steps button {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    padding: 9px 10px;
+    border: 0;
+    border-bottom: 2px solid #dbe4ee;
+    background: transparent;
+    color: #64748b;
+    font-size: 12px;
+    font-weight: 600;
+    text-align: left;
+}
+
+.allelic-config-steps button span {
+    display: grid;
+    width: 23px;
+    height: 23px;
+    place-items: center;
+    border-radius: 50%;
+    background: #e2e8f0;
+    color: #475569;
+}
+
+.allelic-config-steps button.active {
+    border-color: #2563eb;
+    color: #1d4ed8;
+}
+
+.allelic-config-steps button.active span,
+.allelic-config-steps button.complete span {
+    background: #2563eb;
+    color: #fff;
+}
+
+.allelic-config-panel {
+    min-height: 350px;
+    color: #334155;
+}
+
+.allelic-config-panel > label,
+.allelic-config-field-heading label {
+    display: block;
+    margin: 14px 0 6px;
+    color: #334155;
+    font-size: 12px;
+    font-weight: 700;
+}
+
+.allelic-config-heading {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 16px;
+}
+
+.allelic-config-heading h3 {
+    margin: 0 0 4px;
+    color: #0f172a;
+    font-size: 18px;
+}
+
+.allelic-config-heading p,
+.allelic-collapse-card p,
+.allelic-config-footnote {
+    margin: 0;
+    color: #64748b;
+    font-size: 12px;
+}
+
+.allelic-config-count {
+    padding: 5px 9px;
+    border-radius: 999px;
+    background: #eff6ff;
+    color: #1d4ed8;
+    font-size: 11px;
+    font-weight: 700;
+    white-space: nowrap;
+}
+
+.allelic-config-field-heading {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+}
+
+.allelic-config-field-heading label span {
+    margin-left: 5px;
+    color: #64748b;
+    font-weight: 500;
+}
+
+.allelic-config-field-heading button {
+    border: 0;
+    background: transparent;
+    color: #1d4ed8;
+    font-size: 12px;
+}
+
+.allelic-locus-grid {
+    display: grid;
+    max-height: 150px;
+    grid-template-columns: repeat(auto-fill, minmax(145px, 1fr));
+    gap: 4px;
+    padding: 8px;
+    overflow: auto;
+    border: 1px solid #cbd5e1;
+    border-radius: 6px;
+    background: #f8fafc;
+}
+
+.allelic-locus-grid label {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    margin: 0;
+    padding: 5px;
+    border-radius: 4px;
+    font-size: 12px;
+}
+
+.allelic-locus-grid label:hover {
+    background: #eaf2ff;
+}
+
+.allelic-locus-grid span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.allelic-config-preview {
+    display: flex;
+    align-items: center;
+    gap: 18px;
+    margin-top: 16px;
+    padding: 10px 12px;
+    border: 1px solid #dbe4ee;
+    border-radius: 7px;
+    background: #f8fafc;
+    color: #526174;
+    font-size: 12px;
+}
+
+.allelic-config-preview strong {
+    color: #0f172a;
+}
+
+.allelic-overlap-control {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 58px;
+    align-items: center;
+    gap: 14px;
+    padding: 10px 0;
+}
+
+.allelic-overlap-control output {
+    padding: 6px 8px;
+    border-radius: 6px;
+    background: #eff6ff;
+    color: #1d4ed8;
+    font-weight: 700;
+    text-align: center;
+}
+
+.allelic-science-note {
+    display: flex;
+    gap: 8px;
+    margin-top: 18px;
+    padding: 10px 12px;
+    border-left: 3px solid #3b82f6;
+    background: #eff6ff;
+    color: #1e3a5f;
+    font-size: 12px;
+    line-height: 1.45;
+}
+
+.allelic-science-note--warning {
+    border-color: #d97706;
+    background: #fffbeb;
+    color: #92400e;
+}
+
+.allelic-collapse-card {
+    display: flex;
+    gap: 12px;
+    padding: 18px;
+    border: 1px solid #bfdbfe;
+    border-radius: 9px;
+    background: #f8fbff;
+}
+
+.allelic-collapse-card i {
+    color: #2563eb;
+    font-size: 22px;
+}
+
+.allelic-collapse-card strong {
+    display: block;
+    margin-bottom: 5px;
+    color: #0f172a;
+}
+
+.allelic-config-preview--large {
+    justify-content: center;
+    margin: 28px 0 14px;
+    font-size: 14px;
+}
+
+.allelic-review-grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 8px;
+    margin: 0 0 18px;
+}
+
+.allelic-review-grid div {
+    padding: 12px;
+    border: 1px solid #e2e8f0;
+    border-radius: 7px;
+    background: #f8fafc;
+}
+
+.allelic-review-grid dt {
+    color: #64748b;
+    font-size: 10px;
+}
+
+.allelic-review-grid dd {
+    margin: 4px 0 0;
+    color: #0f172a;
+    font-size: 18px;
+    font-weight: 700;
+}
+
+.allelic-method-summary {
+    padding: 12px 14px;
+    border-radius: 7px;
+    background: #f1f5f9;
+    font-size: 12px;
+}
+
+.allelic-method-summary p {
+    margin: 3px 0;
+}
+
+.allelic-config-actions {
+    display: grid;
+    grid-template-columns: auto 1fr auto auto;
+    gap: 8px;
+    padding-top: 14px;
+    border-top: 1px solid #e2e8f0;
+}
+
+@media (max-width: 640px) {
+    .allelic-config-steps button {
+        justify-content: center;
+        padding: 8px 2px;
+        font-size: 0;
+    }
+
+    .allelic-config-steps button span {
+        font-size: 12px;
+    }
+
+    .allelic-review-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}

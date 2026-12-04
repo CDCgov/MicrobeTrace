@@ -1,5 +1,5 @@
 import { Injectable } from '@angular/core';
-import { Subject, Observable } from 'rxjs';
+import { BehaviorSubject, Subject, Observable } from 'rxjs';
 import { getNodeShapePreviewDataUri } from './node-shapes';
 
 export interface ExportOptions {
@@ -9,12 +9,26 @@ export interface ExportOptions {
   quality: number;
 }
 
+export interface ExportProgressState {
+  active: boolean;
+  progress: number;
+  stage: string;
+  startedAt: number | null;
+}
+
 @Injectable({
   providedIn: 'root'
 })
 export class ExportService {
   private readonly nodeShapeExportPrefix = 'nodeShape|';
   private textMeasureContext: CanvasRenderingContext2D | null = null;
+  private readonly exportProgressSource = new BehaviorSubject<ExportProgressState>({
+    active: false,
+    progress: 0,
+    stage: '',
+    startedAt: null,
+  });
+  readonly exportProgress$ = this.exportProgressSource.asObservable();
 
   private exportRequestedSource = new Subject<{
     element: HTMLElement[],
@@ -30,19 +44,30 @@ export class ExportService {
   }> = this.exportRequestedSource.asObservable();
 
   private exportSVGSource = new Subject<{
-    element: HTMLTableElement[],
+    element: HTMLElement[],
     mainSVGString: string,
     exportNodeTable: boolean,
     exportLinkTable: boolean,
     exportNodeShapeTable: boolean
   }>();
   exportSVG$: Observable<{
-    element: HTMLTableElement[],
+    element: HTMLElement[],
     mainSVGString: string,
     exportNodeTable: boolean,
     exportLinkTable: boolean,
     exportNodeShapeTable: boolean
   }> = this.exportSVGSource.asObservable();
+
+  private rendererRasterExportSource = new Subject<{
+    canvas: HTMLCanvasElement,
+    width: number,
+    height: number,
+    element: HTMLTableElement[],
+    exportNodeTable: boolean,
+    exportLinkTable: boolean,
+    exportNodeShapeTable: boolean
+  }>();
+  rendererRasterExport$ = this.rendererRasterExportSource.asObservable();
 
   private exportOptions: ExportOptions = {
     filename: 'network_export',
@@ -52,6 +77,60 @@ export class ExportService {
   };
 
   constructor() {}
+
+  beginExport(stage = 'Preparing export', progress = 0): void {
+    const current = this.exportProgressSource.value;
+    this.exportProgressSource.next({
+      active: true,
+      progress: this.normalizeProgress(progress),
+      stage,
+      startedAt: current.active ? current.startedAt : Date.now(),
+    });
+  }
+
+  updateExportProgress(stage: string, progress: number): void {
+    const current = this.exportProgressSource.value;
+    this.exportProgressSource.next({
+      active: true,
+      progress: Math.max(current.progress, this.normalizeProgress(progress)),
+      stage,
+      startedAt: current.startedAt ?? Date.now(),
+    });
+  }
+
+  completeExport(): void {
+    this.exportProgressSource.next({
+      active: false,
+      progress: 100,
+      stage: 'Export complete',
+      startedAt: null,
+    });
+  }
+
+  failExport(stage = 'Export could not be completed'): void {
+    this.exportProgressSource.next({
+      active: false,
+      progress: 0,
+      stage,
+      startedAt: null,
+    });
+  }
+
+  getExportProgress(): ExportProgressState {
+    return this.exportProgressSource.value;
+  }
+
+  waitForUiPaint(): Promise<void> {
+    return new Promise(resolve => {
+      const scheduleFrame = window.requestAnimationFrame?.bind(window)
+        ?? ((callback: FrameRequestCallback) => window.setTimeout(() => callback(Date.now()), 0));
+      scheduleFrame(() => scheduleFrame(() => resolve()));
+    });
+  }
+
+  private normalizeProgress(progress: number): number {
+    return Math.max(0, Math.min(100, Math.round(Number(progress) || 0)));
+  }
 
   /**
    * Sets the export options.
@@ -94,13 +173,33 @@ export class ExportService {
    * @param exportNodeShapeTable Flag for exporting the node shape table.
    */
   requestSVGExport(
-    element: HTMLTableElement[],
+    element: HTMLElement[],
     mainSVGString: string,
     exportNodeTable: boolean,
     exportLinkTable: boolean,
     exportNodeShapeTable: boolean = false
   ): void {
     this.exportSVGSource.next({ element, mainSVGString, exportNodeTable, exportLinkTable, exportNodeShapeTable });
+  }
+
+  requestRendererRasterExport(
+    canvas: HTMLCanvasElement,
+    width: number,
+    height: number,
+    element: HTMLTableElement[],
+    exportNodeTable: boolean,
+    exportLinkTable: boolean,
+    exportNodeShapeTable: boolean = false
+  ): void {
+    this.rendererRasterExportSource.next({
+      canvas,
+      width,
+      height,
+      element,
+      exportNodeTable,
+      exportLinkTable,
+      exportNodeShapeTable,
+    });
   }
 
   private getTextMeasureContext(): CanvasRenderingContext2D | null {
@@ -337,6 +436,60 @@ export class ExportService {
 
     out += '</g>';
     return { svg: out, width: tableWidth, height: tableHeight };
+  }
+
+  exportColorLegendAsSVG(legendElement: HTMLElement): { svg: string, width: number, height: number } {
+    const gradientElement = legendElement.querySelector<HTMLElement>('.continuous-ramp__gradient');
+    const labelElement = legendElement.querySelector<HTMLElement>('.continuous-ramp__label');
+    const ticks = Array.from(legendElement.querySelectorAll<HTMLElement>('.continuous-ramp__ticks span'));
+    const missingSwatch = legendElement.querySelector<HTMLElement>('.continuous-ramp__missing-swatch');
+    const label = this.normalizeCellText(labelElement?.textContent || '') || 'Continuous Color Legend';
+    const description = gradientElement?.getAttribute('aria-label') || 'Continuous color legend';
+    const background = gradientElement?.style.background || '';
+    const stopPattern = /(#[0-9a-f]{6}|rgba?\([^)]+\))\s+([\d.]+)%/gi;
+    const gradientStops: Array<{ color: string; offset: number }> = [];
+    let match: RegExpExecArray | null;
+    while ((match = stopPattern.exec(background)) !== null) {
+      gradientStops.push({ color: match[1], offset: Number(match[2]) });
+    }
+    if (gradientStops.length < 2) {
+      gradientStops.splice(0, gradientStops.length,
+        { color: '#440154', offset: 0 },
+        { color: '#fde725', offset: 100 });
+    }
+
+    const width = Math.max(
+      320,
+      Math.ceil(legendElement.getBoundingClientRect().width || 0),
+      this.measureTextWidth(label, 'bold') + 24
+    );
+    const height = 134;
+    const gradientId = `continuous-gradient-${(legendElement.id || 'legend').replace(/[^a-z0-9_-]/gi, '-')}`;
+    const tickMarkup = ticks.map((tick, index) => {
+      const left = Number.parseFloat(tick.style.left);
+      const x = Number.isFinite(left)
+        ? 12 + ((width - 24) * left / 100)
+        : 12 + ((width - 24) * index / Math.max(1, ticks.length - 1));
+      const anchor = index === 0 ? 'start' : index === ticks.length - 1 ? 'end' : 'middle';
+      return `<text x="${x}" y="88" text-anchor="${anchor}" font-family="Roboto, 'Helvetica Neue', sans-serif" font-size="11" fill="black">${this.escapeSVGText(tick.textContent || '')}</text>`;
+    }).join('');
+    const stopMarkup = gradientStops
+      .map(stop => `<stop offset="${Math.min(100, Math.max(0, stop.offset))}%" stop-color="${this.escapeSVGText(stop.color)}"></stop>`)
+      .join('');
+    const missingColor = missingSwatch?.style.background || '#EAE553';
+
+    const accessibleDescription = `${label}. ${description}`;
+    const svg = `<g aria-label="${this.escapeSVGText(accessibleDescription)}">
+      <title>${this.escapeSVGText(accessibleDescription)}</title>
+      <rect x="0" y="0" width="${width}" height="${height}" fill="#ffffff" stroke="black"></rect>
+      <text x="12" y="21" font-family="Roboto, 'Helvetica Neue', sans-serif" font-size="16" font-weight="bold" fill="black">${this.escapeSVGText(label)}</text>
+      <defs><linearGradient id="${gradientId}" x1="0%" y1="0%" x2="100%" y2="0%">${stopMarkup}</linearGradient></defs>
+      <rect x="12" y="36" width="${width - 24}" height="28" rx="3" fill="url(#${gradientId})" stroke="#666666"></rect>
+      ${tickMarkup}
+      <rect x="12" y="104" width="24" height="16" fill="${this.escapeSVGText(missingColor)}" stroke="#666666"></rect>
+      <text x="43" y="117" font-family="Roboto, 'Helvetica Neue', sans-serif" font-size="12" fill="black">Missing / invalid</text>
+    </g>`;
+    return { svg, width, height };
   }
 
   /**

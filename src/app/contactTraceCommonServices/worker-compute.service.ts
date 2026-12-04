@@ -32,6 +32,11 @@ import type {
   NetworkStatisticsRequest,
   NetworkStatisticsResult,
 } from './network-statistics';
+import type {
+  ClusterPriorityRequest,
+  ClusterPrioritySnapshot,
+} from './cluster-prioritization.model';
+import { tn93DispositionLabel } from '../workers/tn93-pairwise-policy';
 
 interface ComputePatristicOptions {
   origin?: string[];
@@ -43,14 +48,21 @@ interface ComputePatristicOptions {
 
 interface PatristicVisibleEdgeGuardrails {
   warningThreshold: number;
-  hardLimit: number;
+  recommendedLimit: number;
+  emergencyLimit: number;
 }
 
 interface PatristicGuardrailResult {
   warningThreshold: number;
+  recommendedLimit: number;
+  emergencyLimit: number;
+  recommendedLimitExceeded: boolean;
+  emergencyLimitHit: boolean;
+  /** @deprecated Kept for session/performance compatibility. */
   hardLimit: number;
   matchedEdgeCount: number;
   warningHit: boolean;
+  /** @deprecated True only when the emergency limit blocks generation. */
   hardLimitHit: boolean;
   threshold: number;
   message: string;
@@ -91,11 +103,13 @@ interface PatristicDistanceAnalysisResult {
   edges: PatristicAnalysisEdge[];
   totalPairs: number;
   skipped: boolean;
+  method: 'all-pairs' | 'mst';
   skipReason?: string;
 }
 
 const DEFAULT_NEWICK_VISIBLE_LINK_WARNING_THRESHOLD = 75000;
-const DEFAULT_NEWICK_VISIBLE_LINK_HARD_LIMIT = 100000;
+const DEFAULT_NEWICK_ALL_LINKS_RECOMMENDED_LIMIT = 100000;
+const DEFAULT_NEWICK_VISIBLE_LINK_EMERGENCY_LIMIT = 1000000;
 const DEFAULT_NEWICK_THRESHOLD_ANALYSIS_PAIR_LIMIT = 500000;
 
 /**
@@ -361,7 +375,8 @@ export class WorkerComputeService {
         nodes: subset,
         metric: metric,
         strategy: session.style.widgets["ambiguity-resolution-strategy"],
-        threshold: session.style.widgets["ambiguity-threshold"]
+        threshold: session.style.widgets["ambiguity-threshold"],
+        minimumOverlap: session.style.widgets["tn93-minimum-overlap"]
       });
 
       const sub = this.fromWorker(linksWorker).subscribe((response: MessageEvent<any>) => {
@@ -369,6 +384,38 @@ export class WorkerComputeService {
         const dists = metric.toLowerCase() === 'snps'
           ? new Uint16Array(response.data.links)
           : new Float32Array(response.data.links);
+        const isTn93 = metric.toLowerCase() === 'tn93';
+        const tn93Overlaps = isTn93 && response.data.tn93Overlaps
+          ? new Uint32Array(response.data.tn93Overlaps)
+          : null;
+        const tn93ResolvableAmbiguities = isTn93 && response.data.tn93ResolvableAmbiguities
+          ? new Uint32Array(response.data.tn93ResolvableAmbiguities)
+          : null;
+        const tn93AmbiguityFractions = isTn93 && response.data.tn93AmbiguityFractions
+          ? new Float32Array(response.data.tn93AmbiguityFractions)
+          : null;
+        const tn93Dispositions = isTn93 && response.data.tn93Dispositions
+          ? new Uint8Array(response.data.tn93Dispositions)
+          : null;
+
+        if (isTn93) {
+          [
+            'tn93_overlap',
+            'tn93_resolvable_ambiguities',
+            'tn93_resolvable_ambiguity_fraction',
+            'tn93_ambiguity_disposition',
+            'tn93_minimum_overlap'
+          ].forEach(field => {
+            if (!session.data.linkFields.includes(field)) {
+              session.data.linkFields.push(field);
+            }
+          });
+          session.meta.tn93PairwiseDiagnostics = {
+            minimumOverlap: response.data.tn93MinimumOverlap,
+            excludedByMinimumOverlap: response.data.tn93ExcludedByMinimumOverlap || 0,
+            pairCount: dists.length
+          };
+        }
 
         if (session.debugMode) {
           console.log(
@@ -384,14 +431,29 @@ export class WorkerComputeService {
         for (let i = 0; i < subset.length; i++) {
           const sourceID = subset[i]._id;
           for (let j = 0; j < i; j++) {
+            const pairIndex = l++;
+            const distance = dists[pairIndex];
+            if (!Number.isFinite(distance)) {
+              continue;
+            }
+            const diagnostics = isTn93 ? {
+              tn93_overlap: tn93Overlaps?.[pairIndex] ?? null,
+              tn93_resolvable_ambiguities: tn93ResolvableAmbiguities?.[pairIndex] ?? null,
+              tn93_resolvable_ambiguity_fraction: tn93AmbiguityFractions?.[pairIndex] ?? null,
+              tn93_ambiguity_disposition: tn93Dispositions
+                ? tn93DispositionLabel(tn93Dispositions[pairIndex])
+                : null,
+              tn93_minimum_overlap: response.data.tn93MinimumOverlap ?? null
+            } : {};
             k += addLink({
               source: sourceID,
               target: subset[j]._id,
-              distance: dists[l++],
+              distance,
               origin: ['Genetic Distance'],
               distanceOrigin: 'Genetic Distance',
               hasDistance: true,
-              directed: false
+              directed: false,
+              ...diagnostics
             }, checkFlag);
           }
         }
@@ -889,6 +951,33 @@ export class WorkerComputeService {
     });
   }
 
+  public computeClusterPriorities(request: ClusterPriorityRequest): Promise<ClusterPrioritySnapshot> {
+    return new Promise<ClusterPrioritySnapshot>((resolve, reject) => {
+      const worker = this.computer.getClusterPrioritizationWorker() as unknown as Worker;
+      worker.postMessage(request);
+
+      const sub = this.fromWorker(worker).subscribe({
+        next: (response: MessageEvent<any>) => {
+          try {
+            const decoder = new TextDecoder('utf-8');
+            const result = JSON.parse(decoder.decode(new Uint8Array(response.data.clusterPrioritization)));
+            resolve(result);
+          } catch (error) {
+            reject(error);
+          } finally {
+            worker.terminate();
+            sub.unsubscribe();
+          }
+        },
+        error: (error) => {
+          reject(error);
+          worker.terminate();
+          sub.unsubscribe();
+        },
+      });
+    });
+  }
+
   // ─── Patristic Distance Engine ───────────────────────────────────────────
 
   /** Currently active patristic job ID for cancellation. */
@@ -901,6 +990,16 @@ export class WorkerComputeService {
   private patristicDistanceOrigin = 'Newick Tree';
   private patristicTreeInitCount = 0;
   private patristicGuardrailFallbackThresholds = new Set<string>();
+
+  private normalizePatristicNewickCacheKey(newickString: string): string {
+    return typeof newickString === 'string' ? newickString.trim() : '';
+  }
+
+  private hasCachedPatristicTree(newickString: string): boolean {
+    return this.patristicLeafNames.length > 0
+      && this.normalizePatristicNewickCacheKey(newickString)
+        === this.normalizePatristicNewickCacheKey(this.patristicNewickString);
+  }
 
   private recordPatristicPerformance(session: any, patch: any): void {
     if (!session?.meta) return;
@@ -930,17 +1029,24 @@ export class WorkerComputeService {
   private getPatristicVisibleEdgeGuardrails(session?: any): PatristicVisibleEdgeGuardrails {
     const overrides = session?.meta?.guardrails || {};
     const overrideWarning = Number(overrides.newickVisibleLinkWarningThreshold);
-    const overrideHardLimit = Number(overrides.newickVisibleLinkHardLimit);
-    const hardLimit = Number.isFinite(overrideHardLimit) && overrideHardLimit > 0
-      ? Math.floor(overrideHardLimit)
-      : DEFAULT_NEWICK_VISIBLE_LINK_HARD_LIMIT;
+    const overrideRecommendedLimit = Number(
+      overrides.newickAllLinksRecommendedLimit ?? overrides.newickVisibleLinkHardLimit
+    );
+    const overrideEmergencyLimit = Number(overrides.newickVisibleLinkEmergencyLimit);
+    const recommendedLimit = Number.isFinite(overrideRecommendedLimit) && overrideRecommendedLimit > 0
+      ? Math.floor(overrideRecommendedLimit)
+      : DEFAULT_NEWICK_ALL_LINKS_RECOMMENDED_LIMIT;
+    const emergencyLimit = Number.isFinite(overrideEmergencyLimit) && overrideEmergencyLimit > recommendedLimit
+      ? Math.floor(overrideEmergencyLimit)
+      : Math.max(DEFAULT_NEWICK_VISIBLE_LINK_EMERGENCY_LIMIT, recommendedLimit + 1);
     const warningThreshold = Number.isFinite(overrideWarning) && overrideWarning > 0
       ? Math.floor(overrideWarning)
       : DEFAULT_NEWICK_VISIBLE_LINK_WARNING_THRESHOLD;
 
     return {
-      hardLimit,
-      warningThreshold: Math.min(warningThreshold, hardLimit),
+      recommendedLimit,
+      emergencyLimit,
+      warningThreshold: Math.min(warningThreshold, recommendedLimit),
     };
   }
 
@@ -952,21 +1058,28 @@ export class WorkerComputeService {
     threshold: number,
     matchedEdgeCount: number,
     guardrails: PatristicVisibleEdgeGuardrails,
-    hardLimitHit: boolean,
+    emergencyLimitHit: boolean,
   ): PatristicGuardrailResult | undefined {
-    const warningHit = hardLimitHit || matchedEdgeCount >= guardrails.warningThreshold;
+    const recommendedLimitExceeded = matchedEdgeCount > guardrails.recommendedLimit;
+    const warningHit = emergencyLimitHit || recommendedLimitExceeded || matchedEdgeCount >= guardrails.warningThreshold;
     if (!warningHit) return undefined;
 
-    const message = hardLimitHit
-      ? `Newick threshold ${threshold} exceeded the ${this.formatCount(guardrails.hardLimit)} visible-link browser guardrail. MicrobeTrace did not add the additional Newick links for this threshold; lower the threshold, filter the network, or subset the tree before rendering.`
-      : `Newick threshold ${threshold} produced ${this.formatCount(matchedEdgeCount)} visible links, which may render slowly in the browser. Consider filtering, subsetting, or using a stricter threshold.`;
+    const message = emergencyLimitHit
+      ? `Newick threshold ${threshold} exceeded the ${this.formatCount(guardrails.emergencyLimit)} emergency browser limit. MicrobeTrace did not add the additional Newick links for this threshold; lower the threshold or subset the tree before rendering.`
+      : recommendedLimitExceeded
+        ? `Newick threshold ${threshold} produced ${this.formatCount(matchedEdgeCount)} links. Overview and Detailed remain available, but showing all links exceeds the recommended ${this.formatCount(guardrails.recommendedLimit)}-link display limit and may respond more slowly.`
+        : `Newick threshold ${threshold} produced ${this.formatCount(matchedEdgeCount)} links, which may render slowly in the browser.`;
 
     return {
       warningThreshold: guardrails.warningThreshold,
-      hardLimit: guardrails.hardLimit,
+      recommendedLimit: guardrails.recommendedLimit,
+      emergencyLimit: guardrails.emergencyLimit,
+      recommendedLimitExceeded,
+      emergencyLimitHit,
+      hardLimit: guardrails.recommendedLimit,
       matchedEdgeCount,
       warningHit,
-      hardLimitHit,
+      hardLimitHit: emergencyLimitHit,
       threshold,
       message,
     };
@@ -985,7 +1098,9 @@ export class WorkerComputeService {
   }
 
   private recordPatristicGuardrailWarning(session: any, guardrail?: PatristicGuardrailResult): void {
-    if (!session || !guardrail?.message) {
+    // Recommended-limit guidance is rendered locally by the 2D Link detail
+    // control. Reserve the global warning banner for a generation failure.
+    if (!session || !guardrail?.message || !guardrail.emergencyLimitHit) {
       this.clearPatristicGuardrailWarnings(session);
       return;
     }
@@ -994,18 +1109,22 @@ export class WorkerComputeService {
       session.warnings = [];
     }
 
-    const id = `newick-visible-link-guardrail-${guardrail.threshold}-${guardrail.hardLimit}`;
+    const id = `newick-visible-link-guardrail-${guardrail.threshold}-${guardrail.emergencyLimit}`;
     const existingIndex = session.warnings.findIndex((warning: any) => warning?.id === id);
     const warning = {
       id,
       type: 'newick-visible-link-guardrail',
-      severity: guardrail.hardLimitHit ? 'error' : 'warning',
+      severity: guardrail.emergencyLimitHit ? 'error' : 'warning',
       message: guardrail.message,
       threshold: guardrail.threshold,
       matchedEdgeCount: guardrail.matchedEdgeCount,
       warningThreshold: guardrail.warningThreshold,
       hardLimit: guardrail.hardLimit,
       hardLimitHit: guardrail.hardLimitHit,
+      recommendedLimit: guardrail.recommendedLimit,
+      recommendedLimitExceeded: guardrail.recommendedLimitExceeded,
+      emergencyLimit: guardrail.emergencyLimit,
+      emergencyLimitHit: guardrail.emergencyLimitHit,
       fallbackApplied: guardrail.fallbackApplied,
       fallbackLinkCount: guardrail.fallbackLinkCount,
       fallbackType: guardrail.fallbackType,
@@ -1210,6 +1329,32 @@ export class WorkerComputeService {
     return subject.asObservable();
   }
 
+  private buildPatristicMstEdges(): Observable<PatristicEdgeBatchResponse> {
+    const subject = new Subject<PatristicEdgeBatchResponse>();
+    const worker = this.computer.getPatristicWorker();
+    const jobId = ++this.patristicJobId;
+
+    const handler = (event: MessageEvent<PatristicWorkerResponse>) => {
+      const msg = event.data;
+      if (msg.jobId !== jobId) return;
+
+      if (msg.type === 'EDGE_BATCH') {
+        subject.next(msg);
+        if (msg.done) {
+          worker.removeEventListener('message', handler);
+          subject.complete();
+        }
+      } else if (msg.type === 'ERROR') {
+        worker.removeEventListener('message', handler);
+        subject.error(new Error(msg.message));
+      }
+    };
+
+    worker.addEventListener('message', handler);
+    worker.postMessage({ type: 'BUILD_MST_EDGES', jobId } as PatristicWorkerRequest);
+    return subject.asObservable();
+  }
+
   public buildPatristicNearestNeighborEdges(
     epsilon: number,
     batchSize?: number
@@ -1271,8 +1416,8 @@ export class WorkerComputeService {
     const check = options.check ?? true;
     const edgeStart = Date.now();
     const guardrails = this.getPatristicVisibleEdgeGuardrails(session);
-    const usingGuardrailLimit = options.maxEdges === undefined;
-    const effectiveMaxEdges = usingGuardrailLimit ? guardrails.hardLimit + 1 : options.maxEdges;
+    const usingEmergencyLimit = options.maxEdges === undefined;
+    const effectiveMaxEdges = usingEmergencyLimit ? guardrails.emergencyLimit + 1 : options.maxEdges;
 
     return new Promise((resolve, reject) => {
       let newLinks = 0;
@@ -1302,18 +1447,18 @@ export class WorkerComputeService {
         error: (err) => reject(err),
         complete: async () => {
           const matchedEdgeCount = finalTimings?.emittedEdgeCount ?? pendingLinks.length;
-          const hardLimitHit =
-            (usingGuardrailLimit && Boolean(finalTimings?.maxEdgesHit)) ||
-            matchedEdgeCount > guardrails.hardLimit;
+          const emergencyLimitHit =
+            (usingEmergencyLimit && Boolean(finalTimings?.maxEdgesHit)) ||
+            matchedEdgeCount > guardrails.emergencyLimit;
           let guardrail = this.buildPatristicGuardrailResult(
             threshold,
             matchedEdgeCount,
             guardrails,
-            hardLimitHit,
+            emergencyLimitHit,
           );
           let fallback: PatristicMergeResult['fallback'];
 
-          if (!hardLimitHit) {
+          if (!emergencyLimitHit) {
             for (const link of pendingLinks) {
               newLinks += addLink(link, check);
               totalLinks++;
@@ -1333,7 +1478,7 @@ export class WorkerComputeService {
               newLinks = fallback.newLinks;
               totalLinks = fallback.totalLinks;
               this.patristicGuardrailFallbackThresholds.add(
-                this.buildPatristicGuardrailFallbackKey(threshold, distanceOrigin, guardrails.hardLimit)
+                this.buildPatristicGuardrailFallbackKey(threshold, distanceOrigin, guardrails.emergencyLimit)
               );
 
               if (guardrail) {
@@ -1450,7 +1595,7 @@ export class WorkerComputeService {
     this.setPatristicMetadata(options.origin, options.distanceOrigin);
 
     let treeReady: PatristicTreeReadyResponse | undefined;
-    if (newickString !== this.patristicNewickString || this.patristicLeafNames.length === 0) {
+    if (!this.hasCachedPatristicTree(newickString)) {
       treeReady = await this.initPatristicTree(newickString);
       this.recordPatristicPerformance(session, {
         treeReady: this.treeReadyTelemetry(treeReady),
@@ -1547,10 +1692,10 @@ export class WorkerComputeService {
     const fallbackKey = this.buildPatristicGuardrailFallbackKey(
       threshold,
       distanceOrigin,
-      guardrails.hardLimit
+      guardrails.emergencyLimit
     );
 
-    if (newickString !== this.patristicNewickString || this.patristicLeafNames.length === 0) {
+    if (!this.hasCachedPatristicTree(newickString)) {
       const treeReady = await this.initPatristicTree(newickString);
       this.recordPatristicPerformance(session, {
         treeReady: this.treeReadyTelemetry(treeReady),
@@ -1597,15 +1742,25 @@ export class WorkerComputeService {
       : this.getPatristicThresholdAnalysisPairLimit(session);
 
     if (!leafCount || totalPairs <= 0) {
-      return Promise.resolve({ edges: [], totalPairs, skipped: false });
+      return Promise.resolve({ edges: [], totalPairs, skipped: false, method: 'all-pairs' });
     }
 
     if (totalPairs > maxPairs) {
-      return Promise.resolve({
-        edges: [],
-        totalPairs,
-        skipped: true,
-        skipReason: `Newick threshold analysis skipped ${this.formatCount(totalPairs)} pairwise distances above the ${this.formatCount(maxPairs)} analysis limit.`,
+      return new Promise((resolve, reject) => {
+        const edges: PatristicAnalysisEdge[] = [];
+        this.buildPatristicMstEdges().subscribe({
+          next: (batch) => {
+            for (let k = 0; k < batch.sources.length; k++) {
+              edges.push({
+                sourceIndex: batch.sources[k],
+                targetIndex: batch.targets[k],
+                value: batch.distances[k],
+              });
+            }
+          },
+          error: (err) => reject(err),
+          complete: () => resolve({ edges, totalPairs, skipped: false, method: 'mst' }),
+        });
       });
     }
 
@@ -1624,9 +1779,40 @@ export class WorkerComputeService {
           }
         },
         error: (err) => reject(err),
-        complete: () => resolve({ edges, totalPairs, skipped: false }),
+        complete: () => resolve({ edges, totalPairs, skipped: false, method: 'all-pairs' }),
       });
     });
+  }
+
+  public async findMaxRenderablePatristicThresholdIndex(
+    thresholds: number[],
+    session?: any,
+  ): Promise<{ index: number; hardLimit: number }> {
+    const hardLimit = this.getPatristicVisibleEdgeGuardrails(session).recommendedLimit;
+    let low = 0;
+    let high = thresholds.length - 1;
+    let index = -1;
+
+    while (low <= high) {
+      const middle = Math.floor((low + high) / 2);
+      const edgeCount = await new Promise<number>((resolve, reject) => {
+        let count = 0;
+        this.buildPatristicEdges(thresholds[middle], hardLimit + 1).subscribe({
+          next: (batch) => { count += batch.sources.length; },
+          error: reject,
+          complete: () => resolve(count),
+        });
+      });
+
+      if (edgeCount <= hardLimit) {
+        index = middle;
+        low = middle + 1;
+      } else {
+        high = middle - 1;
+      }
+    }
+
+    return { index, hardLimit };
   }
 
   /**

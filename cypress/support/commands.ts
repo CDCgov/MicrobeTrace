@@ -5,7 +5,7 @@ import { byTestId, testIds } from './selectors';
 
 type FileLoadOptions = {
   name: string;
-  datatype: 'link' | 'node' | 'matrix' | 'fasta' | 'newick' | 'network' | 'MT/other';
+  datatype: 'link' | 'node' | 'matrix' | 'fasta' | 'maple' | 'newick' | 'network' | 'MT/other';
   field1?: string;
   field2?: string;
   field3?: string;
@@ -17,6 +17,27 @@ function closeVisibleSelectOverlays(): void {
   cy.get('body').then(($body) => {
     if (!$body.find(visibleSelectOverlay).length) return;
     cy.get('body').type('{esc}', { force: true });
+  });
+}
+
+function expandVisibleGlobalStylingAccordions(): void {
+  cy.get('body').then(($body) => {
+    const collapsedHeaders = $body.find(
+      '.p-dialog:visible #style-config p-accordion-header[aria-expanded="false"]'
+    );
+
+    if (!collapsedHeaders.length) return;
+    cy.wrap(collapsedHeaders).each(($header) => {
+      const contentId = $header.attr('aria-controls');
+      cy.wrap($header)
+        .click({ force: true })
+        .should('have.attr', 'aria-expanded', 'true');
+      if (contentId) {
+        cy.get(`#${contentId} p-motion`)
+          .should('not.have.class', 'p-collapsible-enter-active')
+          .and('not.have.class', 'p-collapsible-enter-to');
+      }
+    });
   });
 }
 
@@ -60,7 +81,7 @@ export const getMimeTypeFromFilename = (name: string): string => {
   if (ext === 'cx' || ext === 'cx2') return 'application/json';
   if (ext === 'dot' || ext === 'gv') return 'text/vnd.graphviz';
   if (ext === 'gml') return 'text/plain';
-  if (ext === 'fasta' || ext === 'fas' || ext === 'fa' || ext === 'nwk' || ext === 'newick') {
+  if (ext === 'fasta' || ext === 'fas' || ext === 'fa' || ext === 'maple' || ext === 'nwk' || ext === 'newick') {
     return 'text/plain';
   }
   if (ext === 'xlsx') return 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
@@ -188,8 +209,11 @@ Cypress.Commands.add('openGlobalSettings', () => {
     .should('be.visible')
     .closest('.p-dialog')
     .within(() => {
-      cy.contains('.nav-link', 'Timeline', { timeout: 15000 }).should('be.visible');
+      cy.contains('.nav-link', 'Timeline', { timeout: 15000 })
+        .scrollIntoView()
+        .should('be.visible');
     });
+  expandVisibleGlobalStylingAccordions();
 });
 
 Cypress.Commands.add('closeGlobalSettings', () => {
@@ -205,14 +229,17 @@ Cypress.Commands.add('closeGlobalSettings', () => {
   });
 });
 
-Cypress.Commands.add('enableTimelineMode', (variableLabel = 'Date of symptom onset') => {
+Cypress.Commands.add('enableTimelineMode', (variableLabel = 'Date of symptom onset Date') => {
+  closeVisibleSelectOverlays();
   cy.openGlobalSettings();
 
   cy.contains('.nav-link:visible', 'Timeline').click({ force: true });
   cy.get('#timeline-config').should('exist');
 
-  closeVisibleSelectOverlays();
-  cy.get('#node-timeline-variable').click({ force: true });
+  cy.contains('.p-dialog-title:visible', 'Global Settings', { timeout: 15000 })
+    .closest('.p-dialog')
+    .should('be.visible');
+  cy.get('.p-dialog:visible #node-timeline-variable').click({ force: true });
   cy.get(visibleSelectOverlay, { timeout: 15000 })
     .last()
     .then(($overlay) => {

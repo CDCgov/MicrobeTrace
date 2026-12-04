@@ -56,12 +56,62 @@ export interface ThresholdSweepSummary {
   clusterCounts: number[];
   singletonCounts: number[];
   largestClusterSizes: number[];
+  linkCounts: number[];
   componentMetrics: ComponentStructureMetrics[];
   componentStructureScores: number[];
   componentStructureScoreBreakdowns: ComponentStructureScoreBreakdown[];
   maximumClusterCount: number;
   recommendedIndex: number;
   scoreWeights: ComponentStructureScoreWeights;
+  nodeCount: number;
+  availablePairCount: number;
+  possiblePairCount: number;
+  completePairwiseCoverage: boolean;
+  subsetActive: boolean;
+  subsetLabel: string;
+}
+
+export interface ThresholdSweepScope {
+  subsetActive?: boolean;
+  subsetLabel?: string;
+}
+
+export function findRecommendedThresholdIndex(
+  componentMetrics: ComponentStructureMetrics[],
+  componentStructureScores: number[],
+  maximumIndex = componentMetrics.length - 1,
+): number {
+  let recommendedIndex = -1;
+
+  componentMetrics.forEach((metrics, index) => {
+    if (index > maximumIndex || metrics.clusterCount === 0) return;
+
+    if (recommendedIndex === -1) {
+      recommendedIndex = index;
+      return;
+    }
+
+    const scoreDifference = componentStructureScores[index] - componentStructureScores[recommendedIndex];
+    if (scoreDifference > 1e-9) {
+      recommendedIndex = index;
+      return;
+    }
+
+    if (Math.abs(scoreDifference) <= 1e-9) {
+      const recommendedMetrics = componentMetrics[recommendedIndex];
+      if (
+        metrics.clusteredFraction > recommendedMetrics.clusteredFraction
+        || (
+          metrics.clusteredFraction === recommendedMetrics.clusteredFraction
+          && metrics.largestClusterFraction < recommendedMetrics.largestClusterFraction
+        )
+      ) {
+        recommendedIndex = index;
+      }
+    }
+  });
+
+  return recommendedIndex;
 }
 
 export interface VisibleClusterSummary {
@@ -320,12 +370,14 @@ export function buildThresholdSweepSummary(
   baseEdges: ThresholdAnalysisBaseEdge[] = [],
   excludedLinkIndexes: Set<number> = new Set(),
   scoreWeights: ComponentStructureScoreWeights = DEFAULT_COMPONENT_STRUCTURE_SCORE_WEIGHTS,
+  scope: ThresholdSweepScope = {},
 ): ThresholdSweepSummary {
   const thresholds: number[] = [];
   const componentCounts: number[] = [];
   const clusterCounts: number[] = [];
   const singletonCounts: number[] = [];
   const largestClusterSizes: number[] = [];
+  const linkCounts: number[] = [];
   const componentMetrics: ComponentStructureMetrics[] = [];
 
   const uf = new UnionFind(cache.nodeIds.length);
@@ -350,6 +402,7 @@ export function buildThresholdSweepSummary(
     mergeComponents(edge.sourceIndex, edge.targetIndex);
   });
 
+  let linkCount = baseEdges.length;
   let edgeIndex = 0;
   while (edgeIndex < cache.sortedEdges.length) {
     const threshold = cache.sortedEdges[edgeIndex].value;
@@ -365,6 +418,7 @@ export function buildThresholdSweepSummary(
         continue;
       }
 
+      linkCount++;
       mergeComponents(edge.sourceIndex, edge.targetIndex);
     }
 
@@ -375,7 +429,18 @@ export function buildThresholdSweepSummary(
     clusterCounts.push(metrics.clusterCount);
     singletonCounts.push(metrics.singletonCount);
     largestClusterSizes.push(metrics.largestClusterSize);
+    linkCounts.push(linkCount);
   }
+
+  const availablePairs = new Set<string>();
+  cache.sortedEdges.forEach((edge) => {
+    const lower = Math.min(edge.sourceIndex, edge.targetIndex);
+    const upper = Math.max(edge.sourceIndex, edge.targetIndex);
+    availablePairs.add(`${lower}|${upper}`);
+  });
+  const possiblePairCount = cache.nodeIds.length > 1
+    ? cache.nodeIds.length * (cache.nodeIds.length - 1) / 2
+    : 0;
 
   const maximumClusterCount = componentMetrics.reduce(
     (maximum, metrics) => Math.max(maximum, metrics.clusterCount),
@@ -386,37 +451,7 @@ export function buildThresholdSweepSummary(
   ));
   const componentStructureScores = scoreResults.map((result) => result.score);
   const componentStructureScoreBreakdowns = scoreResults.map((result) => result.breakdown);
-  let recommendedIndex = -1;
-
-  componentMetrics.forEach((metrics, index) => {
-    if (metrics.clusterCount === 0) {
-      return;
-    }
-
-    if (recommendedIndex === -1) {
-      recommendedIndex = index;
-      return;
-    }
-
-    const scoreDifference = componentStructureScores[index] - componentStructureScores[recommendedIndex];
-    if (scoreDifference > 1e-9) {
-      recommendedIndex = index;
-      return;
-    }
-
-    if (Math.abs(scoreDifference) <= 1e-9) {
-      const recommendedMetrics = componentMetrics[recommendedIndex];
-      if (
-        metrics.clusteredFraction > recommendedMetrics.clusteredFraction
-        || (
-          metrics.clusteredFraction === recommendedMetrics.clusteredFraction
-          && metrics.largestClusterFraction < recommendedMetrics.largestClusterFraction
-        )
-      ) {
-        recommendedIndex = index;
-      }
-    }
-  });
+  const recommendedIndex = findRecommendedThresholdIndex(componentMetrics, componentStructureScores);
 
   return {
     metric: cache.metric,
@@ -426,12 +461,19 @@ export function buildThresholdSweepSummary(
     clusterCounts,
     singletonCounts,
     largestClusterSizes,
+    linkCounts,
     componentMetrics,
     componentStructureScores,
     componentStructureScoreBreakdowns,
     maximumClusterCount,
     recommendedIndex,
     scoreWeights: { ...scoreWeights },
+    nodeCount: cache.nodeIds.length,
+    availablePairCount: availablePairs.size,
+    possiblePairCount,
+    completePairwiseCoverage: availablePairs.size === possiblePairCount,
+    subsetActive: scope.subsetActive === true,
+    subsetLabel: scope.subsetLabel || '',
   };
 }
 

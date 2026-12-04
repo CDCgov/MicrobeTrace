@@ -130,6 +130,7 @@ describe('EmbedHandoffService', () => {
             launch: {
                 datasetName: ' Preferred dataset ',
                 defaultView: 'Table',
+                networkDistanceSource: 'SEQUENCES',
                 distanceMetric: 'TN93',
                 linkThreshold: '0.02',
                 ambiguityStrategy: 'resolve',
@@ -146,13 +147,42 @@ describe('EmbedHandoffService', () => {
                     backgroundColor: '#abcdef',
                     tn93DistanceDisplayFormat: 'PERCENTAGE',
                 },
+                mapSettings: {
+                    location: {
+                        type: 'coordinates',
+                        latitudeField: ' Latitude ',
+                        longitudeField: 'Longitude',
+                    },
+                    background: {
+                        type: 'offline',
+                        countries: 'labels-and-borders',
+                        states: 'borders-only',
+                        counties: 'hidden',
+                    },
+                    network: {
+                        showNodes: true,
+                        showLinks: false,
+                    },
+                    nodes: {
+                        collapse: false,
+                        autoExpandSelected: true,
+                        transparency: '0.25',
+                        jitter: '-1',
+                        tooltipField: ' group ',
+                        size: '32',
+                    },
+                    links: {
+                        transparency: '0.5',
+                        tooltipField: 'distance',
+                    },
+                },
             },
             files: [
                 {
                     name: 'nodes.csv',
                     kind: 'node',
                     mimeType: 'text/csv',
-                    contents: 'id,seq,group\nA,ACTG,alpha\n',
+                    contents: 'id,seq,group,Latitude,Longitude\nA,ACTG,alpha,33.75,-84.39\n',
                 },
                 {
                     name: 'links.csv',
@@ -174,6 +204,7 @@ describe('EmbedHandoffService', () => {
         expect(result.handoff.launch).toEqual({
             datasetName: 'Preferred dataset',
             defaultView: 'Table',
+            networkDistanceSource: 'sequences',
             distanceMetric: 'tn93',
             linkThreshold: 0.02,
             ambiguityStrategy: 'RESOLVE',
@@ -189,6 +220,35 @@ describe('EmbedHandoffService', () => {
                 clusterMinimumSize: 3,
                 backgroundColor: '#abcdef',
                 tn93DistanceDisplayFormat: 'percentage',
+            },
+            mapSettings: {
+                location: {
+                    type: 'coordinates',
+                    latitudeField: 'Latitude',
+                    longitudeField: 'Longitude',
+                },
+                background: {
+                    type: 'offline',
+                    countries: 'labels-and-borders',
+                    states: 'borders-only',
+                    counties: 'hidden',
+                },
+                network: {
+                    showNodes: true,
+                    showLinks: false,
+                },
+                nodes: {
+                    collapse: false,
+                    autoExpandSelected: true,
+                    transparency: 0.25,
+                    jitter: -1,
+                    tooltipField: 'group',
+                    size: 32,
+                },
+                links: {
+                    transparency: 0.5,
+                    tooltipField: 'distance',
+                },
             },
         });
         expect(result.handoff.metadata?.datasetName).toBe('Legacy dataset name');
@@ -221,6 +281,113 @@ describe('EmbedHandoffService', () => {
         expect(result.message).toContain('defaultView');
     });
 
+    it('rejects an unsupported network distance source', async () => {
+        seedValidHandoff({
+            launch: {
+                networkDistanceSource: 'combined',
+            },
+        });
+
+        const result = await service.consumePendingHandoffFromUrl();
+
+        expect(result.status).toBe('error');
+        if (result.status !== 'error') {
+            fail('Expected an error result.');
+            return;
+        }
+
+        expect(result.message).toContain('networkDistanceSource');
+    });
+
+    it('rejects unknown and invalid map launch settings', async () => {
+        seedValidHandoff({
+            launch: {
+                mapSettings: {
+                    nodes: {
+                        nodeSize: 24,
+                    },
+                },
+            },
+        });
+
+        const result = await service.consumePendingHandoffFromUrl();
+
+        expect(result.status).toBe('error');
+        if (result.status === 'error') {
+            expect(result.message).toContain('mapSettings.nodes.nodeSize');
+        }
+    });
+
+    it('rejects map launch settings that reference missing imported fields', async () => {
+        seedValidHandoff({
+            launch: {
+                mapSettings: {
+                    location: {
+                        type: 'coordinates',
+                        latitudeField: 'missing_latitude',
+                        longitudeField: 'missing_longitude',
+                    },
+                },
+            },
+        });
+
+        const result = await service.consumePendingHandoffFromUrl();
+
+        expect(result.status).toBe('error');
+        if (result.status === 'error') {
+            expect(result.message).toContain('missing_latitude');
+        }
+    });
+
+    [
+        { type: 'none' },
+        { type: 'coordinates', latitudeField: 'latitude', longitudeField: 'longitude' },
+        { type: 'census-tract', field: 'tract' },
+        { type: 'postal-code', field: 'postal' },
+        { type: 'county', countyField: 'county', stateField: 'state' },
+        { type: 'state', field: 'state' },
+        { type: 'country', field: 'country' },
+    ].forEach(location => {
+        it(`accepts the ${location.type} map location strategy`, async () => {
+            seedValidHandoff({
+                launch: { mapSettings: { location } },
+                files: [{
+                    name: 'nodes.csv',
+                    kind: 'node',
+                    mimeType: 'text/csv',
+                    contents: 'id,latitude,longitude,tract,postal,county,state,country\nA,33.75,-84.39,1,30303,Fulton,GA,US\n',
+                }],
+            });
+
+            const result = await service.consumePendingHandoffFromUrl();
+
+            expect(result.status).toBe('success');
+            if (result.status === 'success') {
+                expect(result.handoff.launch?.mapSettings?.location).toEqual(location as any);
+            }
+        });
+    });
+
+    [
+        { mapSettings: { network: { showNodes: 'yes' } }, message: 'showNodes' },
+        { mapSettings: { nodes: { transparency: 1.1 } }, message: 'transparency' },
+        { mapSettings: { nodes: { jitter: -3 } }, message: 'jitter' },
+        { mapSettings: { nodes: { size: 25 } }, message: 'even integer' },
+        { mapSettings: { background: { type: 'terrain' } }, message: 'background.type' },
+        { mapSettings: { location: { type: 'county', countyField: 'county' } }, message: 'stateField' },
+    ].forEach(({ mapSettings, message }) => {
+        it(`rejects malformed map setting ${message}`, async () => {
+            seedValidHandoff({ launch: { mapSettings } });
+
+            const result = await service.consumePendingHandoffFromUrl();
+
+            expect(result.status).toBe('error');
+            if (result.status === 'error') {
+                expect(result.message).toContain(message);
+            }
+        });
+    });
+
     it('rejects launch field settings that are not present in imported fields', async () => {
         seedValidHandoff({
             launch: {
@@ -239,6 +406,140 @@ describe('EmbedHandoffService', () => {
         }
 
         expect(result.message).toContain('missing_node_field');
+    });
+
+    it('accepts continuous node and link color scales without changing embed v1', async () => {
+        seedValidHandoff({
+            launch: {
+                globalSettings: {
+                    nodeColorBy: 'score',
+                    linkColorBy: 'distance',
+                    nodeColorScale: {
+                        mode: 'continuous',
+                        domain: { min: 0, max: 10 },
+                        stops: [
+                            { value: 0, color: '#440154' },
+                            { value: 4, color: '#21918c' },
+                            { value: 10, color: '#fde725' },
+                        ],
+                        missingColor: '#eae553',
+                    },
+                    linkColorScale: {
+                        mode: 'auto',
+                        missingColor: '#abcdef',
+                    },
+                },
+            },
+            files: [
+                {
+                    name: 'nodes.csv',
+                    kind: 'node',
+                    mimeType: 'text/csv',
+                    contents: 'id,score\nA,1\nB,9\n',
+                },
+                {
+                    name: 'links.csv',
+                    kind: 'link',
+                    mimeType: 'text/csv',
+                    contents: 'source,target,distance\nA,B,1\n',
+                },
+            ],
+        });
+
+        const result = await service.consumePendingHandoffFromUrl();
+
+        expect(result.status).toBe('success');
+        if (result.status !== 'success') {
+            fail('Expected a successful handoff result.');
+            return;
+        }
+        expect(result.handoff.version).toBe(EMBED_HANDOFF_VERSION);
+        expect(result.handoff.launch?.globalSettings?.nodeColorScale).toEqual({
+            mode: 'continuous',
+            domain: { min: 0, max: 10 },
+            stops: [
+                { value: 0, color: '#440154' },
+                { value: 4, color: '#21918c' },
+                { value: 10, color: '#fde725' },
+            ],
+            missingColor: '#eae553',
+        });
+        expect(result.handoff.launch?.globalSettings?.linkColorScale).toEqual({
+            mode: 'auto',
+            missingColor: '#abcdef',
+        });
+    });
+
+    [
+        {
+            label: 'a scale without its field',
+            globalSettings: { nodeColorScale: { mode: 'continuous' } },
+            message: 'requires "nodeColorBy"',
+        },
+        {
+            label: 'an unsupported mode',
+            globalSettings: { nodeColorBy: 'score', nodeColorScale: { mode: 'quantile' } },
+            message: 'unsupported value',
+        },
+        {
+            label: 'a malformed domain',
+            globalSettings: { nodeColorBy: 'score', nodeColorScale: { mode: 'continuous', domain: { min: 5, max: 5 } } },
+            message: 'min less than max',
+        },
+        {
+            label: 'stops without a custom domain',
+            globalSettings: {
+                nodeColorBy: 'score',
+                nodeColorScale: {
+                    mode: 'continuous',
+                    stops: [{ value: 0, color: '#000000' }, { value: 1, color: '#ffffff' }],
+                },
+            },
+            message: 'requires a custom domain',
+        },
+        {
+            label: 'unordered stops',
+            globalSettings: {
+                nodeColorBy: 'score',
+                nodeColorScale: {
+                    mode: 'continuous',
+                    domain: { min: 0, max: 10 },
+                    stops: [{ value: 0, color: '#000000' }, { value: 8, color: '#ffffff' }, { value: 7, color: '#123456' }],
+                },
+            },
+            message: 'increase strictly',
+        },
+        {
+            label: 'invalid stop colors',
+            globalSettings: {
+                nodeColorBy: 'score',
+                nodeColorScale: {
+                    mode: 'continuous',
+                    domain: { min: 0, max: 10 },
+                    stops: [{ value: 0, color: '#000000' }, { value: 10, color: 'white' }],
+                },
+            },
+            message: '6-digit hex color',
+        },
+    ].forEach(({ label, globalSettings, message }) => {
+        it(`rejects ${label}`, async () => {
+            seedValidHandoff({
+                launch: { globalSettings },
+                files: [{
+                    name: 'nodes.csv',
+                    kind: 'node',
+                    mimeType: 'text/csv',
+                    contents: 'id,score\nA,1\n',
+                }],
+            });
+
+            const result = await service.consumePendingHandoffFromUrl();
+
+            expect(result.status).toBe('error');
+            if (result.status === 'error') {
+                expect(result.message).toContain(message);
+            }
+        });
     });
 
     it('rejects forbidden keys in handoff launch options', async () => {
@@ -340,6 +641,59 @@ describe('EmbedHandoffService', () => {
         }
 
         expect(result.files[0].format).toBe('matrix');
+    });
+
+    it('accepts and infers MAPLE sparse alignments', async () => {
+        seedValidHandoff({
+            files: [
+                {
+                    name: 'syrup-result.maple',
+                    kind: 'auto',
+                    contents: '>REF\nAACCGG\n>sample-a\n>sample-b\nT\t2\n',
+                },
+            ],
+        });
+
+        const result = await service.consumePendingHandoffFromUrl();
+
+        expect(result.status).toBe('success');
+        if (result.status !== 'success') {
+            fail('Expected a successful handoff result.');
+            return;
+        }
+
+        expect(result.files[0].format).toBe('maple');
+        expect(result.files[0].extension).toBe('maple');
+        expect(result.files[0].type).toBe('text/x-maple');
+    });
+
+    it('infers Molten TSV distances as a mapped link file', async () => {
+        seedValidHandoff({
+            files: [
+                {
+                    name: 'molten-distances.tsv',
+                    kind: 'auto',
+                    contents: 'sequence_1\tsequence_2\tdistance\nsample-a\tsample-b\t1\n',
+                },
+            ],
+        });
+
+        const result = await service.consumePendingHandoffFromUrl();
+
+        expect(result.status).toBe('success');
+        if (result.status !== 'success') {
+            fail('Expected a successful handoff result.');
+            return;
+        }
+
+        expect(result.files[0]).toEqual(jasmine.objectContaining({
+            format: 'link',
+            extension: 'tsv',
+            type: 'text/tab-separated-values',
+            field1: 'sequence_1',
+            field2: 'sequence_2',
+            field3: 'distance',
+        }));
     });
 
     it('rejects full session payloads', async () => {

@@ -1,6 +1,30 @@
 <div class="m-content">
 
   <div id="file-panel" appDnd (fileDropped)="processFiles($event)" class="container-fluid files-drop-zone" style="padding-top: 60px;">
+    @if (hasEvidenceReview) {
+      <section class="evidence-review-card mx-auto" data-testid="evidence-review-summary" role="region" aria-labelledby="evidence-review-title">
+        <div class="evidence-review-card__icon" aria-hidden="true">
+          <i class="pi pi-info-circle"></i>
+        </div>
+        <div class="evidence-review-card__body">
+          <h2 id="evidence-review-title">Data quality and uncertainty</h2>
+          <p>
+            MicrobeTrace found evidence metadata for {{ evidenceMappedFieldCount }}
+            {{ evidenceMappedFieldCount === 1 ? 'field' : 'fields' }}.
+            {{ evidenceAttentionCount }} field observations are missing, uncertain, or need context.
+          </p>
+          <div class="evidence-review-card__badges" aria-label="Evidence review summary">
+            <span class="evidence-review-badge">{{ evidenceAttentionCount }} need context</span>
+            @if (evidenceIssueCount > 0) {
+              <span class="evidence-review-badge evidence-review-badge--warning">{{ evidenceIssueCount }} validation {{ evidenceIssueCount === 1 ? 'issue' : 'issues' }}</span>
+            }
+          </div>
+        </div>
+        <button type="button" class="btn btn-outline-primary btn-sm" data-testid="evidence-review-open" (click)="openEvidenceReview()">
+          Review details
+        </button>
+      </section>
+    }
     <div id="file-table" [style.display]="isLoadingFiles ? 'none' : 'block'" class="container">
       @for (row of fileTableRows; track row.rowId) {
         <div class="file-table-row" style="position: relative; z-index: 1; margin-bottom: 24px;">
@@ -48,6 +72,19 @@
               </div>
             }
           </div>
+          @if (row.format === 'allele') {
+            <div class="row w-100 mt-2" data-testid="allelic-profile-summary">
+              <div class="col-12">
+                <div class="alert alert-info py-2 mb-0" role="note">
+                  <strong>Allelic MST</strong>
+                  <span class="ml-2">{{ getAllelicProfileSummary(row) }}</span>
+                  <button type="button" class="btn btn-sm btn-outline-primary float-right"
+                    data-testid="configure-allelic-tree" (click)="openAllelicConfiguration(row)">Configure</button>
+                  <div><small>Blank, -, NA, N/A, NULL, and ? are treated as missing. No-overlap pairs are excluded.</small></div>
+                </div>
+              </div>
+            </div>
+          }
         </div>
       }
     </div>
@@ -78,6 +115,137 @@
 
 
   <div class="view-controls">
+    <p-dialog id="allelic-tree-configuration" data-testid="allelic-tree-configuration"
+      [(visible)]="displayAllelicTreeSettings" (onHide)="closeAllelicConfiguration()"
+      header="Configure allelic tree" [modal]="true" [style]="{'width': 'min(760px, 94vw)'}" appendTo="body">
+      <div class="allelic-config-steps" aria-label="Configuration progress">
+        @for (step of [1, 2, 3, 4]; track step) {
+          <button type="button" [class.active]="allelicConfigurationStep === step"
+            [class.complete]="allelicConfigurationStep > step"
+            [disabled]="step > allelicConfigurationStep || !allelicConfigurationCanContinue"
+            (click)="allelicConfigurationStep = step">
+            <span>{{ step }}</span>
+            {{ step === 1 ? 'Data' : step === 2 ? 'Distance' : step === 3 ? 'Profiles' : 'Review' }}
+          </button>
+        }
+      </div>
+
+      @if (allelicConfigurationStep === 1 && allelicConfigurationRow) {
+        <section class="allelic-config-panel" data-testid="allelic-config-data-step">
+          <div class="allelic-config-heading">
+            <div><h3>Choose the profile columns</h3><p>Identify each sample and the loci that define its allelic profile.</p></div>
+            @if (allelicImportPreview; as preview) {
+              <span class="allelic-config-count">{{ preview.sampleCount.toLocaleString() }} samples</span>
+            }
+          </div>
+          <label for="allelic-sample-id-column">Sample ID</label>
+          <select id="allelic-sample-id-column" class="form-control" [ngModel]="allelicSampleIdColumn"
+            (ngModelChange)="onAllelicSampleIdChange($event)">
+            @for (header of allelicConfigurationRow.headers; track header) { <option [value]="header">{{ header }}</option> }
+          </select>
+          <div class="allelic-config-field-heading">
+            <label>Allele loci <span>{{ allelicLocusColumns.length }} selected</span></label>
+            <button type="button" (click)="allelicLocusColumns = allelicAvailableLocusColumns; refreshAllelicImportPreview()">Select all</button>
+          </div>
+          <div class="allelic-locus-grid" role="group" aria-label="Allele locus columns">
+            @for (column of allelicAvailableLocusColumns; track column) {
+              <label><input type="checkbox" [checked]="isAllelicLocusSelected(column)"
+                (change)="onAllelicLocusToggle(column, $any($event.target).checked)"> <span>{{ column }}</span></label>
+            }
+          </div>
+          <label for="allelic-missing-tokens">Missing-value tokens</label>
+          <input id="allelic-missing-tokens" class="form-control" [ngModel]="allelicMissingTokensText"
+            (ngModelChange)="onAllelicMissingTokensChange($event)" placeholder="blank, -, NA, N/A, NULL, ?">
+          @if (allelicImportPreview; as preview) {
+            <div class="allelic-config-preview">
+              <span><strong>{{ preview.locusCount }}</strong> loci</span>
+              <span><strong>{{ (preview.missingCellFraction * 100).toFixed(1) }}%</strong> missing</span>
+              <span><strong>{{ preview.uniqueProfileCount }}</strong> preliminary profiles</span>
+            </div>
+            @if (preview.missingIdCount || preview.duplicateIds.length) {
+              <div class="alert alert-danger py-2 mt-3 mb-0" role="alert">
+                @if (preview.missingIdCount) { <div>{{ preview.missingIdCount }} row(s) have no sample ID.</div> }
+                @if (preview.duplicateIds.length) { <div>Duplicate sample IDs: {{ preview.duplicateIds.join(', ') }}</div> }
+              </div>
+            }
+          }
+        </section>
+      }
+
+      @if (allelicConfigurationStep === 2) {
+        <section class="allelic-config-panel" data-testid="allelic-config-distance-step">
+          <div class="allelic-config-heading"><div><h3>Define genetic distance</h3><p>Only loci called in both profiles are compared.</p></div></div>
+          <label for="allelic-distance-method">Distance</label>
+          <select id="allelic-distance-method" class="form-control" [(ngModel)]="allelicDistanceMethod">
+            <option value="mismatch-count">Mismatch count among comparable loci</option>
+            <option value="normalized-mismatch">Mismatches divided by comparable loci</option>
+          </select>
+          <label for="allelic-minimum-overlap" class="mt-3">Minimum comparable loci</label>
+          <div class="allelic-overlap-control">
+            <input id="allelic-minimum-overlap" type="range" min="0" max="100" step="5"
+              [(ngModel)]="allelicMinimumComparablePercent">
+            <output>{{ allelicMinimumComparablePercent }}%</output>
+          </div>
+          <div class="allelic-science-note"><i class="pi pi-info-circle" aria-hidden="true"></i>
+            Pairs below this overlap are excluded. Zero-overlap pairs are never treated as distance zero.</div>
+        </section>
+      }
+
+      @if (allelicConfigurationStep === 3 && allelicImportPreview; as preview) {
+        <section class="allelic-config-panel" data-testid="allelic-config-profiles-step">
+          <div class="allelic-config-heading"><div><h3>Collapse identical profiles</h3><p>Reduce visual complexity without losing the original sample records.</p></div></div>
+          <div class="allelic-collapse-card">
+            <i class="pi pi-check-circle" aria-hidden="true"></i>
+            <div><strong>Strict identical-profile collapse</strong><p>Every selected allele and the complete missingness pattern must match.</p></div>
+          </div>
+          <div class="allelic-config-preview allelic-config-preview--large">
+            <span><strong>{{ preview.sampleCount.toLocaleString() }}</strong> original samples</span>
+            <span aria-hidden="true">→</span>
+            <span><strong>{{ preview.uniqueProfileCount.toLocaleString() }}</strong> rendered profiles</span>
+          </div>
+          <p class="allelic-config-footnote">Selection and exports retain the ordered member sample IDs for every collapsed profile.</p>
+        </section>
+      }
+
+      @if (allelicConfigurationStep === 4 && allelicImportPreview; as preview) {
+        <section class="allelic-config-panel" data-testid="allelic-config-review-step">
+          <div class="allelic-config-heading"><div><h3>Ready to build Allelic MST</h3><p>Review the reproducible analysis contract before launch.</p></div></div>
+          <dl class="allelic-review-grid">
+            <div><dt>Samples</dt><dd>{{ preview.sampleCount.toLocaleString() }}</dd></div>
+            <div><dt>Unique profiles</dt><dd>{{ preview.uniqueProfileCount.toLocaleString() }}</dd></div>
+            <div><dt>Loci</dt><dd>{{ preview.locusCount.toLocaleString() }}</dd></div>
+            <div><dt>Missing cells</dt><dd>{{ (preview.missingCellFraction * 100).toFixed(1) }}%</dd></div>
+          </dl>
+          <div class="allelic-method-summary">
+            <p><strong>Method:</strong> {{ allelicDistanceMethod === 'mismatch-count' ? 'mismatch count among comparable loci' : 'mismatches divided by comparable loci' }}</p>
+            <p><strong>Minimum overlap:</strong> {{ allelicMinimumComparablePercent }}% of selected loci</p>
+            <p><strong>No-overlap pairs:</strong> excluded</p>
+            <p><strong>Collapse:</strong> exact alleles and identical missingness pattern</p>
+            <p data-testid="allelic-workload-estimate"><strong>Estimated comparisons:</strong>
+              {{ allelicEstimatedPairCount.toLocaleString() }} profile pairs</p>
+          </div>
+          <div class="allelic-science-note" role="status"><i class="pi pi-clock" aria-hidden="true"></i>
+            {{ allelicWorkloadSummary }}</div>
+          <div class="allelic-science-note allelic-science-note--warning"><i class="pi pi-exclamation-triangle" aria-hidden="true"></i>
+            An allelic edge does not by itself imply direct transmission, ancestry, or outbreak membership.</div>
+        </section>
+      }
+
+      <div class="allelic-config-actions">
+        <button type="button" class="btn btn-light" (click)="closeAllelicConfiguration()">Cancel</button>
+        <span></span>
+        <button type="button" class="btn btn-outline-primary" [disabled]="allelicConfigurationStep === 1"
+          (click)="previousAllelicConfigurationStep()">Back</button>
+        @if (allelicConfigurationStep < 4) {
+          <button type="button" class="btn btn-primary" [disabled]="!allelicConfigurationCanContinue"
+            (click)="nextAllelicConfigurationStep()">Continue</button>
+        } @else {
+          <button type="button" class="btn btn-primary" data-testid="save-allelic-tree-configuration"
+            [disabled]="!allelicConfigurationCanContinue" (click)="saveAllelicConfiguration()">Use configuration</button>
+        }
+      </div>
+    </p-dialog>
+
     <p-dialog id="file-settings-pane" data-testid="files-settings-dialog" [(visible)]="displayFileSettings" header="File Settings">
       <div class="form-group row" [class.distance-control-disabled]="!hasConfiguredDistanceDataAvailable">
         <div class="col-6">
@@ -128,12 +296,24 @@
       @if ((SelectedAmbiguityResolutionStrategyVariable=='HIVTRACE-G' || SelectedAmbiguityResolutionStrategyVariable=='RESOLVE') && SelectedDefaultDistanceMetricVariable=='tn93') {
         <div id="ambiguity-threshold-row" class="form-group row" [class.distance-control-disabled]="!hasConfiguredDistanceDataAvailable">
           <div class="col-6">
-            <label style="padding-left: 10px;" for="ambiguity-threshold" class="mr-2" title="What's the maximum proportion of ambiguities that should be resolved? (Ambiguities will be averaged rather than resolved in sequences with > this threshold.) Please note that this can be changed later.">
+            <label style="padding-left: 10px;" for="ambiguity-threshold" class="mr-2" [title]="SelectedAmbiguityResolutionStrategyVariable === 'HIVTRACE-G' ? 'Maximum per-sequence ambiguity fraction. Resolve is used when both sequences are at or below this threshold; otherwise Average is used.' : 'Maximum pairwise fraction of resolvable ambiguous sites. Resolve is used at or below this threshold; comparisons above it use Average.'">
               {{"Ambiguity Threshold" | localize}}
             </label>
           </div>
           <div class="col-6">
             <input type="number" id="ambiguity-threshold" class="form-control form-control-sm" min="0" value="0.015" step="0.001" [disabled]="!hasConfiguredDistanceDataAvailable" [(ngModel)]="SelectedAmbiguityThresholdVariable" (ngModelChange)="onAmbiguityThresholdChanged()">
+          </div>
+        </div>
+      }
+      @if (SelectedDefaultDistanceMetricVariable=='tn93') {
+        <div id="tn93-minimum-overlap-row" class="form-group row" [class.distance-control-disabled]="!hasConfiguredDistanceDataAvailable">
+          <div class="col-6">
+            <label style="padding-left: 10px;" for="tn93-minimum-overlap" class="mr-2" title="Minimum number of pairwise sites where neither sequence has a gap. Comparisons below this overlap are excluded.">
+              {{"Minimum Overlap" | localize}}
+            </label>
+          </div>
+          <div class="col-6">
+            <input type="number" id="tn93-minimum-overlap" class="form-control form-control-sm" min="0" step="1" [disabled]="!hasConfiguredDistanceDataAvailable" [(ngModel)]="SelectedTn93MinimumOverlapVariable" (ngModelChange)="onTn93MinimumOverlapChanged()">
           </div>
         </div>
       }
@@ -144,7 +324,7 @@
           </label>
         </div>
         <div class="col-6">
-          <input type="number" id="default-distance-threshold" class="form-control form-control-sm" min="0" value="0.015" step="0.001" [disabled]="!hasConfiguredDistanceDataAvailable" [(ngModel)]="SelectedDefaultDistanceThresholdVariable" (ngModelChange)="onLinkThresholdChange($event)">
+          <input type="number" id="default-distance-threshold" class="form-control form-control-sm" min="0" value="0.015" [attr.step]="getDefaultDistanceThresholdInputStep()" [disabled]="!hasConfiguredDistanceDataAvailable" [(ngModel)]="SelectedDefaultDistanceThresholdVariable" (ngModelChange)="onLinkThresholdChange($event)">
         </div>
       </div>
       <div class="form-group row">
@@ -158,6 +338,72 @@
             }
           </select>
         </div>
+      </div>
+    </p-dialog>
+
+    <p-dialog
+      id="evidence-review-dialog"
+      data-testid="evidence-review-dialog"
+      [(visible)]="displayEvidenceReview"
+      header="Data quality and uncertainty"
+      [modal]="true"
+      [style]="{width: 'min(760px, 92vw)'}"
+      appendTo="body">
+      <p class="evidence-review-intro">
+        Missing information remains distinct from a confirmed negative finding. Source values are preserved;
+        this review shows the normalized meaning MicrobeTrace uses for display and export.
+      </p>
+
+      @for (scope of evidenceReviewScopes; track scope.key) {
+        <section class="evidence-review-scope" [attr.data-testid]="'evidence-review-' + scope.key">
+          <div class="evidence-review-scope__heading">
+            <div>
+              <h3>{{ scope.label }}</h3>
+              <p>{{ scope.state.summary.recordCount }} records · {{ scope.state.summary.mappedFieldCount }} mapped fields</p>
+            </div>
+            @if (scope.state.summary.issueCount > 0) {
+              <span class="evidence-review-issue-count" role="status">
+                {{ scope.state.summary.issueCount }} validation {{ scope.state.summary.issueCount === 1 ? 'issue' : 'issues' }}
+              </span>
+            }
+          </div>
+
+          <div class="evidence-review-counts">
+            @for (row of getEvidenceStateRows(scope.state); track row.state) {
+              <div class="evidence-review-count" [attr.data-state]="row.state">
+                <span>{{ row.label }}</span>
+                <strong>{{ row.count }}</strong>
+              </div>
+            }
+            @if (scope.state.summary.uncertainCount > 0) {
+              <div class="evidence-review-count" data-state="uncertain">
+                <span>Uncertain or quality-tagged</span>
+                <strong>{{ scope.state.summary.uncertainCount }}</strong>
+              </div>
+            }
+          </div>
+
+          <div class="evidence-review-fields">
+            <strong>Mapped fields</strong>
+            <ul>
+              @for (mapping of scope.state.mappings; track mapping.baseField) {
+                <li>
+                  <code>{{ mapping.baseField }}</code>
+                  @if (mapping.statusField) { <span>status</span> }
+                  @if (mapping.lowerField || mapping.upperField) { <span>range</span> }
+                  @if (mapping.precisionField) { <span>precision</span> }
+                  @if (mapping.probabilityField) { <span>probability</span> }
+                  @if (mapping.qualityField) { <span>quality</span> }
+                </li>
+              }
+            </ul>
+          </div>
+        </section>
+      }
+
+      <div class="evidence-review-note" role="note">
+        Canonical value-state columns are available in Table. Blank values default to <strong>Unknown</strong>;
+        only an explicit status can produce <strong>Confirmed negative</strong>.
       </div>
     </p-dialog>
 
@@ -337,23 +583,25 @@
         <span>
           <button id="launch" class="btn btn-success files-launch-action" (click)="launchClick({ resetSettings: true })" title="Please select a Network CSV or FASTA File" [disabled]="!hasLaunchableFiles">Launch</button>
         </span>
-        <span class="files-smart-launch-wrap">
-          <span class="files-smart-launch-callout">
-            <span class="files-smart-launch-new">New!</span>
-            <span class="files-smart-launch-info">
-              <button type="button" class="files-smart-launch-info__trigger" data-testid="files-smart-launch-info" aria-label="About the Smart Launch composite threshold" aria-describedby="smart-launch-tooltip">
-                <i class="pi pi-info-circle" aria-hidden="true"></i>
-              </button>
-              <span id="smart-launch-tooltip" class="files-smart-launch-info__tooltip" data-testid="files-smart-launch-tooltip" role="tooltip">
-                Smart Launch evaluates the available genetic-distance thresholds and chooses the highest Component Structure Score. The composite rewards useful fragmentation, low dominance by one cluster, balanced cluster sizes, broad participation, and equality across clusters. Review the result with epidemiologic context.
+        @if (smartLaunchEnabled) {
+          <span class="files-smart-launch-wrap">
+            <span class="files-smart-launch-callout">
+              <span class="files-smart-launch-new">New!</span>
+              <span class="files-smart-launch-info">
+                <button type="button" class="files-smart-launch-info__trigger" data-testid="files-smart-launch-info" aria-label="About the Smart Launch composite threshold" aria-describedby="smart-launch-tooltip">
+                  <i class="pi pi-info-circle" aria-hidden="true"></i>
+                </button>
+                <span id="smart-launch-tooltip" class="files-smart-launch-info__tooltip" data-testid="files-smart-launch-tooltip" role="tooltip">
+                  Smart Launch explicitly applies the highest Component Structure Score that fits the browser's link limit for Newick trees. It uses genetic-distance evidence only and does not establish an optimal or epidemiologically valid cutoff. To preview current-versus-suggested changes before applying, use regular Launch and open Genetic Threshold Exploration in Filtering.
+                </span>
               </span>
             </span>
+            <button id="smart-launch" data-testid="files-smart-launch-button" class="btn files-launch-action files-smart-launch" (click)="launchClick({ resetSettings: true, smartThreshold: true })" title="Explicitly launch using the structurally suggested threshold" [disabled]="!hasLaunchableFiles">
+              <span class="files-smart-launch__sparkle" aria-hidden="true">&#10022;</span>
+              Smart Launch
+            </button>
           </span>
-          <button id="smart-launch" data-testid="files-smart-launch-button" class="btn files-launch-action files-smart-launch" (click)="launchClick({ resetSettings: true, smartThreshold: true })" title="Launch using the threshold with the highest Component Structure Score" [disabled]="!hasLaunchableFiles">
-            <span class="files-smart-launch__sparkle" aria-hidden="true">&#10022;</span>
-            Smart Launch
-          </button>
-        </span>
+        }
       } @else {
         <span>
           <button id="launch" data-testid="files-update-button" class="btn btn-success files-launch-action" (click)="launchClick()" title="Update data without resetting settings" [disabled]="!hasLaunchableFiles">Update</button>

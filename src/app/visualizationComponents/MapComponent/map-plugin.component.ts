@@ -10,6 +10,7 @@ import * as L from 'leaflet';
 //import moment from 'moment';
 import 'leaflet.markercluster';
 import { maplibreGL } from '@maplibre/maplibre-gl-leaflet';
+import { getVersion, setWorkerUrl } from 'maplibre-gl';
 
 import * as MarkerCluster from 'leaflet.markercluster';
 import { SelectItem } from 'primeng/api';
@@ -26,6 +27,8 @@ import { CommonStoreService } from '@app/contactTraceCommonServices/common-store
 import { ExportService, ExportOptions } from '@app/contactTraceCommonServices/export.service';
 import { getMapNodeShapeDataUri, getMixedNodeShapeDataUri, isCustomNodeShape as isCustomNodeIconShape, resolveNodeShapeForNode, resolveNodeShapeKey } from '@app/contactTraceCommonServices/node-shapes';
 import { createGlobalSettingsDialogRequest, GlobalSettingsDialogRequest } from '@app/helperClasses/globalSettingsDialogRequest';
+import { ConnectionEvidenceExplanation } from '@app/contactTraceCommonServices/connection-evidence.model';
+import { ConnectionEvidenceService } from '@app/contactTraceCommonServices/connection-evidence.service';
 import {
     FloorplanBoundary,
     FloorplanBoundaryPoint,
@@ -148,6 +151,7 @@ export class MapComponent extends BaseComponentDirective implements OnInit, Mico
     private initialSettingsLoaded = false;
     private initialSettingsLoadScheduled = false;
     private applyingSettings = false;
+    selectedConnectionEvidence: ConnectionEvidenceExplanation | null = null;
 
     SelectedNetworkExportScaleVariable: any = 1;
     SelectedNetworkExportQualityVariable: any = 0.92;
@@ -321,6 +325,7 @@ export class MapComponent extends BaseComponentDirective implements OnInit, Mico
     private readonly manualFloorplanYField: string = 'map_floorplan_y';
     private readonly manualMapLatitudeField: string = 'map_manual_latitude';
     private readonly manualMapLongitudeField: string = 'map_manual_longitude';
+    private networkRefreshPending: boolean = false;
     private readonly floorplanBoundaryIdField: string = 'map_floorplan_boundary_id';
     private readonly floorplanBoundaryXField: string = 'map_floorplan_boundary_x';
     private readonly floorplanBoundaryYField: string = 'map_floorplan_boundary_y';
@@ -393,7 +398,8 @@ export class MapComponent extends BaseComponentDirective implements OnInit, Mico
         @Inject(BaseComponentDirective.GoldenLayoutContainerInjectionToken) private container: ComponentContainer, 
         elRef: ElementRef,
         private cdref: ChangeDetectorRef,
-        private exportService: ExportService) {
+        private exportService: ExportService,
+        private connectionEvidenceService: ConnectionEvidenceService) {
 
             super(elRef.nativeElement);
 
@@ -482,11 +488,15 @@ export class MapComponent extends BaseComponentDirective implements OnInit, Mico
             .pipe(takeUntil(this.destroy$))
             .subscribe(newPruned => {
                 console.log('--- Map updated', newPruned, this.viewActive);
-                if (this.viewActive && newPruned) {
-                    this.refreshManualPositionControls();
-                    this.drawNodes(false)
-                    this.drawLinks();
-                    this.store.setNetworkUpdated(false); 
+                if (!newPruned) {
+                    return;
+                }
+
+                if (this.viewActive) {
+                    this.onFilterDataChange();
+                    this.store.setNetworkUpdated(false);
+                } else {
+                    this.networkRefreshPending = true;
                 }
         });
 
@@ -501,6 +511,11 @@ export class MapComponent extends BaseComponentDirective implements OnInit, Mico
         this.container.on('show', () => { 
             this.viewActive = true; 
             this.cdref.detectChanges();
+
+            if (this.networkRefreshPending) {
+                this.networkRefreshPending = false;
+                setTimeout(() => this.onFilterDataChange(), 0);
+            }
         })
 
         // Subscribe to style file applied event
@@ -529,6 +544,7 @@ export class MapComponent extends BaseComponentDirective implements OnInit, Mico
     }
 
     initializeLeafletMap(latitude: number, longitude: number) {
+        setWorkerUrl(new URL(`assets/maplibre/maplibre-gl-worker.js?v=${getVersion()}`, document.baseURI).href);
         this.layers.basemap = maplibreGL({
             style: OPENFREEMAP_STYLE_URL,
             preserveDrawingBuffer: true,
@@ -4380,7 +4396,7 @@ export class MapComponent extends BaseComponentDirective implements OnInit, Mico
         var opacity = 1 - this.commonService.session.style.widgets['map-link-transparency'];
         var links = this.commonService.getVisibleLinks();
         const getLinkColorValue = (link: any) => {
-            const value = link[lcv];
+            const value = this.commonService.getLinkColorValue(link, lcv);
             if (String(lcv).toLowerCase() === 'origin' && Array.isArray(value)) {
                 return value.length > 1 ? 'Duo-Link' : this.commonService.normalizeStyleCategoryValue(value[0]);
             }
@@ -4409,7 +4425,7 @@ export class MapComponent extends BaseComponentDirective implements OnInit, Mico
                     let dashPattern1 = '10, 10';
                     let dashPattern2 = '0, 10, 10, 0';
     
-                    let polyline1 = L.polyline([sourceLatLng, targetLatLng], {
+                    let polyline1: PolyLineWithData = L.polyline([sourceLatLng, targetLatLng], {
                         pane: this.mapNetworkLinkPaneName,
                         color: color1,
                         dashArray: dashPattern1,
@@ -4423,10 +4439,16 @@ export class MapComponent extends BaseComponentDirective implements OnInit, Mico
                         opacity: opacity
                     });
 
+                    polyline1.data = d;
                     polyline2.data = d;
+                    polyline1
+                        .on('mouseover', (e) => this.showLinkTooltip(e))
+                        .on('mouseout', () => this.hideTooltip())
+                        .on('click', (e) => this.openConnectionEvidence(e.target.data));
                     polyline2
                         .on('mouseover', (e) => this.showLinkTooltip(e))
-                        .on('mouseout', (e) => this.hideTooltip())
+                        .on('mouseout', () => this.hideTooltip())
+                        .on('click', (e) => this.openConnectionEvidence(e.target.data));
     
                     features.push(polyline1);
                     features.push(polyline2);
@@ -4444,7 +4466,8 @@ export class MapComponent extends BaseComponentDirective implements OnInit, Mico
 
                     connectorLine
                         .on('mouseover', (e) =>this.showLinkTooltip(e))
-                        .on('mouseout', (e) => this.hideTooltip())
+                        .on('mouseout', () => this.hideTooltip())
+                        .on('click', (e) => this.openConnectionEvidence(e.target.data));
     
                     features.push(connectorLine);
                 }
@@ -4507,6 +4530,25 @@ export class MapComponent extends BaseComponentDirective implements OnInit, Mico
                 .transition().duration(100)
                 .style('opacity', 1);
         }
+    }
+
+    openConnectionEvidence(link: any): void {
+        if (!link) return;
+        this.hideTooltip();
+        this.commonService.refreshConnectionEvidence();
+        this.selectedConnectionEvidence = this.connectionEvidenceService.assessLink(
+            link,
+            this.commonService.session.data.nodes,
+            this.commonService.session.style.widgets,
+            this.connectionEvidenceService.ensureSessionConfig(this.commonService.session)
+        );
+        this.cdref.markForCheck();
+    }
+
+    closeConnectionEvidence(): void {
+        this.selectedConnectionEvidence = null;
+        this.cdref.markForCheck();
+        setTimeout(() => this.exportContainer?.nativeElement?.focus?.(), 0);
     }
 
     hideTooltip() {
