@@ -18,6 +18,13 @@ export function getNetworkLinkExtremities(link: any, showArrows: unknown, showBi
     };
 }
 
+/** Maps a value onto the configured range in the order supplied by the view. */
+export function scaleNetworkValue(value: number, dataMin: number, dataMax: number, rangeStart: number, rangeEnd: number, reverse = false): number {
+    if (dataMax === dataMin) return (rangeStart + rangeEnd) / 2;
+    const fraction = (value - dataMin) / (dataMax - dataMin);
+    return (reverse ? 1 - fraction : fraction) * (rangeEnd - rangeStart) + rangeStart;
+}
+
 export function hasVisibleNetworkLinkDistance(link: any): boolean {
     if (!link?.hasDistance) return false;
     if (!link.distanceOrigin) return true;

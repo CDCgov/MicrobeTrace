@@ -11,7 +11,7 @@ import { threeDCameraPresetPose, type ThreeDCameraPreset } from './three-d-camer
 import { createThreeDLighting } from './three-d-lighting';
 import {
   finiteThreeDPoint, ThreeDGraphData, ThreeDLink, ThreeDNode, ThreeDPoint,
-  ThreeDSettings, ThreeDViewState,
+  ThreeDSettings, ThreeDViewState, threeDNodeId, THREE_D_DEFAULT_LIGHTING_MODE,
 } from './three-d-network.model';
 
 interface CameraControls {
@@ -31,6 +31,7 @@ export class ThreeDNetworkRenderer {
   private graph: ForceGraph3DInstance<ThreeDNode, ThreeDLink>;
   private data: ThreeDGraphData = { nodes: [], links: [] };
   private frozen = false;
+  private timelineActive = false;
   private destroyed = false;
   private fitOnSettle = false;
   private initialPresentationPending = false;
@@ -52,13 +53,12 @@ export class ThreeDNetworkRenderer {
   private linkOverlays: ThreeDLinkOverlays;
   private linkArrows: ThreeDLinkArrows;
   private hovered: string | null = null;
-  private neighborhood: Set<string> | null = null;
   private customLinkSignature = '';
   private linkObjects = new Map<string, Three.Group>();
-  private linkWidthAccessor = (link: ThreeDLink) => link.width ?? this.settings?.linkWidth ?? 1.6;
+  private linkWidthAccessor = (link: ThreeDLink) => link.highlight?.width ?? link.width ?? this.settings?.linkWidth ?? 1.6;
   private initialProjection: ThreeDViewState['camera']['projection'];
   private lighting: ReturnType<typeof createThreeDLighting>;
-  private lightingSignature = '';
+  private lightingMode: ThreeDSettings['lightingMode'] = THREE_D_DEFAULT_LIGHTING_MODE;
   private originalRender?: Three.WebGLRenderer['render'];
   private capturing = false;
 
@@ -94,7 +94,7 @@ export class ThreeDNetworkRenderer {
     const camera = graph.camera() as Three.PerspectiveCamera;
     this.initialProjection = { fov: camera.fov, near: camera.near, far: camera.far, zoom: camera.zoom };
     this.nodeObjects = new ThreeDNodeObjects(three, frameClasses);
-    this.lighting = createThreeDLighting(three, 2);
+    this.lighting = createThreeDLighting(three, this.lightingMode === 'camera');
     this.graph.lights(this.lighting.lights);
     if (graph.scene()?.isScene) this.nodeObjects.enableBatching(graph.scene());
     const graphics = graph.renderer();
@@ -120,7 +120,8 @@ export class ThreeDNetworkRenderer {
       .onNodeHover(node => { this.hovered = node?.id ?? null; if (this.settings?.highlightNeighbors) this.updateHighlight(); })
       .onBackgroundClick(event => onSelect(null, event))
       .warmupTicks(0).cooldownTicks(THREE_D_LAYOUT.iterationLimit).cooldownTime(Infinity)
-      .onEngineStop(() => {
+      // ForceGraph fires this callback before updating the final object transforms.
+      .onEngineStop(() => queueMicrotask(() => {
         if (this.destroyed) return;
         // An empty update can finish while the large-network advisory is open.
         // Keep the first framing pending until actual nodes have been prepared.
@@ -133,7 +134,7 @@ export class ThreeDNetworkRenderer {
         this.initialPresentationPending = false;
         this.setInitialLayoutPreparing(false);
         onStateChange();
-      });
+      }));
     ['link', 'charge'].forEach(name => seedThreeDForce(this.graph.d3Force(name)));
     this.cameraChanged = () => { this.orientation?.update(this.graph.camera()); this.updateLabelScales(); onStateChange(); };
     this.cameraInteractionStarted = () => { this.fitOnSettle = false; this.setCameraRotating(false); };
@@ -158,36 +159,57 @@ export class ThreeDNetworkRenderer {
 
   private label(text: string): HTMLElement | string {
     if (!text) return '';
-    const element = document.createElement('span');
+    const element = document.createElement('div');
     element.textContent = text;
-    element.style.cssText = 'color:#222;background:#fff;border:1px solid #aaa;border-radius:4px;padding:4px;white-space:pre-wrap;';
+    element.style.cssText = 'color:#222;background:#fff;border:1px solid #aaa;border-radius:4px;padding:4px;white-space:pre-wrap;line-height:1.4;overflow-wrap:anywhere;';
     return element;
   }
 
-  setData(data: ThreeDGraphData, settings: ThreeDSettings, background: string): void {
+  setData(data: ThreeDGraphData, settings: ThreeDSettings, background: string, getTimelineNodeIds?: () => string[]): void {
     if (this.initialPresentationPending) this.setInitialLayoutPreparing(data.nodes.length > 0);
     orderThreeDLayout(data);
     this.capturePositions();
+    const timelineWasActive = this.timelineActive;
+    this.timelineActive = getTimelineNodeIds !== undefined;
+    const preserveTimelinePositions = this.timelineActive || timelineWasActive;
+    if (getTimelineNodeIds && (!timelineWasActive || data.nodes.some(node => !this.positions.has(node.id)))) {
+      // Seed nodes without a layout in ID order so seeking and playback reveal them at the same coordinates.
+      const ids = [...new Set(getTimelineNodeIds().filter(Boolean))].sort();
+      ids.forEach((id, index) => {
+        if (!this.positions.has(id)) this.positions.set(id, initialThreeDPosition(index));
+      });
+    }
+    if (preserveTimelinePositions && !this.initialPresentationPending) this.fitOnSettle = false;
     const lengthChanged = this.settings && this.settings.linkLength !== settings.linkLength;
     this.settings = { ...settings };
-    const lightingSignature = `${settings.shapeVersion}:${settings.lightingMode}`;
-    if (lightingSignature !== this.lightingSignature) {
-      this.lightingSignature = lightingSignature;
-      this.lighting = createThreeDLighting(this.three, settings.shapeVersion, settings.lightingMode === 'camera');
+    if (settings.lightingMode !== this.lightingMode) {
+      this.lightingMode = settings.lightingMode;
+      this.lighting = createThreeDLighting(this.three, this.lightingMode === 'camera');
       this.graph.lights(this.lighting.lights);
     }
     this.graph.camera().updateMatrixWorld();
     const topologyChanged = data.nodes.length !== this.data.nodes.length || data.links.length !== this.data.links.length
       || data.nodes.some((node, i) => node.id !== this.data.nodes[i]?.id)
       || data.links.some((link, i) => link.key !== this.data.links[i]?.key);
-    if (topologyChanged) {
-      const preserveRestoredPositions = this.restoringPositions && data.nodes.every(node => this.positions.has(node.id));
-      this.graph.cooldownTicks(this.frozen || preserveRestoredPositions ? 0 : THREE_D_LAYOUT.iterationLimit);
-      data.nodes.forEach((node, index) => {
+    const layoutChanged = topologyChanged || lengthChanged;
+    // Keep saved coordinates until a filter or length change triggers a new layout.
+    if (layoutChanged && !this.restoringPositions && !preserveTimelinePositions) this.frozen = false;
+    const preserveRestoredPositions = topologyChanged && this.restoringPositions && data.nodes.every(node => this.positions.has(node.id));
+    const fixed = this.frozen || this.timelineActive || preserveRestoredPositions;
+    if (data.nodes.length && layoutChanged && !fixed && !preserveTimelinePositions) {
+      this.fitOnSettle = true;
+    }
+    if (layoutChanged || preserveTimelinePositions) {
+      const nodes = topologyChanged ? data.nodes : this.data.nodes;
+      // Restore visibility on Timeline exit without running the forces, then release the temporary pins.
+      this.graph.cooldownTicks(fixed || timelineWasActive ? 0 : THREE_D_LAYOUT.iterationLimit);
+      nodes.forEach((node, index) => {
         if (!finiteThreeDPoint(node)) Object.assign(node, this.positions.get(node.id) ?? initialThreeDPosition(index));
-        if (this.frozen || preserveRestoredPositions) this.fixNode(node, index);
+        if (fixed) this.fixNode(node, index);
         else { delete node.fx; delete node.fy; delete node.fz; }
       });
+    }
+    if (topologyChanged) {
       this.restoringPositions = false;
       this.data = data;
       this.graph.graphData(data);
@@ -226,7 +248,9 @@ export class ThreeDNetworkRenderer {
       .linkDirectionalArrowLength(0)
       .backgroundColor(background);
     this.graph.d3Force('link')?.distance(settings.linkLength);
-    if (lengthChanged && !this.frozen) this.graph.d3ReheatSimulation();
+    if (lengthChanged && !fixed && !preserveTimelinePositions) {
+      this.graph.cooldownTicks(THREE_D_LAYOUT.iterationLimit).d3ReheatSimulation();
+    }
     this.updateHighlight();
   }
 
@@ -247,27 +271,39 @@ export class ThreeDNetworkRenderer {
 
   private updateHighlight(): void {
     if (!this.settings) return;
-    this.neighborhood = this.settings.highlightNeighbors && this.hovered && this.data.nodes.some(node => node.id === this.hovered)
-      ? new Set([this.hovered]) : null;
-    if (this.neighborhood) this.data.links.forEach(link => {
-      const source = typeof link.source === 'string' ? link.source : link.source.id;
-      const target = typeof link.target === 'string' ? link.target : link.target.id;
-      if (source === this.hovered) this.neighborhood.add(target);
-      if (target === this.hovered) this.neighborhood.add(source);
-    });
-    const dimmed = new Set(this.data.nodes.filter(node => this.neighborhood && !this.neighborhood.has(node.id)).map(node => node.id));
-    this.nodeObjects.sync(this.data.nodes, this.settings.nodeSize, this.settings, dimmed, { camera: this.graph.camera(), height: this.graph.height() });
-    const dimmedLinks = new Set(this.neighborhood ? this.data.links.filter(link => {
-      const source = typeof link.source === 'string' ? link.source : link.source.id;
-      const target = typeof link.target === 'string' ? link.target : link.target.id;
-      return source !== this.hovered && target !== this.hovered;
-    }).map(link => link.key) : []);
+    const selected = new Set<string>();
+    const focused = new Set<string>();
+    if (this.settings.highlightNeighbors) {
+      for (const node of this.data.nodes) {
+        if (node.selected) selected.add(node.id);
+        if (node.selected || node.id === this.hovered) focused.add(node.id);
+      }
+    }
+    const neighborhood = new Set(focused);
+    const dimmedLinks = new Set<string>();
+    const selectionColor = parseColor(this.settings.selectionColor);
+    if (selectionColor) selectionColor.opacity = 0.9;
+    const highlightedColor = selectionColor?.formatRgb() ?? this.settings.selectionColor;
+    for (const link of this.data.links) {
+      const source = threeDNodeId(link.source);
+      const target = threeDNodeId(link.target);
+      link.highlight = selected.has(source) || selected.has(target)
+        ? { color: highlightedColor, width: (link.width ?? this.settings.linkWidth) * 1.75 }
+        : undefined;
+      if (focused.has(source) || focused.has(target)) {
+        neighborhood.add(source);
+        neighborhood.add(target);
+      } else if (focused.size) {
+        dimmedLinks.add(link.key);
+      }
+    }
+    const dimmedNodes = new Set(focused.size ? this.data.nodes.filter(node => !neighborhood.has(node.id)).map(node => node.id) : []);
+    this.nodeObjects.sync(this.data.nodes, this.settings.nodeSize, this.settings, dimmedNodes, { camera: this.graph.camera(), height: this.graph.height() });
     this.linkOverlays.sync(this.data.links, dimmedLinks);
     this.linkArrows.sync(this.data.links, dimmedLinks);
     this.graph.linkColor(link => {
-      const source = typeof link.source === 'string' ? link.source : link.source.id;
-      const target = typeof link.target === 'string' ? link.target : link.target.id;
-      if (!this.neighborhood || source === this.hovered || target === this.hovered) return link.color;
+      if (link.highlight) return link.highlight.color;
+      if (!dimmedLinks.has(link.key)) return link.color;
       const color = parseColor(link.color);
       if (!color) return link.color;
       color.opacity *= 0.12;
@@ -281,6 +317,7 @@ export class ThreeDNetworkRenderer {
     this.positions = new Map(Object.entries(state?.positions ?? {}));
     this.data = { nodes: [], links: [] };
     this.graph.graphData(this.data);
+    this.timelineActive = false;
     this.frozen = state?.layoutFrozen === true;
     this.restoringPositions = Boolean(state);
     this.initialPresentationPending = !state;
@@ -341,8 +378,11 @@ export class ThreeDNetworkRenderer {
   }
 
   fit(): void {
+    if (!this.data.nodes.length) return;
     this.setCameraRotating(false);
-    if (this.data.nodes.length) this.graph.zoomToFit(0, 35);
+    this.stopCameraMotion();
+    this.graph.scene().updateMatrixWorld(true);
+    this.graph.zoomToFit(0, Math.min(35, this.graph.height() / 4));
   }
 
   setNavigationMode(mode: ThreeDNavigationMode): void {
@@ -431,17 +471,21 @@ export class ThreeDNetworkRenderer {
 
   setFrozen(frozen: boolean): void {
     this.frozen = frozen;
-    this.graph.cooldownTicks(frozen ? 0 : THREE_D_LAYOUT.iterationLimit);
+    const fixed = frozen || this.timelineActive;
+    this.graph.cooldownTicks(fixed ? 0 : THREE_D_LAYOUT.iterationLimit);
     this.data.nodes.forEach((node, index) => {
-      if (frozen) this.fixNode(node, index);
+      if (fixed) this.fixNode(node, index);
       else { delete node.fx; delete node.fy; delete node.fz; }
     });
-    if (!frozen) this.graph.d3ReheatSimulation();
+    if (!fixed) {
+      this.fitOnSettle = this.data.nodes.length > 0;
+      this.graph.d3ReheatSimulation();
+    }
   }
 
   recalculate(): void {
     this.setCameraRotating(false);
-    this.positions.clear();
+    if (!this.timelineActive) this.positions.clear();
     this.frozen = false;
     this.restoringPositions = false;
     this.data.nodes.forEach((node, index) => {
@@ -462,17 +506,41 @@ export class ThreeDNetworkRenderer {
     else this.graph.pauseAnimation();
   }
 
-  snapshot(): HTMLCanvasElement {
-    this.capturing = true;
-    try { this.graph.renderer().render(this.graph.scene(), this.graph.camera()); }
-    finally { this.capturing = false; }
+  snapshot(scale = 1): HTMLCanvasElement {
+    const renderer = this.graph.renderer();
+    const scene = this.graph.scene();
+    const camera = this.graph.camera();
+    const livePixelRatio = renderer.getPixelRatio();
+    const resizeForExport = scale > livePixelRatio;
     const canvas = document.createElement('canvas');
-    canvas.width = this.canvas.width;
-    canvas.height = this.canvas.height;
     const context = canvas.getContext('2d');
     if (!context) throw new Error('Unable to prepare the 3D image.');
-    context.drawImage(this.canvas, 0, 0);
-    return canvas;
+
+    this.capturing = true;
+    try {
+      // Change the drawing buffer density while keeping the pane and camera fixed.
+      if (resizeForExport) renderer.setPixelRatio(scale);
+      const { drawingBufferWidth, drawingBufferHeight } = renderer.getContext();
+      if (drawingBufferWidth < this.canvas.width || drawingBufferHeight < this.canvas.height) {
+        throw new Error('Unable to render the 3D image at this resolution. Choose a smaller Scale.');
+      }
+      const maxTextureSize = renderer.capabilities.maxTextureSize;
+      this.nodeObjects.withExportLabelTextures(scale, maxTextureSize, () => {
+        this.linkLabels.withExportTextures((this.settings?.linkLabelSize ?? 16) * scale, maxTextureSize, () => {
+          renderer.render(scene, camera);
+          canvas.width = this.canvas.width;
+          canvas.height = this.canvas.height;
+          context.drawImage(this.canvas, 0, 0);
+        });
+      });
+      return canvas;
+    } finally {
+      this.capturing = false;
+      if (resizeForExport) {
+        renderer.setPixelRatio(livePixelRatio);
+        if (this.visible) renderer.render(scene, camera);
+      }
+    }
   }
 
   destroy(): void {

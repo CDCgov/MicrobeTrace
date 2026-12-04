@@ -104,9 +104,9 @@ describe('Reproducible 3D layouts and coordinate files', () => {
   });
 
   it('exports the saved rendering policy and rejects unsupported policies before restoration', () => {
-    const settings = { ...readThreeDSettings({}), shapeVersion: 1 as const, nodeDetail: 'auto' as const, lightingMode: 'camera' as const };
+    const settings = { ...readThreeDSettings({}), nodeDetail: 'auto' as const, lightingMode: 'camera' as const };
     const file = buildThreeDLayoutFile(makeData(), makeState(), { width: 800, height: 600 }, { version: 'test', commit: 'abc' }, 50, settings);
-    expect(file.rendering).toEqual({ shapeVersion: 1, nodeDetail: 'auto', lightingMode: 'camera', sizePolicy: 'mean-projected-area-v1', exportDetail: 'balanced' });
+    expect(file.rendering).toEqual({ shapeVersion: 2, nodeDetail: 'auto', lightingMode: 'camera', sizePolicy: 'mean-projected-area-v1', exportDetail: 'balanced' });
     expect(readThreeDLayoutFile(JSON.parse(JSON.stringify(file)), makeData()).positions).toEqual(file.viewState.positions);
     expect(() => readThreeDLayoutFile({ ...file, rendering: { ...file.rendering, shapeVersion: 99 } }, makeData())).toThrowError(/unsupported 3D shape/);
     expect(() => readThreeDLayoutFile({ ...file, rendering: { ...file.rendering, lightingMode: 'unknown' } }, makeData())).toThrowError(/unsupported 3D shape/);

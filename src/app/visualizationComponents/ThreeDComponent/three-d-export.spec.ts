@@ -30,6 +30,9 @@ describe('3D network image export', () => {
     component.exportScale = 0.5;
     component.openExport();
     expect(component.exportResolution).toBe('400 x 300');
+    component.exportScale = 4;
+    component.updateExportResolution();
+    expect(component.exportResolution).toBe('3200 x 2400');
     expect(component.exportScopeLabel).toBe('Export scope: full visible network');
     common.isNetworkSubsetFilterActive = () => true;
     expect(component.exportScopeLabel).toContain('filtered visible network (State = Texas)');
@@ -48,7 +51,7 @@ describe('3D network image export', () => {
     expect(snapshot).not.toHaveBeenCalled();
     await component.exportImage();
     paint(); await pending;
-    expect(snapshot).toHaveBeenCalledTimes(1);
+    expect(snapshot).toHaveBeenCalledOnceWith(0.5);
     expect(service.getExportOptions()).toEqual({ filename: 'investigation', filetype: 'webp', scale: 0.5, quality: 0.7 });
     expect(service.requestRendererRasterExport).toHaveBeenCalledWith(snapshot.calls.mostRecent().returnValue, 800, 600, [], true, true, false);
   });
@@ -63,16 +66,28 @@ describe('3D network image export', () => {
   });
 
   it('rejects invalid scales and encoding options before beginning a download', async () => {
-    for (const scale of [0, 2.1, NaN]) {
+    for (const scale of [0, 4.1, NaN]) {
       component.exportScale = scale; await component.exportImage();
-      expect(component.exportError).toContain('between 0.1 and 2');
+      expect(component.exportError).toContain('between 0.1 and 4');
     }
-    component.exportScale = 1; component.exportQuality = 2; await component.exportImage();
+    component.exportScale = 1;
+    component.exportFiletype = 'jpeg';
+    component.exportQuality = 2;
+    await component.exportImage();
     expect(component.exportError).toContain('quality');
     component.exportQuality = 0.9; component.exportFiletype = 'svg'; await component.exportImage();
     expect(component.exportError).toContain('PNG, JPEG, or WebP');
     expect(snapshot).not.toHaveBeenCalled();
     expect(service.getExportProgress().active).toBeFalse();
+  });
+
+  it('uses the chosen PNG scale even if the hidden quality value is invalid', async () => {
+    component.exportScale = 4;
+    component.exportQuality = NaN;
+    await component.exportImage();
+    expect(component.exportError).toBe('');
+    expect(snapshot).toHaveBeenCalledOnceWith(4);
+    expect(service.getExportOptions().scale).toBe(4);
   });
 
   it('reopens the dialog with an error and ends progress if image capture fails', async () => {

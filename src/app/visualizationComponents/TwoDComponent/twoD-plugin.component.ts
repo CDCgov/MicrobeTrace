@@ -5,7 +5,7 @@ import { Injector, Component, Output, OnChanges, SimpleChange, EventEmitter, OnI
 import { AppComponentBase } from '@shared/common/app-component-base';
 import { EventManager } from '@angular/platform-browser';
 import { CommonService } from '../../contactTraceCommonServices/common.service';
-import { getNetworkLinkExtremities, hasVisibleNetworkLinkDistance } from '@app/contactTraceCommonServices/network-link-presentation';
+import { getNetworkLinkExtremities, hasVisibleNetworkLinkDistance, scaleNetworkValue } from '@app/contactTraceCommonServices/network-link-presentation';
 import * as d3 from 'd3';
 import { Clipboard } from '@angular/cdk/clipboard';
 import { SelectItem } from 'primeng/api';
@@ -8345,15 +8345,7 @@ private updateArrowStyles(): void {
      * @returns The scaled width.
      */
     linearScale(value: number, dataMin: number, dataMax: number, minWidth: number, maxWidth: number, reciprocal: boolean): number {
-        if (dataMax === dataMin) {
-            // Avoid division by zero; return average width
-            return (minWidth + maxWidth) / 2;
-        }
-        let scaledValue = (value - dataMin) / (dataMax - dataMin);
-        if (reciprocal) {
-            scaledValue = 1 - scaledValue;
-        }
-        return scaledValue * (maxWidth - minWidth) + minWidth;
+        return scaleNetworkValue(value, dataMin, dataMax, minWidth, maxWidth, reciprocal);
     }
 
     /**

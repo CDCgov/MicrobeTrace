@@ -8,10 +8,6 @@
       data-testid="threed-export-button" (click)="openExport()" [disabled]="loading || preparingInitialLayout || !!error">
       <i class="flaticon-download primary" aria-hidden="true"></i>
     </button>
-    <button type="button" class="btn btn-sm btn-clean btn-icon btn-icon-md" title="Fit Network" aria-label="Fit Network"
-      data-testid="threed-fit-button" (click)="openCenter()" [disabled]="loading || preparingInitialLayout || !!error">
-      <i class="flaticon-eye primary" aria-hidden="true"></i>
-    </button>
     <button type="button" class="btn btn-sm btn-clean btn-icon btn-icon-md three-d-mode-toggle"
       [attr.aria-pressed]="navigationMode === 'pan'"
       [attr.aria-label]="navigationMode === 'rotate' ? 'Rotate mode. Switch to pan mode.' : 'Pan mode. Switch to rotate mode.'"
@@ -20,19 +16,17 @@
       <i [class]="navigationMode === 'rotate' ? 'pi pi-refresh primary' : 'pi pi-arrows-alt primary'" aria-hidden="true"></i>
       {{ navigationMode === 'rotate' ? 'Rotate' : 'Pan' }}
     </button>
-    <button type="button" class="btn btn-sm btn-clean btn-icon btn-icon-md"
-      [title]="layoutFrozen ? 'Resume Layout' : 'Freeze Layout'" [attr.aria-label]="layoutFrozen ? 'Resume Layout' : 'Freeze Layout'"
-      [style.background]="layoutFrozen ? 'lightblue' : null" [attr.aria-pressed]="layoutFrozen"
-      data-testid="threed-freeze-button" (click)="toggleFrozen()" [disabled]="loading || !!error">
-      <i class="flaticon-pin primary" aria-hidden="true"></i>
-    </button>
-    <button type="button" class="btn btn-sm btn-clean btn-icon btn-icon-md" title="Recalculate Layout" aria-label="Recalculate Layout"
-      data-testid="threed-recalculate-button" (click)="openRefreshScreen()" [disabled]="loading || preparingInitialLayout || !!error">
-      <i class="flaticon-refresh primary" aria-hidden="true"></i>
+    <button type="button" class="btn btn-sm btn-clean btn-icon btn-icon-md" title="Fit Network" aria-label="Fit Network"
+      data-testid="threed-fit-button" (click)="openCenter()" [disabled]="loading || preparingInitialLayout || !!error">
+      <i class="flaticon-eye primary" aria-hidden="true"></i>
     </button>
     <button type="button" class="btn btn-sm btn-clean btn-icon btn-icon-md" title="Reset Camera" aria-label="Reset Camera"
       data-testid="threed-reset-camera-button" (click)="resetCamera()" [disabled]="loading || preparingInitialLayout || !!error">
-      <i class="pi pi-undo primary" aria-hidden="true"></i>
+      <svg class="primary" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+        stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+        <path d="M4 6.5h3l2-2.5h6l2 2.5h3a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-10a2 2 0 0 1 2-2Z"></path>
+        <path d="M14 9h-2a3.8 3.8 0 1 0 3.8 3.8M12.4 7.4 14 9 12.4 10.6"></path>
+      </svg>
     </button>
     <button type="button" class="btn btn-sm btn-clean btn-icon btn-icon-md"
       [title]="cameraRotating ? 'Pause camera rotation' : 'Play camera rotation'"
@@ -88,7 +82,7 @@
   }
   <div class="three-d-footer">
     <span data-testid="threed-counts">{{ nodeCount | number }} nodes · {{ linkCount | number }} links</span>
-    <span id="threed-help">{{ navigationMode === 'rotate' ? 'Drag to rotate freely' : 'Drag to pan' }} · Right-drag to pan · Scroll to zoom · Click to select · Shift-click to add · +/− to zoom · F to fit</span>
+    <span id="threed-help">{{ navigationMode === 'rotate' ? 'Drag to rotate · Hold the right mouse button and drag to pan' : 'Drag to pan' }} · Scroll or press +/− to zoom</span>
   </div>
 </div>
 
@@ -99,19 +93,15 @@
     <p><strong>3D complements the 2D Network view.</strong> Use 3D to inspect connections from different angles, and 2D for an overview of larger networks.</p>
     <p>Your current view contains <strong>{{nodeCount | number}} nodes and {{linkCount | number}} links</strong>. Camera movement and layout calculations may be slower at this size.</p>
     @if (performanceAdvisoryTier === 2) {
-      <p role="note">This graph exceeds the recommended size for smooth 3D navigation, even with the layout frozen. Filter to a smaller subset or explore the full network in 2D.</p>
+      <p role="note">This graph exceeds the recommended size for smooth 3D navigation. Filter to a smaller subset or explore the full network in 2D.</p>
     }
     <ul class="three-d-performance-tips">
       <li>Use <strong>Settings &gt; Filtering</strong> to show a smaller subset before exploring it in 3D.</li>
-      @if (layoutFrozen) {
-        <li>The layout is already frozen. Filtering can further improve responsiveness.</li>
-      } @else {
-        <li>Let the layout settle, then select <strong>Freeze Layout</strong> (the pin button) for smoother navigation. You can still rotate, pan, and zoom.</li>
-      }
+      <li>Give the layout time to settle before navigating for smoother camera movement.</li>
     </ul>
-    <p>For a starting point, aim for about {{recommendedNodeCount | number}} visible nodes and {{recommendedLinkCount | number}} links. Responsiveness varies with your computer and display settings.</p>
     <ng-template #footer>
       <button type="button" class="btn btn-light btn-sm" (click)="openTwoD()">Open 2D Network</button>
+      <button type="button" class="btn btn-light btn-sm" data-testid="threed-performance-filter" (click)="openPerformanceFiltering()">Filter Network</button>
       <button type="button" class="btn btn-primary btn-sm" data-testid="threed-performance-continue" (click)="continueInThreeD()">Continue in 3D</button>
     </ng-template>
   </p-dialog>
@@ -128,14 +118,16 @@
                   <div class="col-4"><label for="threed-node-label">Label</label></div>
                   <div class="col-8"><p-select inputId="threed-node-label" ariaLabel="Node Label" [options]="nodeFields" optionLabel="label" optionValue="value" appendTo="body" class="width-percent-100" [(ngModel)]="settings.nodeLabelField" (ngModelChange)="changeSettings()"></p-select></div>
                 </div>
-                <div class="form-group row" title="How big should node labels be?">
-                  <div class="col-4"><label for="threed-node-label-size">Label Size</label></div>
-                  <div class="col-8"><input id="threed-node-label-size" type="range" class="custom-range" min="6" max="72" [(ngModel)]="settings.nodeLabelSize" (ngModelChange)="changeSettings()"></div>
-                </div>
-                <div class="form-group row" title="Where should the label appear relative to the node?">
-                  <div class="col-4"><label for="threed-node-label-orientation">Orientation</label></div>
-                  <div class="col-8"><p-select inputId="threed-node-label-orientation" ariaLabel="Node Label Orientation" [options]="orientationOptions" appendTo="body" class="width-percent-100" [(ngModel)]="settings.nodeLabelOrientation" (ngModelChange)="changeSettings()"></p-select></div>
-                </div>
+                @if (settings.nodeLabelField !== 'None') {
+                  <div class="form-group row" title="How big should node labels be?">
+                    <div class="col-4"><label for="threed-node-label-size">Label Size</label></div>
+                    <div class="col-8"><input id="threed-node-label-size" type="range" class="custom-range" min="6" max="72" [(ngModel)]="settings.nodeLabelSize" (ngModelChange)="changeSettings()"></div>
+                  </div>
+                  <div class="form-group row" title="Where should the label appear relative to the node?">
+                    <div class="col-4"><label for="threed-node-label-orientation">Orientation</label></div>
+                    <div class="col-8"><p-select inputId="threed-node-label-orientation" ariaLabel="Node Label Orientation" [options]="orientationOptions" appendTo="body" class="width-percent-100" [(ngModel)]="settings.nodeLabelOrientation" (ngModelChange)="changeSettings()"></p-select></div>
+                  </div>
+                }
                 <div class="form-group row" title="What data should be displayed when you hover over a node?">
                   <div class="col-4"><label id="threed-node-tooltip-label" for="threed-node-tooltip">Tooltip</label></div>
                   <div class="col-8">
@@ -148,21 +140,31 @@
             <p-accordion-panel value="threed-node-sizes" style="color:#495057">
               <p-accordion-header>Shapes and Sizes</p-accordion-header>
               <p-accordion-content>
-                <div class="form-group row" title="Configure 3D node shapes and category assignments.">
-                  <div class="col-4"><label>Shape</label></div>
-                  <div class="col-8"><button pButton type="button" class="ui-button-raised width-percent-100" (click)="openShapes($event)" [style]="{'background-color':'#2196f3','border':'1px solid #2196f3'}"><span class="p-button-label">Show Shapes</span></button></div>
+                <div class="form-group row" title="Assign 3D node shapes by a field.">
+                  <div class="col-4"><label id="threed-shape-by-label" for="threed-shape-by">Shape By</label></div>
+                  <div class="col-8">
+                    <p-select inputId="threed-shape-by" ariaLabelledBy="threed-shape-by-label" [options]="nodeFields" optionLabel="label" optionValue="value"
+                      appendTo="body" class="width-percent-100" [ngModel]="settings.nodeShapeField" (ngModelChange)="changeShapeLegend({ type: 'field', value: $event })"></p-select>
+                  </div>
                 </div>
-                <div class="form-group row" title="The saved shape presentation. Earlier refined retains the previous proportions and outlines.">
-                  <div class="col-4"><label for="threed-shape-style">Shape Style</label></div>
-                  <div class="col-8"><p-select inputId="threed-shape-style" ariaLabel="3D Shape Style" [options]="shapeStyleOptions" optionLabel="label" optionValue="value" appendTo="body" class="width-percent-100" [(ngModel)]="settings.shapeVersion" (ngModelChange)="changeSettings()"></p-select></div>
-                </div>
+                @if (settings.nodeShapeField === 'None') {
+                  <div class="form-group row">
+                    <div class="col-4"><label id="threed-default-shape-label" for="threed-default-shape">Default Shape</label></div>
+                    <div class="col-8">
+                      <p-tree-select inputId="threed-default-shape" ariaLabelledBy="threed-default-shape-label" [options]="shapeOptions" [pt]="shapePassThrough"
+                        appendTo="body" panelStyleClass="shapeTreeSelectPanel" class="width-percent-100 shapeDropdown"
+                        [panelStyle]="{width:'23rem', maxWidth:'calc(100vw - 2rem)'}" [ngModel]="shapeLegend.uniformShape"
+                        (ngModelChange)="changeShapeLegend({ type: 'shape', value: $event?.data?.key })">
+                        <ng-template #value let-node>
+                          <span class="three-d-shape-value"><img [src]="node?.data?.previewSrc" alt=""><span>{{node?.data?.name}}</span></span>
+                        </ng-template>
+                      </p-tree-select>
+                    </div>
+                  </div>
+                }
                 <div class="form-group row" title="Adaptive detail simplifies small nodes and increases detail when zoomed in. Image exports use fixed Balanced detail unless Fine is selected.">
                   <div class="col-4"><label for="threed-shape-detail">Detail</label></div>
                   <div class="col-8"><p-select inputId="threed-shape-detail" ariaLabel="3D Shape Detail" [options]="shapeDetailOptions" optionLabel="label" optionValue="value" appendTo="body" class="width-percent-100" [(ngModel)]="settings.nodeDetail" (ngModelChange)="changeSettings()"></p-select></div>
-                </div>
-                <div class="form-group row" title="Camera fill keeps a gentle neutral fill light aligned with your viewing direction.">
-                  <div class="col-4"><label for="threed-lighting">Lighting</label></div>
-                  <div class="col-8"><p-select inputId="threed-lighting" ariaLabel="3D Lighting" [options]="lightingOptions" optionLabel="label" optionValue="value" appendTo="body" class="width-percent-100" [(ngModel)]="settings.lightingMode" (ngModelChange)="changeSettings()"></p-select></div>
                 </div>
                 <div class="form-group row" title="Choose where to display the 3D node shape table.">
                   <div class="col-4"><label>Shape Table</label></div>
@@ -186,7 +188,7 @@
                   </div>
                 </div>
                 }
-                <div class="form-group row" title="Width in pixels of the shape silhouette and structural edges. Smooth shapes have no internal grid. Set to 0 to hide outlines.">
+                <div class="form-group row" title="Width in pixels of the shape silhouette and structural edges. Set to 0 to show borders only on selected nodes.">
                   <div class="col-4"><label for="threed-node-border-width">Border Width</label></div>
                   <div class="col-8"><input id="threed-node-border-width" class="form-control form-control-sm" type="number" min="0" max="10" step="0.1" [(ngModel)]="settings.nodeBorderWidth" (ngModelChange)="changeSettings()"></div>
                 </div>
@@ -215,8 +217,10 @@
                   </div>
                 </div>
                 <div class="form-group row"><div class="col-4"><label>Label</label></div><div class="col-8"><p-select ariaLabel="Link Label" [options]="linkFields" optionLabel="label" optionValue="value" appendTo="body" class="width-percent-100" [(ngModel)]="settings.linkLabelField" (ngModelChange)="changeSettings()"></p-select></div></div>
-                <div class="form-group row"><div class="col-4"><label for="threed-link-label-size">Label Size</label></div><div class="col-8"><input id="threed-link-label-size" type="range" class="custom-range" min="6" max="72" [(ngModel)]="settings.linkLabelSize" (ngModelChange)="changeSettings()"></div></div>
-                <div class="form-group row"><div class="col-4"><label for="threed-link-decimals">Decimal Length</label></div><div class="col-8"><input id="threed-link-decimals" class="form-control form-control-sm" type="number" min="0" max="6" step="1" [(ngModel)]="settings.linkLabelDecimals" (ngModelChange)="changeSettings()"></div></div>
+                @if (settings.linkLabelField !== 'None') {
+                  <div class="form-group row"><div class="col-4"><label for="threed-link-label-size">Label Size</label></div><div class="col-8"><input id="threed-link-label-size" type="range" class="custom-range" min="6" max="72" [(ngModel)]="settings.linkLabelSize" (ngModelChange)="changeSettings()"></div></div>
+                }
+                <div class="form-group row" title="Decimal places for distance labels."><div class="col-4"><label for="threed-link-decimals">Decimal Length</label></div><div class="col-8"><input id="threed-link-decimals" class="form-control form-control-sm" type="number" min="0" max="6" step="1" [(ngModel)]="settings.linkLabelDecimals" (ngModelChange)="changeSettings()"></div></div>
               </p-accordion-content>
             </p-accordion-panel>
             <p-accordion-panel value="threed-link-sizes" style="color:#495057">
@@ -240,7 +244,7 @@
                   </div>
                 </div>
                 }
-                <div class="form-group row" title="How long should links be? Disabled when the layout is frozen."><div class="col-4"><label for="threed-link-length">Length</label></div><div class="col-8"><input id="threed-link-length" type="range" class="custom-range" min="20" max="170" [disabled]="layoutFrozen" [(ngModel)]="settings.linkLength" (change)="changeSettings()"></div></div>
+                <div class="form-group row" title="How long should links be?"><div class="col-4"><label for="threed-link-length">Length</label></div><div class="col-8"><input id="threed-link-length" type="range" class="custom-range" min="20" max="170" [(ngModel)]="settings.linkLength" (change)="changeSettings()"></div></div>
                 <div class="form-group row"><div class="col-4"><label>Arrows</label></div><div class="col-8"><p-select-button ariaLabel="Link Arrows" [options]="hideShowOptions" [allowEmpty]="false" fluid [(ngModel)]="settings.linkArrows" (ngModelChange)="changeSettings()"></p-select-button></div></div>
                 @if (settings.linkArrows) {
                   <div class="form-group row" title="Show reverse arrowheads on links marked as bidirectional."><div class="col-4"><label>Bidirectional</label></div><div class="col-8"><p-select-button ariaLabel="Bidirectional Link Arrows" [options]="hideShowOptions" [allowEmpty]="false" fluid [(ngModel)]="settings.linkBidirectional" (ngModelChange)="changeSettings()"></p-select-button></div></div>
@@ -259,13 +263,17 @@
         <tab heading="{{'Network' | localize}}" customClass="m-tabs__item">
           <p-accordion [value]="null" [multiple]="true"><p-accordion-panel value="threed-network-display" style="color:#495057">
             <p-accordion-header>Display</p-accordion-header><p-accordion-content>
-              <div class="form-group row" title="Highlight a node's neighbors when hovering over it."><div class="col-4"><label>Neighbors</label></div><div class="col-8"><p-select-button ariaLabel="Highlight Neighbors" [options]="neighborOptions" [allowEmpty]="false" fluid [(ngModel)]="settings.highlightNeighbors" (ngModelChange)="changeSettings()"></p-select-button></div></div>
+              <div class="form-group row" title="Highlight links and neighbors around selected or hovered nodes."><div class="col-4"><label>Neighbors</label></div><div class="col-8"><p-select-button ariaLabel="Highlight Neighbors" [options]="neighborOptions" [allowEmpty]="false" fluid [(ngModel)]="settings.highlightNeighbors" (ngModelChange)="changeSettings()"></p-select-button></div></div>
+              <div class="form-group row" title="Camera lighting turns the main and fill lights with your view. Fixed keeps the lights in place.">
+                <div class="col-4"><label for="threed-lighting">Lighting</label></div>
+                <div class="col-8"><p-select inputId="threed-lighting" ariaLabel="3D Lighting" [options]="lightingOptions" optionLabel="label" optionValue="value" appendTo="body" class="width-percent-100" [(ngModel)]="settings.lightingMode" (ngModelChange)="changeSettings()"></p-select></div>
+              </div>
             </p-accordion-content>
           </p-accordion-panel></p-accordion>
           <p-accordion [value]="null" [multiple]="true"><p-accordion-panel value="threed-network-layout" style="color:#495057">
             <p-accordion-header>Layout</p-accordion-header><p-accordion-content>
               <p>Recalculating the same visible network with the same link length produces a repeatable layout. Restoring saved coordinates preserves a specific arrangement.</p>
-              <p>Restore a layout JSON file on the same visible network to recover its coordinates and camera. The restored layout stays frozen.</p>
+              <p>Restore a layout JSON file on the same visible network to recover its coordinates and camera.</p>
               <input #layoutFileInput type="file" accept=".json,application/json" hidden data-testid="threed-layout-file" (change)="restoreLayoutFile($event)">
               <button type="button" class="btn btn-light btn-sm" data-testid="threed-layout-restore" (click)="layoutFileInput.click()" [disabled]="loading || !!error">Restore layout and camera</button>
               @if (layoutImportError) { <p role="alert" class="three-d-settings-note">{{layoutImportError}}</p> }
@@ -278,7 +286,7 @@
     </div>
   </p-dialog>
 
-  <p-dialog header="3D Shape Settings" styleClass="threed-shape-settings-dialog" appendTo="body" [visible]="shapeLegend.mode === 'Show'" (onShow)="positionShapeDialog()" (visibleChange)="!$event && changeShapeLegend({type:'mode',value:'Hide'})" [style]="shapeDialogStyle">
+  <p-dialog header="3D Shape Settings" styleClass="threed-shape-settings-dialog" appendTo="body" [visible]="shapeLegend.mode === 'Show'" (visibleChange)="!$event && changeShapeLegend({type:'mode',value:'Hide'})" [style]="{width:'540px', maxWidth:'95vw'}">
     <three-d-shape-legend [model]="shapeLegend" tableId="threed-floating-shape-table" (change)="changeShapeLegend($event)"></three-d-shape-legend>
   </p-dialog>
 
@@ -297,16 +305,18 @@
               <p-accordion-content [pt]="{root: {style: {overflow: 'hidden'}}}">
                 <div class="form-group row">
                   <div class="col-3"><label for="threed-export-scale">Scale</label></div>
-                  <div class="col-9"><input id="threed-export-scale" name="scale" class="form-control form-control-sm" type="number" min="0.1" max="2" step="0.1" [(ngModel)]="exportScale" (ngModelChange)="updateExportResolution()"></div>
+                  <div class="col-9"><input id="threed-export-scale" name="scale" class="form-control form-control-sm" type="number" [min]="minExportScale" [max]="maxExportScale" step="0.1" [(ngModel)]="exportScale" (ngModelChange)="updateExportResolution()"></div>
                 </div>
                 <div class="form-group row" title="Network image size. Displayed key tables and padding can increase the final dimensions.">
                   <div class="col-3">Resolution</div><div id="threed-export-dimensions" class="col-9 text-right" aria-live="polite">{{exportResolution}}</div>
                 </div>
-                <div class="row">
-                  <div class="col-3"><label for="threed-export-quality">Quality</label></div>
-                  <div class="col-9"><input id="threed-export-quality" name="quality" type="range" class="custom-range" min="0" max="1" step="0.01" [(ngModel)]="exportQuality"><span>{{exportQuality}}</span></div>
-                </div>
-                <p class="three-d-export-note">Displayed color and 3D shape keys are included. PNG uses lossless quality.</p>
+                @if (exportFiletype !== 'png') {
+                  <div class="row">
+                    <div class="col-3"><label for="threed-export-quality">Quality</label></div>
+                    <div class="col-9"><input id="threed-export-quality" name="quality" type="range" class="custom-range" min="0" max="1" step="0.01" [(ngModel)]="exportQuality"><span>{{exportQuality}}</span></div>
+                  </div>
+                }
+                <p class="three-d-export-note">Displayed color and 3D shape keys are included.</p>
               </p-accordion-content>
             </p-accordion-panel>
             <p-accordion-panel value="export-layout" style="color:#495057">

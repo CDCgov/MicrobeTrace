@@ -114,6 +114,53 @@ describe('3D node shape resources', () => {
     objects.destroy();
   });
 
+  it('restores and disposes denser export label textures even when capture fails', () => {
+    const objects = new ThreeDNodeObjects(Three, frameClasses);
+    const data = { ...node(), label: 'Export label' };
+    objects.sync([data], 4, { ...readThreeDSettings({}), nodeLabelSize: 72 });
+    const label = objects.create(data).getObjectByName('node-label') as Three.Sprite;
+    const liveTexture = label.material.map;
+    const liveScale = label.scale.clone();
+    let dispose: jasmine.Spy;
+    try {
+      expect(() => objects.withExportLabelTextures(4, 4096, () => {
+        const exportTexture = label.material.map;
+        dispose = spyOn(exportTexture, 'dispose').and.callThrough();
+        expect(exportTexture).not.toBe(liveTexture);
+        expect(exportTexture.image.height).toBe(liveTexture.image.height * 6);
+        expect(exportTexture.image.width).toBe(liveTexture.image.width * 6);
+        expect(label.scale).toEqual(liveScale);
+        throw new Error('Capture failed');
+      })).toThrowError('Capture failed');
+      expect(label.material.map).toBe(liveTexture);
+      expect(dispose).toHaveBeenCalledTimes(1);
+    } finally {
+      objects.destroy();
+    }
+  });
+
+  it('adds a selection-colored outline when borders are off and removes it on deselection', () => {
+    const objects = new ThreeDNodeObjects(Three, frameClasses);
+    const data = node();
+    const settings = { ...readThreeDSettings({}), nodeBorderWidth: 0, selectionColor: '#ffaa00' };
+    objects.sync([data], 4, settings);
+    const mesh = objects.create(data);
+    const fill = (mesh.material as Three.MeshLambertMaterial).color.clone();
+    expect(mesh.getObjectByName('node-outline')).toBeUndefined();
+
+    data.selected = true;
+    objects.sync([data], 4, settings);
+    const outline = mesh.getObjectByName('node-outline') as Three.Mesh<Three.BufferGeometry, Three.ShaderMaterial>;
+    expect(outline.material.uniforms.width.value).toBe(2);
+    expect(outline.material.uniforms.color.value.getHexString()).toBe('ffaa00');
+    expect((mesh.material as Three.MeshLambertMaterial).color).toEqual(fill);
+
+    data.selected = false;
+    objects.sync([data], 4, settings);
+    expect(mesh.getObjectByName('node-outline')).toBeUndefined();
+    objects.destroy();
+  });
+
   it('draws the twelve cube edges in screen pixels without a duplicate silhouette pass', () => {
     const objects = new ThreeDNodeObjects(Three, frameClasses);
     const data = { ...node(), shape: 'cube' as const, radius: 4 };
@@ -272,12 +319,11 @@ describe('3D node shape resources', () => {
     objects.destroy();
   });
 
-  it('retains the earlier shape proportions and outlines when that saved style is selected', () => {
+  it('uses only structural edges for faceted shapes', () => {
     const objects = new ThreeDNodeObjects(Three, frameClasses), data = { ...node(), shape: 'cube' as const };
-    objects.sync([data], 4, { ...readThreeDSettings({}), shapeVersion: 1, nodeBorderWidth: 1 });
+    objects.sync([data], 4, { ...readThreeDSettings({}), nodeBorderWidth: 1 });
     const mesh = objects.create(data);
-    expect(mesh.getObjectByName('node-outline')).toBeDefined();
-    objects.sync([data], 4, { ...readThreeDSettings({}), shapeVersion: 2, nodeBorderWidth: 1 });
+    expect(mesh.getObjectByName('node-frame').visible).toBe(true);
     expect(mesh.getObjectByName('node-outline')).toBeUndefined();
     objects.destroy();
   });

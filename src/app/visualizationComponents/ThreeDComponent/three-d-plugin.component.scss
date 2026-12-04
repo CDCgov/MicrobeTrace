@@ -44,6 +44,8 @@
 .three-d-message button { margin: 4px; }
 label { display: block; margin-top: 10px; }
 .three-d-settings label { margin-top: 0; }
+.three-d-shape-value { display: flex; align-items: center; gap: 8px; }
+.three-d-shape-value img { width: 22px; height: 22px; }
 .three-d-settings-note { margin: 12px 0 0; font-size: 14px; }
 .three-d-export-key { position: fixed; left: -10000px; top: 0; width: 540px; pointer-events: none; }
 .three-d-export { width: 400px; max-width: 100%; margin: 28px auto; }

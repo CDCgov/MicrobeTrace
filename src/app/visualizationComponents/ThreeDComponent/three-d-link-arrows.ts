@@ -68,7 +68,7 @@ export class ThreeDLinkArrows {
     meshes.forEach(mesh => mesh.visible = visible && (mesh.name === 'source-arrow' ? Boolean(link.sourceArrow) : Boolean(link.targetArrow)));
     if (!visible) return;
     this.direction.normalize();
-    const strokeRadius = Math.max(0.05, Math.ceil((link.width ?? 1.6) * 10) / 20);
+    const strokeRadius = Math.max(0.05, Math.ceil((link.highlight?.width ?? link.width ?? 1.6) * 10) / 20);
     const radius = Math.max(1, strokeRadius * 1.8);
     const arrowLength = Math.min(Math.max(4, radius * 2.5), available / (link.sourceArrow && link.targetArrow ? 2 : 1));
     for (const mesh of meshes) {
@@ -81,15 +81,16 @@ export class ThreeDLinkArrows {
     }
   }
 
-  private materialKey(link: ThreeDLink, outline = false): string { return JSON.stringify([link.color, this.dimmed.has(link.key), outline]); }
+  private materialKey(link: ThreeDLink, outline = false): string { return JSON.stringify([link.highlight?.color ?? link.color, this.dimmed.has(link.key), outline]); }
 
   private material(link: ThreeDLink, outline = false): Three.MeshLambertMaterial {
     const key = this.materialKey(link, outline);
     let material = this.materials.get(key);
     if (!material) {
-      const color = parseColor(link.color);
+      const displayColor = link.highlight?.color ?? link.color;
+      const color = parseColor(displayColor);
       material = new this.three.MeshLambertMaterial({
-        color: outline ? '#222222' : color?.formatHex() ?? link.color,
+        color: outline ? '#222222' : color?.formatHex() ?? displayColor,
         opacity: Math.min(1, (color?.opacity ?? 1) * 3 * (this.dimmed.has(link.key) ? 0.12 : 1)), transparent: true,
         side: outline ? this.three.BackSide : this.three.FrontSide,
       });

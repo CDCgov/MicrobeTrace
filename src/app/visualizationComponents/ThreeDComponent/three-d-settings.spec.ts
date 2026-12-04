@@ -52,13 +52,15 @@ describe('3D shape legend and settings isolation', () => {
     expect(component.shapeLegend.rows.find(row => row.rawValue === 'one').shapeKey).toBe('cube');
   });
 
-  it('saves rendering choices independently and selects previews for the saved shape version', () => {
-    Object.assign(component.settings, { shapeVersion: 1, nodeDetail: 'auto', lightingMode: 'camera' });
+  it('saves detail and lighting independently of 2D settings', () => {
+    expect(component.settings.nodeDetail).toBe('balanced');
+    expect(component.settings.lightingMode).toBe('camera');
+    Object.assign(component.settings, { nodeDetail: 'auto', lightingMode: 'fixed' });
     component.changeSettings();
     const restored = readThreeDSettings(JSON.parse(JSON.stringify(common.session.style.widgets)));
-    expect(restored.shapeVersion).toBe(1); expect(restored.nodeDetail).toBe('auto'); expect(restored.lightingMode).toBe('camera');
+    expect(restored.nodeDetail).toBe('auto');
+    expect(restored.lightingMode).toBe('fixed');
     component.openSettings();
-    expect(component.shapeLegend.shapeVersion).toBe(1);
     expect(component.shapeLegend.uniformShape.data.previewSrc).toMatch(/^data:image\/png;base64,/);
     expect(common.session.style.widgets['node-symbol-variable']).toBe('type');
     expect(common.session.style.widgets['link-opacity']).toBe(0.8);
@@ -104,32 +106,32 @@ describe('3D shape legend and settings isolation', () => {
     expect((component as any).getLinkColors({ origin: ['first'] }).overlayColor).toBeUndefined();
   });
 
-  it('opens the shape legend docked when other tables are docked and preserves an explicit floating choice', () => {
+  it('opens docked key tables when Dock is selected and preserves an explicit floating choice', () => {
     common.session.style.widgets['node-symbol-table-visible'] = 'Dock';
-    component.openShapes(new MouseEvent('click'));
+    component.changeShapeLegend({ type: 'mode', value: 'Dock' });
     expect(component.shapeLegend.mode).toBe('Dock');
     expect(common.visuals.microbeTrace.ensureDockedKeyTablesViewVisible).toHaveBeenCalled();
     component.changeShapeLegend({ type: 'mode', value: 'Show' });
-    component.openShapes(new MouseEvent('click'));
+    component.openSettings();
     expect(component.shapeLegend.mode).toBe('Show');
     expect(common.session.style.widgets['node-symbol-table-visible']).toBe('Dock');
   });
 
-  it('defaults new or reopened hidden shape legends to the other tables display mode', () => {
+  it('defaults new shape legends to the other tables display mode and preserves Hide', () => {
     common.session.style.widgets['node-symbol-table-visible'] = 'Show';
     component.openSettings();
     expect(component.shapeLegend.mode).toBe('Show');
     component.changeShapeLegend({ type: 'mode', value: 'Hide' });
     common.session.style.widgets['node-symbol-table-visible'] = 'Dock';
-    component.openShapes(new MouseEvent('click'));
-    expect(component.shapeLegend.mode).toBe('Dock');
+    component.openSettings();
+    expect(component.shapeLegend.mode).toBe('Hide');
   });
 
   describe('large-network performance advisory', () => {
     const review = () => (component as any).updatePerformanceAdvisory() as boolean;
 
-    it('uses both visible node and link counts, with inclusive recommended boundaries', () => {
-      for (const [nodes, links, tier] of [[750, 1500, 0], [751, 0, 1], [20, 1501, 1], [2000, 4000, 1], [2001, 1, 2], [20, 4001, 2]]) {
+    it('warns above 1500 visible nodes or 3000 visible links', () => {
+      for (const [nodes, links, tier] of [[1500, 3000, 0], [1501, 0, 1], [20, 3001, 1], [2000, 4000, 1], [2001, 1, 2], [20, 4001, 2]]) {
         component.nodeCount = nodes;
         component.linkCount = links;
         expect(review()).withContext(`${nodes} nodes / ${links} links`).toBe(tier > 0);
@@ -138,7 +140,7 @@ describe('3D shape legend and settings isolation', () => {
     });
 
     it('does not repeat an acknowledged advisory until the graph reaches the higher tier', () => {
-      component.nodeCount = 1000;
+      component.nodeCount = 1600;
       expect(review()).toBeTrue();
       component.continueInThreeD();
       expect(component.performanceAdvisoryOpen).toBeFalse();
@@ -152,18 +154,18 @@ describe('3D shape legend and settings isolation', () => {
     });
 
     it('closes the advisory when filtering brings the graph below the recommendation', () => {
-      component.nodeCount = 1000;
+      component.nodeCount = 1600;
       expect(review()).toBeTrue();
       component.nodeCount = 20;
       component.linkCount = 30;
       expect(review()).toBeFalse();
       expect(component.performanceAdvisoryOpen).toBeFalse();
-      component.nodeCount = 1000;
+      component.nodeCount = 1600;
       expect(review()).toBeTrue();
     });
 
     it('reviews each newly loaded dataset without writing acknowledgements to shared style settings', () => {
-      component.nodeCount = 1000;
+      component.nodeCount = 1600;
       const widgets = JSON.stringify(common.session.style.widgets);
       review();
       component.continueInThreeD();
@@ -174,7 +176,7 @@ describe('3D shape legend and settings isolation', () => {
 
     it('defers rendering unreviewed large graphs while hidden without opening a dialog', () => {
       component.viewActive = false;
-      component.nodeCount = 1000;
+      component.nodeCount = 1600;
       expect(review()).toBeTrue();
       expect(component.performanceAdvisoryOpen).toBeFalse();
       component.viewActive = true;
@@ -192,6 +194,20 @@ describe('3D shape legend and settings isolation', () => {
       component.persistViewState();
       expect(getState).not.toHaveBeenCalled();
       expect(common.session.meta.threeDViewState).toBeUndefined();
+    });
+
+    it('opens Filtering while deferring a large graph and reviews it again when Settings closes', () => {
+      const openSettings = spyOn(component.DisplayGlobalSettingsDialogEvent, 'emit');
+      component.nodeCount = 1600;
+      expect(review()).toBeTrue();
+      component.openPerformanceFiltering();
+      expect(openSettings).toHaveBeenCalledOnceWith('Filtering');
+      expect(review()).toBeTrue();
+      expect(component.performanceAdvisoryOpen).toBeFalse();
+      component.finishPerformanceFiltering();
+      expect(component.requestUpdate).toHaveBeenCalledOnceWith();
+      expect(review()).toBeTrue();
+      expect(component.performanceAdvisoryOpen).toBeTrue();
     });
   });
 

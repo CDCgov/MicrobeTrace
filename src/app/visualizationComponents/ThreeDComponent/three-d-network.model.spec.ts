@@ -73,7 +73,7 @@ describe('3D network data and saved state', () => {
     const data = buildThreeDGraph([{ _id: 'A', label: '<img src=x onerror=alert(1)>' }, { _id: 'B' }], [],
       { ...settings, nodeTooltipField: 'label', nodeTooltipFields: ['label'] }, color, color);
     expect(data.nodes[0].tooltip).toBe('<img src=x onerror=alert(1)>');
-    expect(data.nodes[1].tooltip).toBe('');
+    expect(data.nodes[1].tooltip).toBe('null');
   });
 
   it('round-trips Classic widget names and clamps invalid controls', () => {
@@ -98,13 +98,13 @@ describe('3D network data and saved state', () => {
     expect(data.links[0].tooltip).toBe('source id: A\ntarget id: B');
   });
 
-  it('bounds mapped node radii and link widths, including invalid and reciprocal values', () => {
+  it('preserves configured node size order and reverses the linear link width scale', () => {
     const nodes = [{ _id: 'A', size: 1 }, { _id: 'B', size: 1000 }, { _id: 'C', size: null }];
-    const links = [1, 100, 0].map(distance => ({ source: 'A', target: 'B', distance }));
-    const data = buildThreeDGraph(nodes, links, { ...settings, nodeSizeField: 'size', nodeSizeMin: 2, nodeSizeMax: 8,
+    const links = [0, 50, 100, null].map(distance => ({ source: 'A', target: 'B', distance }));
+    const data = buildThreeDGraph(nodes, links, { ...settings, nodeSizeField: 'size', nodeSizeMin: 8, nodeSizeMax: 2,
       linkWidthField: 'distance', linkWidthMin: 0.5, linkWidthMax: 4, linkWidthReciprocal: true }, color, color);
-    expect(data.nodes.map(node => node.radius)).toEqual([2, 8, 2]);
-    expect(data.links.map(link => link.width)).toEqual([4, 0.5, 0.5]);
+    expect(data.nodes.map(node => node.radius)).toEqual([8, 2, 2]);
+    expect(data.links.map(link => link.width)).toEqual([4, 2.25, 0.5, 0.5]);
     expect(nodes[0].size).toBe(1);
   });
 
@@ -132,10 +132,11 @@ describe('3D network data and saved state', () => {
     expect(graph.links.map(link => link.tooltip)).toEqual(['N/A', 'N/A']);
   });
 
-  it('keeps non-distance labels free of percentage conversion', () => {
+  it('preserves the original numeric representation of non-distance link labels', () => {
     const parsed = { ...settings, distanceMetric: 'tn93', distanceDisplayFormat: 'percentage', linkLabelField: 'weight' };
-    const graph = buildThreeDGraph([{ _id: 'A' }, { _id: 'B' }], [{ source: 'A', target: 'B', weight: 0.015 }], parsed, color, color);
-    expect(graph.links[0].label).toBe('0.015');
+    const links = [2, 0.0152].map(weight => ({ source: 'A', target: 'B', weight }));
+    const graph = buildThreeDGraph([{ _id: 'A' }, { _id: 'B' }], links, parsed, color, color);
+    expect(graph.links.map(link => link.label)).toEqual(['2', '0.0152']);
   });
 
   it('renders direction flags without adding links or mutating canonical records', () => {

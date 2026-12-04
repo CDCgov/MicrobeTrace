@@ -12,6 +12,7 @@ export interface ThreeDNodeBatchEntry {
   frame?: LineSegmentsGeometry;
   outline?: Three.BufferGeometry;
   width: number;
+  borderColor?: string;
 }
 interface Batch {
   members: ThreeDNodeBatchEntry[];
@@ -35,7 +36,7 @@ export class ThreeDNodeBatches {
   sync(entries: ThreeDNodeBatchEntry[]): void {
     const groups = new Map<string, ThreeDNodeBatchEntry[]>();
     entries.forEach(entry => {
-      const key = `${entry.geometry.uuid}:${entry.frame?.uuid ?? ''}:${entry.outline?.uuid ?? ''}:${entry.width}`;
+      const key = `${entry.geometry.uuid}:${entry.frame?.uuid ?? ''}:${entry.outline?.uuid ?? ''}:${entry.width}:${entry.borderColor ?? ''}`;
       if (!groups.has(key)) groups.set(key, []);
       groups.get(key)!.push(entry);
     });
@@ -66,7 +67,8 @@ export class ThreeDNodeBatches {
     const batch: Batch = { members, surface };
     if (first.outline) {
       const outlineMaterial = new this.three.ShaderMaterial({
-        uniforms: { resolution: { value: this.resolution }, width: { value: first.width }, color: { value: new this.three.Color('#243c42') }, opacity: { value: 1 } },
+        uniforms: { resolution: { value: this.resolution }, width: { value: first.width },
+          color: { value: new this.three.Color(first.borderColor ?? '#243c42') }, opacity: { value: 1 } },
         vertexShader: threeDOutlineVertex, fragmentShader: threeDOutlineFragment,
         side: this.three.BackSide, transparent: true, depthTest: true, depthWrite: false,
       });
@@ -84,7 +86,8 @@ export class ThreeDNodeBatches {
         batch.unitSegments = unit;
         batch.positions = new Float32Array(unit.length * members.length);
         const geometry = new this.lines.LineSegmentsGeometry().setPositions(batch.positions);
-        const lineMaterial = new this.lines.LineMaterial({ color: '#222222', linewidth: first.width, worldUnits: false, transparent: true, opacity: 1, depthTest: true, depthWrite: false });
+        const lineMaterial = new this.lines.LineMaterial({ color: first.borderColor ?? '#222222', linewidth: first.width,
+          worldUnits: false, transparent: true, opacity: 1, depthTest: true, depthWrite: false });
         lineMaterial.resolution.copy(this.resolution);
         batch.frame = new this.lines.LineSegments2(geometry, lineMaterial);
         batch.frame.name = 'node-frame'; batch.frame.renderOrder = 2;

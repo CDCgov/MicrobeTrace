@@ -51,7 +51,7 @@ export function buildThreeDLayoutFile(
     format: 'microbetrace-3d-layout', version: 1, createdAt: new Date().toISOString(), application: { ...application },
     layout: { ...THREE_D_LAYOUT, linkLength, frozenAtCapture: state.layoutFrozen }, viewport: { ...viewport }, viewState,
     links: data.links.map(link => ({ source: threeDNodeId(link.source), target: threeDNodeId(link.target) })),
-    ...(settings ? { rendering: { shapeVersion: settings.shapeVersion, nodeDetail: settings.nodeDetail, lightingMode: settings.lightingMode,
+    ...(settings ? { rendering: { shapeVersion: 2, nodeDetail: settings.nodeDetail, lightingMode: settings.lightingMode,
       sizePolicy: 'mean-projected-area-v1' as const, exportDetail: settings.nodeDetail === 'fine' ? 'fine' as const : 'balanced' as const } } : {}),
   };
 }

@@ -53,7 +53,7 @@ export class ThreeDLinkOverlays {
     // The custom link group is centered between the endpoints by the renderer.
     mesh.position.copy(this.direction).multiplyScalar(-0.5);
     mesh.quaternion.setFromUnitVectors(this.axis, this.direction.normalize());
-    const radius = Math.max(0.05, Math.ceil((link.width ?? 1.6) * 10) / 20) * 1.02;
+    const radius = Math.max(0.05, Math.ceil((link.highlight?.width ?? link.width ?? 1.6) * 10) / 20) * 1.02;
     mesh.scale.set(radius, radius, length);
   }
 

@@ -8,6 +8,7 @@ import { BaseComponentDirective } from '@app/base-component.directive';
 import { CommonService } from '@app/contactTraceCommonServices/common.service';
 import { CommonStoreService } from '@app/contactTraceCommonServices/common-store.services';
 import { ExportService } from '@app/contactTraceCommonServices/export.service';
+import { NODE_SHAPE_TREE_SELECT_PASS_THROUGH } from '@app/contactTraceCommonServices/node-shape-picker';
 import { MicobeTraceNextPluginEvents } from '@app/helperClasses/interfaces';
 import { ThreeDNetworkRenderer, type ThreeDNavigationMode } from './three-d-network-renderer.adapter';
 import { buildThreeDLayoutFile, readThreeDLayoutFile } from './three-d-layout';
@@ -15,7 +16,7 @@ import { THREE_D_CAMERA_PRESETS, type ThreeDCameraPreset } from './three-d-camer
 import { saveAs } from 'file-saver';
 import { version, commitHash } from '../../../environments/version';
 import { color as parseColor } from 'd3-color';
-import { createGlobalSettingsDialogRequest, DialogRectSnapshot, GlobalSettingsDialogRequest } from '@app/helperClasses/globalSettingsDialogRequest';
+import { createGlobalSettingsDialogRequest, GlobalSettingsDialogRequest } from '@app/helperClasses/globalSettingsDialogRequest';
 import { ThreeDShapeLegendChange, ThreeDShapeLegendModel } from './three-d-shape-legend.component';
 import { THREE_D_SHAPE_TREE, threeDShapePreview, threeDShapeTree } from './three-d-shape-previews';
 import {
@@ -42,6 +43,8 @@ export class ThreeDComponent extends BaseComponentDirective implements OnInit, A
   exportOpen = false;
   exportFilename = '3d_network';
   exportScale = 1;
+  readonly minExportScale = 0.1;
+  readonly maxExportScale = 4;
   exportFiletype = 'png';
   exportQuality = 0.92;
   exportFiletypes = ['png', 'jpeg', 'webp'];
@@ -54,7 +57,6 @@ export class ThreeDComponent extends BaseComponentDirective implements OnInit, A
   exportError = '';
   layoutImportError = '';
   layoutImportMessage = '';
-  layoutFrozen = false;
   cameraRotating = false;
   navigationMode: ThreeDNavigationMode = 'rotate';
   cameraPresets = THREE_D_CAMERA_PRESETS;
@@ -62,23 +64,22 @@ export class ThreeDComponent extends BaseComponentDirective implements OnInit, A
   linkCount = 0;
   performanceAdvisoryOpen = false;
   performanceAdvisoryTier = 0;
-  readonly recommendedNodeCount = 750;
-  readonly recommendedLinkCount = 1500;
+  private readonly advisoryNodeCount = 1500;
+  private readonly advisoryLinkCount = 3000;
   nodeFields: Array<{ label: string; value: string }> = [];
   linkFields: Array<{ label: string; value: string }> = [];
   sizeFields: Array<{ label: string; value: string }> = [];
   linkSizeFields: Array<{ label: string; value: string }> = [];
   orientationOptions = ['Middle', 'Top', 'Bottom', 'Left', 'Right'];
-  shapeStyleOptions = [{ label: 'Optimized', value: 2 }, { label: 'Earlier refined', value: 1 }];
   shapeDetailOptions = [{ label: 'Balanced', value: 'balanced' }, { label: 'Adaptive to zoom', value: 'auto' }, { label: 'Fine', value: 'fine' }];
-  lightingOptions = [{ label: 'Fixed', value: 'fixed' }, { label: 'Camera fill', value: 'camera' }];
+  lightingOptions = [{ label: 'Fixed', value: 'fixed' }, { label: 'Camera lighting', value: 'camera' }];
   hideShowOptions = [{ label: 'Hide', value: false }, { label: 'Show', value: true }];
   tableModes = ['Show', 'Dock', 'Hide'];
   reciprocalOptions = [{ label: 'Reciprocal', value: true }, { label: 'Non-Reciprocal', value: false }];
   neighborOptions = [{ label: 'Normal', value: false }, { label: 'Highlighted', value: true }];
-  shapePreview = (shape: string) => threeDShapePreview(shape, this.settings.shapeVersion, this.settings.lightingMode);
-  shapeDialogStyle: Record<string, string> = { width: '540px', maxWidth: '95vw' };
-  private shapeDialogSource?: DialogRectSnapshot;
+  readonly shapePassThrough = NODE_SHAPE_TREE_SELECT_PASS_THROUGH;
+  get shapeOptions() { return threeDShapeTree(this.settings.lightingMode); }
+  shapePreview = (shape: string) => threeDShapePreview(shape, this.settings.lightingMode);
   shapeLegend: ThreeDShapeLegendModel = {
     fields: [], field: 'None', uniformShape: THREE_D_SHAPE_TREE[0], rows: [],
     headers: { value: 'Value', count: 'Count', frequency: 'Frequency' },
@@ -98,11 +99,12 @@ export class ThreeDComponent extends BaseComponentDirective implements OnInit, A
   private needsRestore = true;
   private performanceAdvisorySource: any[] | null = null;
   private acknowledgedPerformanceTier = 0;
+  private filteringFromPerformanceAdvisory = false;
   private renderingDeferred = false;
   private resizeHandler = () => this.goldenLayoutComponentResize();
   private hideHandler = () => this.setViewVisible(false);
   private showHandler = () => this.setViewVisible(true);
-  private documentVisibilityHandler = () => this.renderer?.setVisible(this.viewActive && !document.hidden && !this.error && !this.performanceAdvisoryOpen);
+  private documentVisibilityHandler = () => this.renderer?.setVisible(this.viewActive && !document.hidden && !this.error && !this.renderingDeferred);
 
   constructor(
     @Inject(BaseComponentDirective.GoldenLayoutContainerInjectionToken) private container: ComponentContainer,
@@ -206,7 +208,7 @@ export class ThreeDComponent extends BaseComponentDirective implements OnInit, A
   private setViewVisible(visible: boolean): void {
     if (!visible) { this.persistViewState(); this.performanceAdvisoryOpen = false; }
     this.viewActive = visible;
-    this.renderer?.setVisible(visible && !document.hidden && !this.error && !this.performanceAdvisoryOpen);
+    this.renderer?.setVisible(visible && !document.hidden && !this.error && !this.renderingDeferred);
     if (visible) { this.goldenLayoutComponentResize(); this.requestUpdate(); }
     this.cdref.markForCheck();
   }
@@ -247,7 +249,6 @@ export class ThreeDComponent extends BaseComponentDirective implements OnInit, A
       || this.persistedState !== ((session.meta as any).threeDViewState ?? null)) {
       const state = normalizeThreeDViewState((session.meta as any).threeDViewState);
       this.renderer.restore(state);
-      this.layoutFrozen = state?.layoutFrozen === true;
       this.sourceNodes = session.data.nodes;
       this.persistedState = (session.meta as any).threeDViewState ?? null;
       this.needsRestore = false;
@@ -256,7 +257,6 @@ export class ThreeDComponent extends BaseComponentDirective implements OnInit, A
       this.commonService.getVisibleNodes(), this.commonService.getVisibleLinksForCurrentTimeline(),
       this.settings,
       node => {
-        if (node.selected) return session.style.widgets['selected-color'] || '#ff6600';
         const fill = this.commonService.getNodeFillStyle(node);
         return this.colorWithAlpha(fill.color, fill.alpha);
       },
@@ -268,7 +268,11 @@ export class ThreeDComponent extends BaseComponentDirective implements OnInit, A
     const needsPerformanceReview = this.updatePerformanceAdvisory();
     this.renderingDeferred = needsPerformanceReview;
     // Give users the advisory before starting the larger graph's layout and rendering work.
-    if (!needsPerformanceReview) this.renderer.setData(data, this.settings, session.style.widgets['background-color'] || '#ffffff');
+    if (!needsPerformanceReview) {
+      const timelineField = session.style.widgets['timeline-date-field'];
+      const getTimelineNodeIds = timelineField && timelineField !== 'None' ? () => session.data.nodes.map(threeDNodeId) : undefined;
+      this.renderer.setData(data, this.settings, session.style.widgets['background-color'] || '#ffffff', getTimelineNodeIds);
+    }
     this.renderer.setVisible(this.viewActive && !document.hidden && !needsPerformanceReview);
     this.graphHost.nativeElement.dataset.rendered = String(!needsPerformanceReview && !this.preparingInitialLayout);
     this.graphHost.nativeElement.dataset.updateMs = (performance.now() - start).toFixed(1);
@@ -287,12 +291,23 @@ export class ThreeDComponent extends BaseComponentDirective implements OnInit, A
       this.performanceAdvisorySource = source;
       this.acknowledgedPerformanceTier = 0;
     }
-    // Advisory tiers follow the measured default-style guidance, not hard capacity limits.
     this.performanceAdvisoryTier = this.nodeCount > 2000 || this.linkCount > 4000 ? 2
-      : this.nodeCount > this.recommendedNodeCount || this.linkCount > this.recommendedLinkCount ? 1 : 0;
+      : this.nodeCount > this.advisoryNodeCount || this.linkCount > this.advisoryLinkCount ? 1 : 0;
     const needsReview = this.performanceAdvisoryTier > this.acknowledgedPerformanceTier;
-    this.performanceAdvisoryOpen = this.viewActive && needsReview;
+    this.performanceAdvisoryOpen = this.viewActive && needsReview && !this.filteringFromPerformanceAdvisory;
     return needsReview;
+  }
+
+  openPerformanceFiltering(): void {
+    this.filteringFromPerformanceAdvisory = true;
+    this.performanceAdvisoryOpen = false;
+    this.DisplayGlobalSettingsDialogEvent.emit('Filtering');
+  }
+
+  finishPerformanceFiltering(): void {
+    if (!this.filteringFromPerformanceAdvisory) return;
+    this.filteringFromPerformanceAdvisory = false;
+    this.requestUpdate();
   }
 
   continueInThreeD(): void {
@@ -367,7 +382,7 @@ export class ThreeDComponent extends BaseComponentDirective implements OnInit, A
       .map(([key, count]) => ({ key, label: key === 'null' ? '(Empty)' : key, count }));
     const state = this.commonService.session.style.widgets['3DNet-node-shape-table-state'] ?? {};
     const names = state.names?.[this.settings.nodeShapeField] ?? {};
-    const shapeTree = threeDShapeTree(this.settings.shapeVersion, this.settings.lightingMode);
+    const shapeTree = this.shapeOptions;
     const total = this.shapeCategories.reduce((sum, category) => sum + category.count, 0);
     const rows = this.shapeCategories.map(category => {
       const shape = this.settings.nodeShapeMappings[this.settings.nodeShapeField]?.[category.key] ?? this.settings.nodeShape;
@@ -382,7 +397,7 @@ export class ThreeDComponent extends BaseComponentDirective implements OnInit, A
     this.shapeLegend = {
       fields: this.nodeFields, field: this.settings.nodeShapeField,
       uniformShape: shapeTree.find(option => option.key === this.settings.nodeShape), rows,
-      shapeVersion: this.settings.shapeVersion, lightingMode: this.settings.lightingMode,
+      lightingMode: this.settings.lightingMode,
       headers: { value: String(state.headers?.value ?? `Node ${this.nodeFields.find(field => field.value === this.settings.nodeShapeField)?.label ?? 'Value'}`),
         count: String(state.headers?.count ?? 'Count'), frequency: String(state.headers?.frequency ?? 'Frequency') },
       mode: ['Show', 'Dock', 'Hide'].includes(state.mode) ? state.mode : this.defaultShapeLegendMode(),
@@ -416,29 +431,11 @@ export class ThreeDComponent extends BaseComponentDirective implements OnInit, A
     this.cdref.markForCheck();
   }
 
-  openShapes(event: MouseEvent): void {
-    this.shapeDialogSource = createGlobalSettingsDialogRequest('Styling', event).sourceDialogRect;
-    this.shapeDialogStyle = { width: '540px', maxWidth: '95vw' };
-    this.rebuildFields();
-    this.changeShapeLegend({ type: 'mode', value: this.shapeLegend.mode === 'Hide' ? this.defaultShapeLegendMode() : this.shapeLegend.mode });
-  }
-
   private defaultShapeLegendMode(): 'Show' | 'Dock' {
     const app = this.commonService.visuals.microbeTrace;
     const modes = [this.commonService.session.style.widgets['node-symbol-table-visible'], app?.SelectedNodeShapeTableTypesVariable,
       app?.SelectedNodeColorTableTypesVariable, app?.SelectedLinkColorTableTypesVariable];
     return modes.find(mode => mode === 'Show' || mode === 'Dock') ?? 'Dock';
-  }
-  positionShapeDialog(): void {
-    if (!this.shapeDialogSource) return;
-    requestAnimationFrame(() => {
-      if (this.destroyed || this.shapeLegend.mode !== 'Show') return;
-      const dialog = document.querySelector<HTMLElement>('.threed-shape-settings-dialog');
-      if (!dialog) return;
-      const position = this.commonService.visuals.microbeTrace.getLinkedSettingsDialogPlacement(this.shapeDialogSource, dialog.offsetWidth, dialog.offsetHeight);
-      this.shapeDialogStyle = { ...this.shapeDialogStyle, position: 'fixed', left: `${position.left}px`, top: `${position.top}px`, margin: '0', transform: 'none' };
-      this.cdref.markForCheck();
-    });
   }
   shapeLabel(key: string): string { return THREE_D_NODE_SHAPES.find(shape => shape.value === key)?.label ?? key; }
 
@@ -491,12 +488,6 @@ export class ThreeDComponent extends BaseComponentDirective implements OnInit, A
     this.requestUpdate();
   }
 
-  toggleFrozen(): void {
-    this.layoutFrozen = !this.layoutFrozen;
-    this.zone.runOutsideAngular(() => this.renderer?.setFrozen(this.layoutFrozen));
-    this.persistViewState();
-  }
-
   toggleCameraRotation(): void {
     if (this.loading || this.error || !this.nodeCount) return;
     this.zone.runOutsideAngular(() => this.renderer?.setCameraRotating(!this.cameraRotating));
@@ -516,7 +507,7 @@ export class ThreeDComponent extends BaseComponentDirective implements OnInit, A
   }
   openCenter(): void { this.renderer?.fit(); this.persistViewState(); }
   zoom(factor: number): void { this.renderer?.zoom(factor); this.persistViewState(); }
-  openRefreshScreen(): void { this.layoutFrozen = false; this.zone.runOutsideAngular(() => this.renderer?.recalculate()); }
+  openRefreshScreen(): void { this.zone.runOutsideAngular(() => this.renderer?.recalculate()); }
   openSettings(): void { this.rebuildFields(); this.settingsOpen = !this.settingsOpen; }
   openGlobalColors(event: MouseEvent): void { this.DisplayGlobalSettingsDialogEvent.emit(createGlobalSettingsDialogRequest('Styling', event)); }
   openExport(): void { this.exportError = ''; this.updateExportResolution(); this.exportOpen = true; }
@@ -530,7 +521,7 @@ export class ThreeDComponent extends BaseComponentDirective implements OnInit, A
   updateExportResolution(): void {
     const bounds = this.graphHost?.nativeElement.getBoundingClientRect();
     const scale = Number(this.exportScale);
-    this.exportResolution = bounds && Number.isFinite(scale) && scale >= 0.1 && scale <= 2
+    this.exportResolution = bounds && Number.isFinite(scale) && scale >= this.minExportScale && scale <= this.maxExportScale
       ? `${Math.floor(bounds.width * scale)} x ${Math.floor(bounds.height * scale)}` : '—';
   }
 
@@ -562,7 +553,6 @@ export class ThreeDComponent extends BaseComponentDirective implements OnInit, A
       const parsed = JSON.parse(content);
       const state = readThreeDLayoutFile(parsed, this.renderer.graphData);
       if (parsed.rendering) {
-        this.settings.shapeVersion = parsed.rendering.shapeVersion;
         this.settings.nodeDetail = parsed.rendering.nodeDetail;
         this.settings.lightingMode = parsed.rendering.lightingMode;
         writeThreeDSettings(this.commonService.session.style.widgets, this.settings);
@@ -571,7 +561,7 @@ export class ThreeDComponent extends BaseComponentDirective implements OnInit, A
       (this.commonService.session.meta as any).threeDViewState = { ...state, positions };
       this.needsRestore = true;
       this.requestUpdate();
-      this.layoutImportMessage = 'Layout and camera restored. The layout is frozen to preserve these coordinates.';
+      this.layoutImportMessage = 'Layout and camera restored.';
     } catch (error) {
       this.layoutImportError = error instanceof SyntaxError ? 'The file is not valid JSON.'
         : error instanceof Error ? error.message : 'The layout could not be restored.';
@@ -587,8 +577,10 @@ export class ThreeDComponent extends BaseComponentDirective implements OnInit, A
     try {
       if (!this.renderer || this.error || this.loading || this.renderingDeferred || this.preparingInitialLayout) throw new Error('Wait for the 3D view to finish loading before exporting an image.');
       const scale = Number(this.exportScale);
-      const quality = Number(this.exportQuality);
-      if (!Number.isFinite(scale) || scale < 0.1 || scale > 2) throw new Error('Choose an image scale between 0.1 and 2.');
+      const quality = this.exportFiletype === 'png' ? 1 : Number(this.exportQuality);
+      if (!Number.isFinite(scale) || scale < this.minExportScale || scale > this.maxExportScale) {
+        throw new Error(`Choose an image scale between ${this.minExportScale} and ${this.maxExportScale}.`);
+      }
       if (!Number.isFinite(quality) || quality < 0 || quality > 1) throw new Error('Choose an image quality between 0 and 1.');
       if (!this.exportFiletypes.includes(this.exportFiletype)) throw new Error('Choose PNG, JPEG, or WebP for the image.');
       this.exporting = true;
@@ -600,7 +592,7 @@ export class ThreeDComponent extends BaseComponentDirective implements OnInit, A
       if (this.destroyed) { this.exportService.failExport(); return; }
       if (!this.renderer || this.error || this.loading || this.renderingDeferred || this.preparingInitialLayout) throw new Error('The 3D view is no longer ready to export. Reopen the view and try again.');
       this.exportService.updateExportProgress('Capturing visible network layers', 15);
-      const canvas = this.renderer.snapshot();
+      const canvas = this.renderer.snapshot(scale);
       const bounds = this.graphHost.nativeElement.getBoundingClientRect();
       const shapeTable = this.shapeExportTable.nativeElement.querySelector('table');
       const tables = this.settings.nodeShapeField !== 'None' && this.shapeLegend.mode !== 'Hide' && shapeTable ? [shapeTable] : [];
@@ -623,7 +615,7 @@ export class ThreeDComponent extends BaseComponentDirective implements OnInit, A
   onCanvasKeydown(event: KeyboardEvent): void {
     if (this.preparingInitialLayout) return;
     if (event.key === '+' || event.key === '=') this.zoom(0.8);
-    else if (event.key === '-') this.zoom(1.25);
+    else if (event.key === '-' || event.key === '_') this.zoom(1.25);
     else if (event.key.toLowerCase() === 'f') this.openCenter();
     else if (event.key === 'Escape') this.selectNode(null, { shiftKey: false, ctrlKey: false, metaKey: false });
     else return;

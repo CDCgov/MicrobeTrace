@@ -1,6 +1,6 @@
 /// <reference types="cypress" />
 
-import { installSaveAsCaptureHook, saveSessionFromFileMenu, visitAppAndAcceptEula, writeCapturedDownloadToDisk } from '../../support/journey-helpers';
+import { ensureTwoDNetworkView, installSaveAsCaptureHook, launchAndWaitForProcessing, saveSessionFromFileMenu, visitAppAndAcceptEula, writeCapturedDownloadToDisk } from '../../support/journey-helpers';
 import { applyDeterministicDashboardSplitLayout, openDashboardExportDialog, setDashboardExportFilename } from '../../support/dashboard-helpers';
 import { applyThreeDInvestigationStyling } from '../../support/threed-helpers';
 
@@ -35,8 +35,9 @@ describe('3D Network - shared network and view state', () => {
       const data = win.commonService.session.data;
       const coordinates = data.nodes.map((node: any) => [node._id, node.x, node.y]);
       const endpoints = data.links.map((link: any) => [link.source, link.target]);
-      cy.get('[data-testid="threed-recalculate-button"]').click();
-      cy.get('[data-testid="threed-freeze-button"]').click().should('have.attr', 'aria-pressed', 'true');
+      win.commonService.visuals.threeD.openRefreshScreen();
+      cy.get('[data-testid="threed-freeze-button"]').should('not.exist');
+      cy.get('[data-testid="threed-recalculate-button"]').should('not.exist');
       cy.window().should((current: any) => {
         expect(current.commonService.session.data.nodes.map((node: any) => [node._id, node.x, node.y])).to.deep.equal(coordinates);
         expect(current.commonService.session.data.links.map((link: any) => [link.source, link.target])).to.deep.equal(endpoints);
@@ -45,12 +46,18 @@ describe('3D Network - shared network and view state', () => {
   });
 
   it('synchronizes selection in both directions while the 2D pane is hidden', () => {
+    let unselectedFill: string;
     cy.window().then((win: any) => {
       const service = win.commonService;
-      const ids = service.getVisibleNodes().slice(0, 2).map((node: any) => String(node._id));
-      service.visuals.threeD.selectNode(ids[0], { shiftKey: false, ctrlKey: false, metaKey: false });
-      service.visuals.threeD.selectNode(ids[1], { shiftKey: true, ctrlKey: false, metaKey: false });
-      expect(service.session.data.nodes.filter((node: any) => node.selected).map((node: any) => node._id)).to.have.members(ids);
+      const view = service.visuals.threeD;
+      const { source, target } = view.renderer.graphData.links.find((link: any) => link.source.id !== link.target.id);
+      const ids = [source.id, target.id];
+      unselectedFill = view.renderer.nodes.get(target.id).color;
+      view.settings.highlightNeighbors = true;
+      view.changeSettings();
+      view.selectNode(source.id, { shiftKey: false, ctrlKey: false, metaKey: false });
+      view.selectNode(target.id, { shiftKey: true, ctrlKey: false, metaKey: false });
+      expect(service.session.data.nodes.filter((node: any) => node.selected).map((node: any) => String(node._id))).to.have.members(ids);
       service.visuals.twoD.sigmaRenderer?.selectNodes([ids[1]]);
       if (!service.visuals.twoD.sigmaRenderer) {
         service.session.data.nodes.forEach((node: any) => node.selected = node._id === ids[1]);
@@ -61,11 +68,73 @@ describe('3D Network - shared network and view state', () => {
     cy.get('@selectedId').then(id => {
       cy.window().should((win: any) => {
         const view = win.commonService.visuals.threeD;
-        expect(view.renderer.nodes.get(String(id)).color).to.equal(win.commonService.session.style.widgets['selected-color']);
+        const node = view.renderer.nodes.get(String(id));
+        expect(node.selected).to.equal(true);
+        expect(node.color).to.equal(unselectedFill);
+        const incidentLinks = view.renderer.graphData.links.filter((link: any) =>
+          link.source.id === id || link.target.id === id);
+        expect(incidentLinks).not.to.be.empty;
+        expect(incidentLinks.every((link: any) => link.highlight?.width > link.width)).to.equal(true);
       });
     });
     cy.get('[data-testid="threed-canvas"]').focus().type('{esc}');
-    cy.window().should((win: any) => expect(win.commonService.session.data.nodes.every((node: any) => !node.selected)).to.equal(true));
+    cy.window().should((win: any) => {
+      expect(win.commonService.session.data.nodes.every((node: any) => !node.selected)).to.equal(true);
+      expect(win.commonService.visuals.threeD.renderer.graphData.links.every((link: any) => !link.highlight)).to.equal(true);
+    });
+  });
+
+  it('keeps camera shortcuts and conditional node and shape controls in sync with the view', () => {
+    cy.get('[aria-label="3D Network controls"]').find('button').then($buttons => {
+      expect([...$buttons].map(button => button.dataset.testid)).to.deep.equal([
+        'threed-settings-button', 'threed-export-button', 'threed-drag-mode-toggle',
+        'threed-fit-button', 'threed-reset-camera-button', 'threed-play-button',
+      ]);
+    });
+    cy.get('#threed-help').should('contain.text', 'Hold the right mouse button')
+      .and('contain.text', 'Scroll or press +/− to zoom');
+    cy.get('[data-testid="threed-drag-mode-toggle"]').click();
+    cy.get('#threed-help').should('have.text', 'Drag to pan · Scroll or press +/− to zoom');
+
+    const zoomKey = (key: string) => cy.get('[data-testid="threed-canvas"]').trigger('keydown', { eventConstructor: 'KeyboardEvent', key });
+    const cameraDistance = (win: any): number => {
+      const { position, target } = win.commonService.visuals.threeD.renderer.getState().camera;
+      return Math.hypot(position.x - target.x, position.y - target.y, position.z - target.z);
+    };
+    let initialDistance: number;
+    cy.window().then(win => { initialDistance = cameraDistance(win); });
+    zoomKey('=');
+    cy.window().should(win => expect(cameraDistance(win)).to.be.closeTo(initialDistance * 0.8, 0.001));
+    zoomKey('_');
+    cy.window().should(win => expect(cameraDistance(win)).to.be.closeTo(initialDistance, 0.001));
+
+    cy.get('[data-testid="threed-settings-button"]').click();
+    cy.contains('.p-dialog-title:visible', /^3D Network Settings$/).closest('.p-dialog').within(() => {
+      cy.contains('[role="tab"]', /^Nodes$/).click();
+      cy.contains('button, [role="button"]', 'Labels and Tooltips').click();
+    });
+    const chooseOption = (selector: string, option: RegExp) => {
+      cy.get(selector).click();
+      cy.contains('[role="option"]', option).click();
+    };
+    chooseOption('#threed-node-label', /^None$/);
+    cy.get('#threed-node-label-orientation, #threed-node-label-size').should('not.exist');
+    chooseOption('#threed-node-label', /^ID$/);
+    cy.get('#threed-node-label-orientation').should('be.visible');
+    cy.get('#threed-node-label-size').should('be.visible');
+    cy.contains('.p-dialog-title:visible', /^3D Network Settings$/).closest('.p-dialog').within(() => {
+      cy.contains('button, [role="button"]', 'Show Shapes').should('not.exist');
+      cy.contains('button, [role="button"]', 'Shapes and Sizes').click();
+    });
+    chooseOption('#threed-shape-by', /^None$/);
+    cy.get('#threed-default-shape-label').should('be.visible');
+    chooseOption('#threed-shape-by', /^State$/);
+    cy.get('#threed-default-shape-label').should('not.exist');
+    cy.closeSettingsPane('3D Network Settings');
+    cy.get('[data-testid="threed-shape-legend"] [aria-label="3D Shape By"]').should('be.visible');
+    cy.get('[aria-label="Float 3D shape table"]').click();
+    cy.get('.threed-shape-settings-dialog').should('be.visible')
+      .find('[aria-label="3D Shape By"]').should('not.exist');
   });
 
   it('uses exactly 150 steps and identical coordinates on repeated recalculation', () => {
@@ -112,8 +181,10 @@ describe('3D Network - shared network and view state', () => {
     assertVisibleGraphMatchesSession();
   });
 
-  it('restores the camera, positions, and frozen state after closing and reopening', () => {
-    cy.get('[data-testid="threed-freeze-button"]').click();
+  it('restores the camera and positions from a previously frozen layout when reopening', () => {
+    cy.window().then((win: any) => {
+      win.commonService.visuals.threeD.renderer.setFrozen(true);
+    });
     cy.get('[data-testid="threed-canvas"]').focus().type('+');
     cy.window().then((win: any) => {
       const home = win.commonService.visuals.microbeTrace;
@@ -125,28 +196,73 @@ describe('3D Network - shared network and view state', () => {
     });
     cy.get('[data-testid="threed-view"]').should('not.exist');
     openThreeD();
-    cy.get('[data-testid="threed-freeze-button"]').should('have.attr', 'aria-pressed', 'true');
     cy.get('@savedThreeD').then((saved: any) => {
       cy.window().should((win: any) => {
         const state = win.commonService.visuals.threeD.renderer.getState();
+        expect(state.layoutFrozen).to.equal(true);
         ['x', 'y', 'z'].forEach(axis => expect(state.camera.position[axis]).to.be.closeTo(saved.camera.position[axis], 0.001));
         expect(state.positions).to.deep.equal(saved.positions);
       });
     });
   });
 
-  it('exports the current view as a PNG through the shared export pipeline', () => {
+  it('renders a 4× PNG directly at export resolution and preserves the camera and layout', () => {
+    let expectedBuffer: number[];
+    let exportBuffer: number[];
+    let liveBufferBefore: number[];
+    let liveBufferAfter: number[];
+    let stateBefore: any;
+    let stateAfter: any;
     cy.window().then((win: any) => {
       win.__mtTestSaveAs = cy.stub().as('saveImage');
+      const adapter = win.commonService.visuals.threeD.renderer;
+      const graph = adapter.graph;
+      const graphics = graph.renderer();
+      const render = graphics.render;
+      const liveBuffer = () => [graphics.domElement.width, graphics.domElement.height, graphics.getPixelRatio()];
+      const snapshot = adapter.snapshot;
+      adapter.snapshot = (scale: number) => {
+        expectedBuffer = [graph.width() * 4, graph.height() * 4];
+        liveBufferBefore = liveBuffer();
+        stateBefore = adapter.getState();
+        const result = snapshot.call(adapter, scale);
+        liveBufferAfter = liveBuffer();
+        stateAfter = adapter.getState();
+        return result;
+      };
+      graphics.render = (...args: any[]) => {
+        if (adapter.capturing) {
+          const gl = graphics.getContext();
+          exportBuffer = [gl.drawingBufferWidth, gl.drawingBufferHeight];
+          graphics.render = render;
+        }
+        return render.apply(graphics, args);
+      };
     });
     cy.get('[data-testid="threed-export-button"]').click();
     cy.get('#threed-export-filename').clear().type('3d-regression');
+    cy.contains('.p-dialog-title:visible', /^Export Network Image$/).closest('.p-dialog')
+      .contains('button, [role="button"]', 'Advanced').click();
+    cy.get('#threed-export-scale').should('have.attr', 'max', '4');
+    cy.get('#threed-export-scale').clear().type('4');
     cy.get('[data-testid="threed-export-confirm"]').click();
-    cy.get('@saveImage').should('have.been.calledOnce').then((stub: any) => {
+    cy.get('@saveImage', { timeout: 30000 }).should('have.been.calledOnce').then((stub: any) => {
       const [blob, filename] = stub.firstCall.args;
       expect(filename).to.equal('3d-regression.png');
       expect(blob.type).to.equal('image/png');
       expect(blob.size).to.be.greaterThan(1000);
+      expect(exportBuffer, 'native WebGL buffer during capture').to.deep.equal(expectedBuffer);
+      expect(liveBufferAfter, 'live buffer after capture').to.deep.equal(liveBufferBefore);
+      expect(stateAfter, 'camera and positions after capture').to.deep.equal(stateBefore);
+      cy.window().then(async (win: any) => {
+        const bitmap = await win.createImageBitmap(blob);
+        try {
+          expect(bitmap.width).to.be.at.least(expectedBuffer[0]);
+          expect(bitmap.height).to.be.at.least(expectedBuffer[1]);
+        } finally {
+          bitmap.close();
+        }
+      });
     });
   });
 
@@ -177,7 +293,6 @@ describe('3D Network - shared network and view state', () => {
     const path = `${Cypress.config('downloadsFolder')}/${name}.microbetrace`;
     let expected: any;
     let selected: string;
-    cy.get('[data-testid="threed-freeze-button"]').click();
     cy.window().then((win: any) => applyThreeDInvestigationStyling(win));
     cy.get('[data-testid="threed-camera-yz"]').click();
     cy.window().then((win: any) => {
@@ -197,7 +312,6 @@ describe('3D Network - shared network and view state', () => {
       const view = common.visuals.threeD;
       const state = view.renderer.getState();
       expect(state.positions, 'restored coordinates').to.deep.equal(expected.positions);
-      expect(state.layoutFrozen, 'restored frozen layout').to.equal(true);
       expect(state.camera.projection, 'restored camera projection').to.deep.equal(expected.camera.projection);
       for (const part of ['position', 'target', 'up']) for (const axis of ['x', 'y', 'z']) {
         expect(state.camera[part][axis], `restored camera ${part}.${axis}`).to.be.closeTo(expected.camera[part][axis], 1e-6);
@@ -212,9 +326,6 @@ describe('3D Network - shared network and view state', () => {
   it('includes the rendered 3D graph in a real dashboard PNG', () => {
     applyDeterministicDashboardSplitLayout(['2D Network', '3D Network'], '3D Network');
     cy.get('[data-testid="threed-webgl-canvas"]', { timeout: 30000 }).should('be.visible');
-    cy.get('[data-testid="threed-freeze-button"]').then(button => {
-      if (button.attr('aria-pressed') !== 'true') cy.wrap(button).click();
-    });
     cy.window().then((win: any) => {
       const home = win.commonService.visuals.microbeTrace;
       home.SelectedColorNodesByVariable = 'None'; home.onColorNodesByChanged();
@@ -292,5 +403,41 @@ describe('3D Network - shared network and view state', () => {
       openThreeD();
       assertVisibleGraphMatchesSession();
     }
+  });
+});
+
+describe('3D Network - large graph filtering', () => {
+  it('opens Global Filtering from the warning and renders after applying a smaller subset', () => {
+    visitAppAndAcceptEula({ skipDemoSession: true, dismissWelcomeOverlay: true, extraQuery: { renderer: 'sigma' } });
+    cy.loadFiles([
+      { name: 'performance/average-graph-nodes.csv', datatype: 'node', field1: '_id' },
+      { name: 'performance/average-graph-links.csv', datatype: 'link', field1: 'source', field2: 'target', field3: 'distance' },
+    ]);
+    launchAndWaitForProcessing(60000);
+    ensureTwoDNetworkView();
+    cy.get('[data-testid="app-view-menu-button"]').click();
+    cy.get('[data-testid="app-view-menu-3d-network"]').click();
+
+    const warning = () => cy.contains('.p-dialog-title:visible', /^Large network in 3D$/, { timeout: 30000 });
+    const settings = () => cy.contains('.p-dialog-title:visible', /^Global Settings$/).closest('.p-dialog');
+    const openFiltering = () => {
+      warning().should('be.visible');
+      cy.get('[data-testid="threed-performance-filter"]').click();
+      warning().should('not.exist');
+      settings().should('be.visible').contains('[role="tab"]', /^Filtering$/).should('have.attr', 'aria-selected', 'true');
+    };
+    openFiltering();
+    settings().find('.p-dialog-close-button').click();
+    openFiltering();
+    settings().contains('button, [role="button"]', /^Subset Nodes$/).click();
+    cy.get('[data-testid="network-subset-node-field"]').select('subtype');
+    cy.get('[data-testid="network-subset-node-value"]').type('A');
+    cy.get('[data-testid="network-subset-apply"]').click();
+    cy.get('[data-testid="network-subset-active"]').should('be.visible');
+    settings().find('.p-dialog-close-button').click();
+    warning().should('not.exist');
+    cy.get('[data-testid="threed-canvas"]', { timeout: 30000 }).should('have.attr', 'data-rendered', 'true');
+    cy.get('[data-testid="threed-counts"]').should('contain.text', '200 nodes');
+    assertVisibleGraphMatchesSession();
   });
 });

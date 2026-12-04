@@ -1,5 +1,7 @@
 import { normalizeNodeStyleCategoryValue } from '@app/contactTraceCommonServices/color-mapping.service';
-import { formatNetworkLinkDistance, formatNetworkLinkDistanceLabel, getNetworkLinkExtremities, hasVisibleNetworkLinkDistance, isNetworkFlagEnabled } from '@app/contactTraceCommonServices/network-link-presentation';
+import { formatNetworkLinkDistance, formatNetworkLinkDistanceLabel, getNetworkLinkExtremities, hasVisibleNetworkLinkDistance, isNetworkFlagEnabled, scaleNetworkValue } from '@app/contactTraceCommonServices/network-link-presentation';
+
+export const THREE_D_DEFAULT_LIGHTING_MODE = 'camera';
 
 export interface ThreeDPoint {
   x: number;
@@ -16,7 +18,6 @@ export interface ThreeDViewState {
 }
 
 export interface ThreeDSettings {
-  shapeVersion: 1 | 2;
   nodeDetail: 'auto' | 'balanced' | 'fine';
   lightingMode: 'fixed' | 'camera';
   nodeShape: ThreeDNodeShape;
@@ -48,6 +49,7 @@ export interface ThreeDSettings {
   linkArrows: boolean;
   linkBidirectional: boolean;
   // Shared display preferences are read here but never written by writeThreeDSettings.
+  selectionColor: string;
   distanceMetric: string;
   distanceDisplayFormat: string;
   highlightNeighbors: boolean;
@@ -57,6 +59,7 @@ export interface ThreeDNode {
   id: string;
   shape: ThreeDNodeShape;
   color: string;
+  selected?: boolean;
   value: number;
   tooltip: string;
   radius?: number;
@@ -132,6 +135,8 @@ export interface ThreeDLink extends ThreeDLinkColors {
   label?: string;
   targetArrow?: boolean;
   sourceArrow?: boolean;
+  /** Temporary display style for a link incident to a selected node. */
+  highlight?: { color: string; width: number };
 }
 
 export interface ThreeDGraphData {
@@ -188,10 +193,10 @@ function tooltipFields(value: unknown, fallback: string): string[] {
 
 // Retain Classic's widget names so style/session imports keep their 3D settings.
 export function readThreeDSettings(widgets: Record<string, any>): ThreeDSettings {
+  const savedLighting = widgets['3DNet-lighting-mode'];
   return {
-    shapeVersion: widgets['3DNet-shape-version'] === 1 ? 1 : 2,
     nodeDetail: ['auto', 'balanced', 'fine'].includes(widgets['3DNet-node-detail']) ? widgets['3DNet-node-detail'] : 'balanced',
-    lightingMode: widgets['3DNet-lighting-mode'] === 'camera' ? 'camera' : 'fixed',
+    lightingMode: savedLighting === 'fixed' || savedLighting === 'camera' ? savedLighting : THREE_D_DEFAULT_LIGHTING_MODE,
     nodeShape: validShape(widgets['3DNet-node-shape']) ? widgets['3DNet-node-shape'] : 'sphere',
     nodeShapeField: String(widgets['3DNet-node-shape-variable'] ?? 'None'),
     nodeShapeMappings: readShapeMappings(widgets['3DNet-node-shape-mappings']),
@@ -222,6 +227,7 @@ export function readThreeDSettings(widgets: Record<string, any>): ThreeDSettings
     linkLength: bounded(widgets['3DNet-link-length'], 50, 20, 170),
     linkArrows: isNetworkFlagEnabled(widgets['3DNet-link-directed']),
     linkBidirectional: isNetworkFlagEnabled(widgets['3DNet-link-bidirectional']),
+    selectionColor: String(widgets['selected-color'] || '#ff6600'),
     distanceMetric: String(widgets['default-distance-metric'] || ''),
     distanceDisplayFormat: String(widgets['tn93-distance-display-format'] || 'decimal'),
     highlightNeighbors: widgets['3DNet-node-highlight'] === true,
@@ -229,7 +235,7 @@ export function readThreeDSettings(widgets: Record<string, any>): ThreeDSettings
 }
 
 export function writeThreeDSettings(widgets: Record<string, any>, settings: ThreeDSettings): void {
-  widgets['3DNet-shape-version'] = settings.shapeVersion;
+  delete widgets['3DNet-shape-version'];
   widgets['3DNet-node-detail'] = settings.nodeDetail;
   widgets['3DNet-lighting-mode'] = settings.lightingMode;
   widgets['3DNet-node-shape'] = settings.nodeShape;
@@ -268,7 +274,8 @@ function fieldText(record: any, field: string): string {
   if (field === 'source_id') return threeDNodeId(record.source);
   if (field === 'target_id') return threeDNodeId(record.target);
   const value = record[field];
-  return value == null ? '' : Array.isArray(value) ? value.join(', ') : String(value);
+  if (value == null || value === '') return 'null';
+  return Array.isArray(value) ? value.join(', ') : String(value);
 }
 
 function tooltip(record: any, fields: string[], text = fieldText): string {
@@ -277,19 +284,17 @@ function tooltip(record: any, fields: string[], text = fieldText): string {
     : text(record, field)).join('\n');
 }
 
-function scaledValues(records: any[], field: string, min: number, max: number, reciprocal = false): (record: any) => number {
+function scaledValues(records: any[], field: string, rangeStart: number, rangeEnd: number, reciprocal = false): (record: any) => number {
   const numeric = (record: any) => {
     const value = record[field];
-    const number = value == null || value === '' || typeof value === 'boolean' ? NaN : Number(value);
-    return Number.isFinite(number) ? reciprocal ? number > 0 ? 1 / number : NaN : number : NaN;
+    return value == null || value === '' || typeof value === 'boolean' ? NaN : Number(value);
   };
   let low = Infinity, high = -Infinity;
   records.forEach(record => { const n = numeric(record); if (Number.isFinite(n)) { low = Math.min(low, n); high = Math.max(high, n); } });
-  const floor = Math.min(min, max), ceiling = Math.max(min, max);
   return record => {
     const n = numeric(record);
-    if (!Number.isFinite(n)) return floor;
-    return high > low ? floor + (ceiling - floor) * (n - low) / (high - low) : (floor + ceiling) / 2;
+    if (!Number.isFinite(n)) return Math.min(rangeStart, rangeEnd);
+    return scaleNetworkValue(n, low, high, rangeStart, rangeEnd, reciprocal);
   };
 }
 
@@ -320,6 +325,7 @@ export function buildThreeDGraph(
     node.shape = settings.nodeShapeField !== 'None' && mapping && Object.prototype.hasOwnProperty.call(mapping, category)
       ? mapping[category] : settings.nodeShape;
     node.color = nodeColor(source);
+    node.selected = Boolean(source.selected);
     node.value = Number.isFinite(rawValue) && rawValue > 0 ? rawValue : 1;
     node.radius = settings.nodeSizeField === 'None' ? settings.nodeSize : nodeRadius(source);
     node.label = fieldText(source, settings.nodeLabelField);
@@ -343,8 +349,7 @@ export function buildThreeDGraph(
       width: settings.linkWidthField === 'None' ? settings.linkWidth : linkWidth(source),
       targetArrow: arrows.head === 'arrow', sourceArrow: arrows.tail === 'arrow',
       label: settings.linkLabelField === 'distance' ? formatNetworkLinkDistanceLabel(source, settings, settings.linkLabelDecimals)
-        : settings.linkLabelField === 'None' ? '' : typeof source[settings.linkLabelField] === 'number'
-        ? source[settings.linkLabelField].toFixed(settings.linkLabelDecimals) : fieldText(source, settings.linkLabelField),
+        : fieldText(source, settings.linkLabelField),
     });
   });
   return { nodes: renderedNodes, links: renderedLinks };

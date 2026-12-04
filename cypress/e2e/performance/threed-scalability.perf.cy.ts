@@ -140,7 +140,7 @@ describeThreeD('3D Network opt-in capacity benchmark', { retries: 0, numTestsKep
         }, { once: true });
       });
       launchAndWaitForProcessing(180000);
-      if (nodes > 750 || links > 1500) {
+      if (nodes > 1500 || links > 3000) {
         cy.get('[data-testid="threed-performance-continue"]', { timeout: 30000 }).should('be.visible').click();
       }
       cy.window({ timeout: 180000 }).should(win => {
@@ -228,7 +228,7 @@ describeThreeD('3D Network opt-in capacity benchmark', { retries: 0, numTestsKep
         metrics.layoutTotalTicks = ticks;
         expect(ticks, 'complete deterministic layout iteration budget').to.equal(150);
         graph.onEngineStop(originalStop).onEngineTick(originalTick);
-        if (!view.layoutFrozen) view.toggleFrozen();
+        view.renderer.setFrozen(true);
         view.openCenter();
         await wait(700); // Complete the normal fit-camera transition before sampling.
         await waitForPaint(nodes, links);

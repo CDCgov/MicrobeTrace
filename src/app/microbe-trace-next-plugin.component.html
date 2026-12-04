@@ -514,6 +514,7 @@
     [baseZIndex]="GlobalSettingsDialogBaseZIndex"
     [style]="GlobalSettingsDialogStyle"
     [keepInViewport]="true"
+    (onHide)="commonService.visuals.threeD?.finishPerformanceFiltering()"
     header="Global Settings" >
     <div class="modal-dialog" role="document">
       <div class="modal-content">

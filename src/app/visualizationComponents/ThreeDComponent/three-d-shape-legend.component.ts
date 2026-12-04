@@ -5,7 +5,6 @@ import { StyleKeyTableRow, StyleKeyTableSortColumn } from '../KeyTablesComponent
 import { threeDShapeTree, threeDShapePreview } from './three-d-shape-previews';
 
 export interface ThreeDShapeLegendModel {
-  shapeVersion?: 1 | 2;
   lightingMode?: 'fixed' | 'camera';
   fields: Array<{ label: string; value: string }>;
   field: string;
@@ -34,8 +33,10 @@ export type ThreeDShapeLegendChange =
       <div class="key-table-card__header">
         <div class="key-table-card__identity"><h5>3D Node Shapes</h5><span class="key-table-card__scope">3D Network</span></div>
         <div class="key-table-card__controls">
-          <p-select class="key-table-card__select" [options]="model.fields" optionLabel="label" optionValue="value" appendTo="body"
-            ariaLabel="3D Shape By" [ngModel]="model.field" (ngModelChange)="change.emit({type:'field',value:$event})"></p-select>
+          @if (model.mode === 'Dock') {
+            <p-select class="key-table-card__select" [options]="model.fields" optionLabel="label" optionValue="value" appendTo="body"
+              ariaLabel="3D Shape By" [ngModel]="model.field" (ngModelChange)="change.emit({type:'field',value:$event})"></p-select>
+          }
           <div class="key-table-card__menu-anchor">
             <button type="button" title="Settings" aria-label="3D shape table settings" class="btn btn-sm btn-clean btn-icon btn-icon-md" (click)="menuOpen = !menuOpen; $event.stopPropagation()"><i class="pi pi-cog"></i></button>
             <div class="dropdown-menu key-table-card__menu" [class.show]="menuOpen" (click)="$event.stopPropagation()">
@@ -57,7 +58,9 @@ export type ThreeDShapeLegendChange =
               [panelStyle]="{width:'23rem'}" ariaLabel="Default 3D shape" [ngModel]="model.uniformShape" (ngModelChange)="change.emit({type:'shape',value:$event?.data?.key})">
               <ng-template #value let-node><span class="shape-tree-value"><img [src]="node?.data?.previewSrc" alt=""><span>{{node?.data?.name}}</span></span></ng-template>
             </p-tree-select>
-            <p class="key-table-card__empty">Choose a value for Shape By to configure category assignments.</p>
+            @if (model.mode === 'Show') {
+              <p class="key-table-card__empty">Use Shape By in 3D Network Settings to assign shapes by category.</p>
+            }
           </div>
         } @else {
           <div class="key-table-card__table">
@@ -78,8 +81,8 @@ export class ThreeDShapeLegendComponent {
   @Input() model: ThreeDShapeLegendModel;
   @Input() tableId = 'threed-shape-table';
   @Output() change = new EventEmitter<ThreeDShapeLegendChange>();
-  get shapes(): TreeNode[] { return threeDShapeTree(this.model?.shapeVersion ?? 2, this.model?.lightingMode ?? 'fixed'); }
-  preview = (shape: string) => threeDShapePreview(shape, this.model?.shapeVersion ?? 2, this.model?.lightingMode ?? 'fixed');
+  get shapes(): TreeNode[] { return threeDShapeTree(this.model.lightingMode); }
+  preview = (shape: string) => threeDShapePreview(shape, this.model.lightingMode);
   shapePassThrough = NODE_SHAPE_TREE_SELECT_PASS_THROUGH;
   menuOpen = false;
   @HostListener('document:click') closeMenu(): void { this.menuOpen = false; }

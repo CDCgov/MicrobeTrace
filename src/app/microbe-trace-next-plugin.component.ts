@@ -6487,10 +6487,6 @@ ${warnings.join('\n')}`,
             });
     }
 
-    public getLinkedSettingsDialogPlacement(sourceRect: DialogRectSnapshot, width: number, height: number): { top: number; left: number } {
-        return this.findBestGlobalSettingsDialogPlacement(sourceRect, width, height);
-    }
-
     private findBestGlobalSettingsDialogPlacement(
         sourceRect: DialogRectSnapshot,
         dialogWidth: number,
@@ -6728,7 +6724,7 @@ ${warnings.join('\n')}`,
                 this.showExport = true;
                 this.showCenter = true;
                 this.showPinAllNodes = false;
-                this.showRefresh = true;
+                this.showRefresh = false;
                 this.showButtonGroup = false;
                 this.showSorting = false;
                 break;

@@ -71,7 +71,7 @@ export class ThreeDNodeObjects {
     this.materials.forEach((material, key) => {
       if (!colors.has(key)) { material.dispose(); this.materials.delete(key); }
     });
-    const frameKeys = new Set(settings?.nodeBorderWidth ? nodes.map(node => this.frameMaterialKey(node)) : []);
+    const frameKeys = new Set(nodes.filter(node => this.borderWidth(node) > 0).map(node => this.frameMaterialKey(node)));
     this.frameMaterials.forEach((material, key) => {
       if (!frameKeys.has(key)) { material.dispose(); this.frameMaterials.delete(key); }
     });
@@ -101,7 +101,8 @@ export class ThreeDNodeObjects {
       this.batchDirty = true;
       return;
     }
-    if (this.settings?.nodeBorderWidth) {
+    const width = this.borderWidth(node);
+    if (width > 0) {
       if (!frame) {
         frame = new this.frameClasses.LineSegments2(this.frameGeometry(node.shape, detail), this.frameMaterial(node));
         frame.name = 'node-frame';
@@ -112,7 +113,7 @@ export class ThreeDNodeObjects {
       frame.material = this.frameMaterial(node);
       frame.visible = (frame.geometry.getAttribute('instanceStart')?.count ?? 0) > 0;
     } else if (frame) mesh.remove(frame);
-    if (this.settings?.nodeBorderWidth && this.needsOutline(node.shape)) {
+    if (width > 0 && !facetedThreeDShape(node.shape)) {
       const geometry = this.outlineGeometry(node.shape, detail);
       if (!outline) {
         outline = new this.three.Mesh(geometry, this.outlineMaterial(node));
@@ -121,8 +122,6 @@ export class ThreeDNodeObjects {
       outline.geometry = geometry; outline.material = this.outlineMaterial(node);
     } else if (outline) mesh.remove(outline);
   }
-
-  private needsOutline(shape: ThreeDNodeShape): boolean { return this.settings?.shapeVersion === 1 || !facetedThreeDShape(shape); }
 
   private outlineGeometry(shape: ThreeDNodeShape, detail: ThreeDMeshDetail): Three.BufferGeometry {
     const key = this.geometryKey(shape, detail);
@@ -154,10 +153,11 @@ export class ThreeDNodeObjects {
           const mesh = this.meshes.get(node.id);
           if (!mesh?.userData.threeDBatched) return;
           const detail = mesh.userData.threeDDetail as ThreeDMeshDetail;
+          const width = this.borderWidth(node);
           entries.push({ mesh, geometry: mesh.geometry, color: this.material(node).color,
-            frame: this.settings?.nodeBorderWidth ? this.frameGeometry(node.shape, detail) : undefined,
-            outline: this.settings?.nodeBorderWidth && this.needsOutline(node.shape) ? this.outlineGeometry(node.shape, detail) : undefined,
-            width: this.settings?.nodeBorderWidth ?? 0 });
+            frame: width > 0 ? this.frameGeometry(node.shape, detail) : undefined,
+            outline: width > 0 && !facetedThreeDShape(node.shape) ? this.outlineGeometry(node.shape, detail) : undefined,
+            width, borderColor: this.selectionBorderColor(node) });
         });
         this.batches.sync(entries); this.batchDirty = false;
       }
@@ -178,6 +178,10 @@ export class ThreeDNodeObjects {
     });
   }
 
+  withExportLabelTextures(scale: number, maxTextureSize: number, render: () => void): void {
+    this.labels.withExportTextures((this.settings?.nodeLabelSize ?? 16) * scale, maxTextureSize, render);
+  }
+
   private updateLabel(mesh: Three.Mesh, node: ThreeDNode, radius: number): void {
     const fontSize = this.settings?.nodeLabelSize ?? 16;
     const height = this.labelView ? labelWorldHeight(this.labelView, node, fontSize) : fontSize / 4;
@@ -193,7 +197,7 @@ export class ThreeDNodeObjects {
   }
 
   private materialKey(node: ThreeDNode): string {
-    return JSON.stringify([node.color, facetedThreeDShape(node.shape), this.dimmed.has(node.id), Boolean(this.settings?.nodeBorderWidth)]);
+    return JSON.stringify([node.color, facetedThreeDShape(node.shape), this.dimmed.has(node.id), this.borderWidth(node) > 0]);
   }
 
   private material(node: ThreeDNode): Three.MeshLambertMaterial {
@@ -205,7 +209,7 @@ export class ThreeDNodeObjects {
         color: parsed?.formatHex() ?? node.color,
         opacity: (parsed?.opacity ?? 1) * (this.dimmed.has(node.id) ? 0.12 : 1), transparent: (parsed?.opacity ?? 1) < 1 || this.dimmed.has(node.id),
         flatShading: facetedThreeDShape(node.shape), vertexColors: facetedThreeDShape(node.shape),
-        polygonOffset: Boolean(this.settings?.nodeBorderWidth), polygonOffsetFactor: 1, polygonOffsetUnits: 1,
+        polygonOffset: this.borderWidth(node) > 0, polygonOffsetFactor: 1, polygonOffsetUnits: 1,
       });
       this.materials.set(key, material);
     }
@@ -226,8 +230,20 @@ export class ThreeDNodeObjects {
     return geometry;
   }
 
+  private borderWidth(node: ThreeDNode): number {
+    return this.settings?.nodeBorderWidth || (node.selected ? 2 : 0);
+  }
+
+  private selectionBorderColor(node: ThreeDNode): string | undefined {
+    return node.selected ? this.settings?.selectionColor ?? '#ff6600' : undefined;
+  }
+
+  private borderOpacity(node: ThreeDNode): number {
+    return node.selected ? 1 : (parseColor(node.color)?.opacity ?? 1) * (this.dimmed.has(node.id) ? 0.12 : 1);
+  }
+
   private frameMaterialKey(node: ThreeDNode): string {
-    return JSON.stringify([(parseColor(node.color)?.opacity ?? 1) * (this.dimmed.has(node.id) ? 0.12 : 1), this.settings.nodeBorderWidth]);
+    return JSON.stringify([this.selectionBorderColor(node), this.borderOpacity(node), this.borderWidth(node)]);
   }
 
   private frameMaterial(node: ThreeDNode): LineMaterial {
@@ -235,8 +251,8 @@ export class ThreeDNodeObjects {
     let material = this.frameMaterials.get(key);
     if (!material) {
       material = new this.frameClasses.LineMaterial({
-        color: '#222222', linewidth: this.settings.nodeBorderWidth, worldUnits: false,
-        opacity: (parseColor(node.color)?.opacity ?? 1) * (this.dimmed.has(node.id) ? 0.12 : 1),
+        color: this.selectionBorderColor(node) ?? '#222222', linewidth: this.borderWidth(node), worldUnits: false,
+        opacity: this.borderOpacity(node),
         transparent: true, depthTest: true, depthWrite: false,
       });
       this.frameMaterials.set(key, material);
@@ -250,9 +266,9 @@ export class ThreeDNodeObjects {
     let material = this.outlineMaterials.get(key);
     if (!material) {
       material = new this.three.ShaderMaterial({
-        uniforms: { resolution: { value: this.resolution }, width: { value: this.settings.nodeBorderWidth },
-          color: { value: new this.three.Color('#243c42') },
-          opacity: { value: (parseColor(node.color)?.opacity ?? 1) * (this.dimmed.has(node.id) ? 0.12 : 1) } },
+        uniforms: { resolution: { value: this.resolution }, width: { value: this.borderWidth(node) },
+          color: { value: new this.three.Color(this.selectionBorderColor(node) ?? '#243c42') },
+          opacity: { value: this.borderOpacity(node) } },
         vertexShader: threeDOutlineVertex, fragmentShader: threeDOutlineFragment,
         side: this.three.BackSide, transparent: true, depthTest: true, depthWrite: false,
       });
@@ -261,13 +277,13 @@ export class ThreeDNodeObjects {
     return material;
   }
 
-  private geometryKey(shape: ThreeDNodeShape, detail: ThreeDMeshDetail): string { return `${this.settings?.shapeVersion ?? 2}:${detail}:${shape}`; }
+  private geometryKey(shape: ThreeDNodeShape, detail: ThreeDMeshDetail): string { return `${detail}:${shape}`; }
 
   private geometry(shape: ThreeDNodeShape, detail: ThreeDMeshDetail = 'balanced'): Three.BufferGeometry {
     const key = this.geometryKey(shape, detail);
     let geometry = this.geometries.get(key);
     if (geometry) return geometry;
-    geometry = createThreeDNodeGeometry(this.three, shape, { version: this.settings?.shapeVersion ?? 2, detail });
+    geometry = createThreeDNodeGeometry(this.three, shape, detail);
     this.geometries.set(key, geometry);
     return geometry;
   }
