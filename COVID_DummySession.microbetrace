@@ -11155,7 +11155,7 @@
             "node-color-table-counts": true,
             "node-color-table-frequencies": false,
             "node-color-variable": "State",
-            "node-highlight": true,
+            "node-highlight": false,
             "node-label-size": 16,
             "node-label-variable": "None",
             "node-radius": 20,
