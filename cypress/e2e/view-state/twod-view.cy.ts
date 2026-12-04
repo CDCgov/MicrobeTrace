@@ -641,17 +641,18 @@ describe('2D Network - Settings Pane Interactions', () => {
         cy.get('.grid-overlay').should('have.class', 'hidden');
     });
 
-    it('should toggle neighbor highlighting', () => {
+    it('should start with neighbor highlighting off and allow toggling it', () => {
         cy.get('@dialogContainer').find('.tab-pane.active').contains('p-accordion-panel', 'Display').click();
-      
-        // The maintained sample session persists neighbor highlighting as enabled.
+
+        cy.window().its('commonService.session.style.widgets.node-highlight').should('be.false');
+        cy.get('@dialogContainer').find(selector.neighborHighlightToggle)
+          .contains('p-togglebutton', 'Normal').should('have.attr', 'aria-pressed', 'true');
+
+        cy.get('@dialogContainer').find(selector.neighborHighlightToggle).contains('Highlighted').click();
         cy.window().its('commonService.session.style.widgets.node-highlight').should('be.true');
 
         cy.get('@dialogContainer').find(selector.neighborHighlightToggle).contains('Normal').click();
         cy.window().its('commonService.session.style.widgets.node-highlight').should('be.false');
-
-        cy.get('@dialogContainer').find(selector.neighborHighlightToggle).contains('Highlighted').click();
-        cy.window().its('commonService.session.style.widgets.node-highlight').should('be.true');
     });
   });
 
