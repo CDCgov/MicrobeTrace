@@ -68,6 +68,7 @@
         <button class="navbar-item" data-testid="app-view-menu-button" mat-button [matMenuTriggerFor]="viewMenu"><i class="far nav-icon flaticon-web"></i>View<span class="dropdown-symbol">&#9660;</span></button>
         <mat-menu #viewMenu="matMenu" overlapTrigger="false">
           <button data-testid="app-view-menu-2d-network" mat-menu-item (click)="Viewclick('2D Network')">2D Network</button>
+          <button data-testid="app-view-menu-3d-network" mat-menu-item (click)="Viewclick('3D Network')">3D Network</button>
           @if (allelicTreeEnabled) {
             <button data-testid="app-view-menu-allelic-tree" mat-menu-item (click)="Viewclick('Allelic Tree')">Allelic Tree</button>
           }
@@ -499,6 +500,7 @@
     </mat-menu>
     <mat-menu #viewMenuBottom="matMenu" overlapTrigger="false">
       <button mat-menu-item (click)="updateLaunchView('2D Network')">2D Network</button>
+      <button mat-menu-item (click)="updateLaunchView('3D Network')">3D Network</button>
       <button mat-menu-item (click)="updateLaunchView('Table')">Table</button>
       <button mat-menu-item (click)="updateLaunchView('Network Statistics')">Network Statistics</button>
       <button mat-menu-item (click)="updateLaunchView('Cluster Priorities')">Cluster Priorities</button>
@@ -512,6 +514,7 @@
     [baseZIndex]="GlobalSettingsDialogBaseZIndex"
     [style]="GlobalSettingsDialogStyle"
     [keepInViewport]="true"
+    (onHide)="commonService.visuals.threeD?.finishPerformanceFiltering()"
     header="Global Settings" >
     <div class="modal-dialog" role="document">
       <div class="modal-content">
@@ -1445,7 +1448,7 @@
                       </div>
                     }
                   </div>
-                  <div class="timeline-settings-footnote">Available in 2D Network, Map, and Bubble views.</div>
+                  <div class="timeline-settings-footnote">Timeline playback is available in 2D Network, 3D Network, Map, and Bubble views. Change highlighting is available in 2D Network, Map, and Bubble views.</div>
                 </div>
               </tab>
             </tabset>

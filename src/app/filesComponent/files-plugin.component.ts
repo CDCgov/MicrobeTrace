@@ -118,6 +118,7 @@ export class FilesComponent extends BaseComponentDirective implements OnInit, On
   SelectedDefaultViewVariable: string = "2D Network";
   readonly DefaultViewOptions: string[] = [
     '2D Network',
+    '3D Network',
     'Allelic Tree',
     'Transmission Chain Explorer',
     'Epi Curve',

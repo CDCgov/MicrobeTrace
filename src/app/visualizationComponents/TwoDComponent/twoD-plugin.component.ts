@@ -5,6 +5,7 @@ import { Injector, Component, Output, OnChanges, SimpleChange, EventEmitter, OnI
 import { AppComponentBase } from '@shared/common/app-component-base';
 import { EventManager } from '@angular/platform-browser';
 import { CommonService } from '../../contactTraceCommonServices/common.service';
+import { getNetworkLinkExtremities, hasVisibleNetworkLinkDistance, scaleNetworkValue } from '@app/contactTraceCommonServices/network-link-presentation';
 import * as d3 from 'd3';
 import { Clipboard } from '@angular/cdk/clipboard';
 import { SelectItem } from 'primeng/api';
@@ -1819,26 +1820,8 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Aft
         }
     }
 
-    private isTruthyNetworkFlag(value: any): boolean {
-        if (value === true) return true;
-        if (value === false || value === null || value === undefined) return false;
-        if (typeof value === 'number') return value !== 0;
-        if (typeof value === 'string') {
-            return ['true', '1', 'yes', 'y'].includes(value.trim().toLowerCase());
-        }
-        return false;
-    }
-
     private getSigmaLinkExtremities(link: any): { head: 'arrow' | 'none'; tail: 'arrow' | 'none' } {
-        const directed = this.isTruthyNetworkFlag(this.widgets['link-directed'])
-            && this.isTruthyNetworkFlag(link?.directed);
-        const bidirectional = directed
-            && this.isTruthyNetworkFlag(this.widgets['link-bidirectional'])
-            && this.isTruthyNetworkFlag(link?.bidirectional);
-        return {
-            head: directed ? 'arrow' : 'none',
-            tail: bidirectional ? 'arrow' : 'none'
-        };
+        return getNetworkLinkExtremities(link, this.widgets['link-directed'], this.widgets['link-bidirectional']);
     }
 
     private syncSigmaSelection(selectedIds: ReadonlySet<string>): void {
@@ -7035,7 +7018,6 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Aft
 
     private formatLinkDistanceForDisplay(value: any, decimalLength?: number): string {
         const numericValue = Number(value);
-
         if (!Number.isFinite(numericValue)) {
             return `${value ?? ''}`;
         }
@@ -7092,26 +7074,17 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Aft
             if (this.debugMode) {
                 console.log('cluster link: ', link);
             }
-            const labelValue = link[labelVariable];
-            // check if link has a distance origin and if the distance origin is included in the link.origin array, if not then the label should be 0
-            if (link.distanceOrigin && !link.origin.includes(link.distanceOrigin)) {
+            if (!hasVisibleNetworkLinkDistance(link)) {
                 return { text: '' };
-            } else if (!link.hasDistance) {
-                return { text: '' }
             }
-
-            if (typeof labelValue === 'number' || !isNaN(parseFloat(labelValue))) {
-                if (String(this.widgets['default-distance-metric'] || '').toLowerCase() === 'snps') {
-                    return { text: this.formatLinkDistanceForDisplay(labelValue) };
-                } else {
-                    return (labelValue != 0)
-                        ? { text: this.formatLinkDistanceForDisplay(labelValue, this.widgets['link-label-decimal-length']) }
-                        : { text: '' };
-                }
-            } else {
-
-                return { text: labelValue };
+            const value = link.distance;
+            if (typeof value !== 'number' && Number.isNaN(parseFloat(value))) {
+                return { text: String(value ?? '') };
             }
+            if (String(this.widgets['default-distance-metric'] || '').toLowerCase() === 'snps') {
+                return { text: this.formatLinkDistanceForDisplay(value) };
+            }
+            return { text: Number(value) === 0 ? '' : this.formatLinkDistanceForDisplay(value, this.widgets['link-label-decimal-length']) };
 
         }
     }
@@ -8372,15 +8345,7 @@ private updateArrowStyles(): void {
      * @returns The scaled width.
      */
     linearScale(value: number, dataMin: number, dataMax: number, minWidth: number, maxWidth: number, reciprocal: boolean): number {
-        if (dataMax === dataMin) {
-            // Avoid division by zero; return average width
-            return (minWidth + maxWidth) / 2;
-        }
-        let scaledValue = (value - dataMin) / (dataMax - dataMin);
-        if (reciprocal) {
-            scaledValue = 1 - scaledValue;
-        }
-        return scaledValue * (maxWidth - minWidth) + minWidth;
+        return scaleNetworkValue(value, dataMin, dataMax, minWidth, maxWidth, reciprocal);
     }
 
     /**
