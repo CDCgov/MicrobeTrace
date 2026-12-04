@@ -82,6 +82,9 @@ describe('Journey Flow - Evidence-aware connections', () => {
       cy.get('[data-testid="connection-evidence-contact-field"]').should('exist');
       cy.get('[data-testid="connection-evidence-geography-field"]').should('exist');
       cy.get('[data-testid="connection-evidence-temporal-field"]').should('exist');
+      cy.contains('not the probability of transmission').then(($note) => {
+        $note.get(0).scrollIntoView({ block: 'center' });
+      });
       cy.contains('not the probability of transmission').should('be.visible');
     });
   });
