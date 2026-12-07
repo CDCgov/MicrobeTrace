@@ -477,6 +477,7 @@ describe('Journey Flow - 2D uploaded timeline controls', () => {
     clickTimelineSliderAtDate(midCheckpoint.date);
     waitForTwoDRenderIdle();
     assertNoRuntimeErrorBanner();
+    assertProcessingModalClosed();
     assertTwoDTimelineNodeMembershipAligned();
     assertRenderedLogicalLinkCountMatchesMetric();
 

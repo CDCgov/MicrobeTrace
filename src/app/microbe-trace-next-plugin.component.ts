@@ -1177,11 +1177,9 @@ export class MicrobeTraceNextHomeComponent extends AppComponentBase implements A
 
     private getSerializableDashboardLayout(): any | undefined {
         const savedLayout = this._goldenLayoutHostComponent?.goldenLayout?.saveLayout?.();
-        const componentCount = this.getOpenDashboardEntries()
-            .filter((entry) => entry.label !== 'Files')
-            .length;
+        const hasDashboardView = this.getOpenDashboardEntries().some(entry => entry.label !== 'Files');
 
-        if (!savedLayout?.root || componentCount <= 1) {
+        if (!savedLayout?.root || !hasDashboardView) {
             return undefined;
         }
 
@@ -2393,9 +2391,10 @@ export class MicrobeTraceNextHomeComponent extends AppComponentBase implements A
             this.SelectedApplyStyleVariable = '';
             this.cdref.markForCheck();
         };
-        reader.onload = e => {
+        reader.onload = () => {
+            const previousStyle = this.commonService.session.style;
             try {
-                const style = JSON.parse(String((e as any).target.result ?? ''));
+                const style = JSON.parse(String(reader.result ?? ''));
                 const validation = validateStyleFileSchema(style);
                 if (!validation.valid) {
                     this.styleFileStatus = {
@@ -2406,7 +2405,8 @@ export class MicrobeTraceNextHomeComponent extends AppComponentBase implements A
                     return;
                 }
 
-                this.commonService.applyStyle(style);
+                const defaultStyle = this.commonService.sessionSkeleton().style;
+                this.commonService.applyStyle({ ...defaultStyle, ...style });
                 this.applyStyleFileSettings();
                 this.styleFileStatus = validation.warnings.length
                     ? {
@@ -2420,12 +2420,24 @@ export class MicrobeTraceNextHomeComponent extends AppComponentBase implements A
                         details: []
                     };
             } catch (error) {
+                let previousStyleRestored = false;
+                if (this.commonService.session.style !== previousStyle) {
+                    try {
+                        this.commonService.applyStyle(previousStyle);
+                        this.applyStyleFileSettings();
+                        previousStyleRestored = true;
+                    } catch (rollbackError) {
+                        console.error('Unable to restore the previous style after an import failure.', rollbackError);
+                    }
+                }
                 const isSyntaxError = error instanceof SyntaxError;
                 this.styleFileStatus = {
                     kind: 'error',
                     message: isSyntaxError
                         ? `Could not apply "${file.name}" because it is not valid JSON.`
-                        : `Could not apply "${file.name}".`,
+                        : previousStyleRestored
+                            ? `Could not apply "${file.name}". The previous style was restored.`
+                            : `Could not apply "${file.name}".`,
                     details: isSyntaxError
                         ? [error.message]
                         : [error instanceof Error ? error.message : 'An unexpected error occurred while applying the style.']
@@ -2437,12 +2449,13 @@ export class MicrobeTraceNextHomeComponent extends AppComponentBase implements A
             }
         };
         reader.readAsText(file, 'UTF-8');
-
     }
 
     applyStyleFileSettings() {
         this.widgets = this.commonService.session.style.widgets;
         this.syncTimelineComparisonSettingsFromWidgets();
+
+        this.applyStyleFileFilterSettings();
 
         if (this.SelectedClusterMinimumSizeVariable != this.widgets['cluster-minimum-size']){
             this.SelectedClusterMinimumSizeVariable = this.widgets['cluster-minimum-size'];
@@ -2483,6 +2496,34 @@ export class MicrobeTraceNextHomeComponent extends AppComponentBase implements A
         // complete style is loaded so every open view refreshes in both cases.
         this.publishUpdateNodeColors();
         this.publishUpdateLinkColor();
+    }
+
+    private applyStyleFileFilterSettings(): void {
+        const importedMetric = String(
+            this.widgets['default-distance-metric'] ?? this.SelectedDistanceMetricVariable ?? 'snps'
+        ).toLowerCase();
+        const calculationMetric = this.commonService.normalizeDistanceMetric(importedMetric);
+
+        this.SelectedDistanceMetricVariable = importedMetric;
+        this.metric = calculationMetric;
+        this.commonService.GlobalSettingsModel.SelectedDistanceMetricVariable = importedMetric;
+        this.store.updatecurrentThresholdStepSize(calculationMetric);
+
+        const importedLinkSort = String(
+            this.widgets['link-sort-variable'] ?? this.SelectedLinkSortVariable ?? 'distance'
+        );
+        this.SelectedLinkSortVariable = importedLinkSort;
+        this.commonService.GlobalSettingsModel.SelectedLinkSortVariable = importedLinkSort;
+        this._lastLinkSortValue = importedLinkSort;
+
+        const importedThreshold = Number(this.widgets['link-threshold']);
+        if (!Number.isFinite(importedThreshold)) {
+            return;
+        }
+
+        this.SelectedLinkThresholdVariable = importedThreshold;
+        this.commonService.GlobalSettingsModel.SelectedLinkThresholdVariable = importedThreshold;
+        this.onLinkThresholdChanged(importedThreshold);
     }
 
     onEpsilonValueChange() {
