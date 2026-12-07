@@ -1,5 +1,5 @@
 ﻿import { ChangeDetectionStrategy, Component, OnInit, Injector, ViewChild, ViewChildren, AfterViewInit, ComponentRef, ViewContainerRef, QueryList, ElementRef, Output, EventEmitter, ChangeDetectorRef, OnDestroy, ViewEncapsulation, Renderer2 } from '@angular/core';
-import { CommonService } from './contactTraceCommonServices/common.service';
+import { CommonService, DISTANCE_CONTROLS_UNAVAILABLE_MESSAGE } from './contactTraceCommonServices/common.service';
 import { HostListener } from '@angular/core';
 import * as d3 from 'd3';
 import { AppComponentBase } from '@shared/common/app-component-base';
@@ -397,6 +397,8 @@ export class MicrobeTraceNextHomeComponent extends AppComponentBase implements A
     thresholdPreviewCandidate: ThresholdSweepSnapshot | null = null;
     thresholdStabilityRegions: ThresholdStabilityRegion[] = [];
     thresholdStabilityMessage: string = '';
+    hasDistanceDataAvailable: boolean = false;
+    readonly distanceControlsUnavailableMessage = DISTANCE_CONTROLS_UNAVAILABLE_MESSAGE;
 
     RevealTypes: any = [
         { label: 'Everything', value: 'Everything' }
@@ -7730,8 +7732,9 @@ ${warnings.join('\n')}`,
 
     refreshThresholdStabilityPanel(markForCheck = true): void {
         const nodes = this.commonService.session.data.nodes;
+        this.hasDistanceDataAvailable = this.commonService.hasDistanceDataAvailable();
 
-        if (!nodes || nodes.length === 0) {
+        if (!nodes || nodes.length === 0 || !this.hasDistanceDataAvailable) {
             this.thresholdSweepMetricLabel = '';
             this.thresholdSweepUnitsLabel = '';
             this.thresholdSweepScopeLabel = '';
@@ -7745,7 +7748,10 @@ ${warnings.join('\n')}`,
             this.thresholdPreviewCandidate = null;
             this.thresholdScoreRecommendationNote = '';
             this.thresholdStabilityRegions = [];
-            this.thresholdStabilityMessage = '';
+            this.thresholdStabilityExpanded = false;
+            this.thresholdStabilityMessage = nodes?.length
+                ? this.distanceControlsUnavailableMessage
+                : '';
             if (markForCheck) {
                 this.cdref.markForCheck();
             }

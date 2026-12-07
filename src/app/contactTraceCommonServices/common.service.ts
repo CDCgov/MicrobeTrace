@@ -100,6 +100,8 @@ interface SequencePairwiseLinkGuardrailResult {
 const DEFAULT_SEQUENCE_PAIRWISE_LINK_WARNING_THRESHOLD = 1000000;
 const DEFAULT_SEQUENCE_PAIRWISE_LINK_HARD_LIMIT = 2000000;
 
+export const DISTANCE_CONTROLS_UNAVAILABLE_MESSAGE = 'Unavailable because this network has no molecular-distance data.';
+
 export type NetworkSubsetFilterOperator =
     'contains'
     | 'equals'
@@ -1461,6 +1463,23 @@ export class CommonService extends AppComponentBase implements OnInit {
 
         const tree = this.session.data?.tree;
         return tree && typeof tree === 'object' && Object.keys(tree).length > 0;
+    }
+
+    public hasDistanceLinks(): boolean {
+        return (this.session.data?.links || []).some(link => link?.hasDistance === true);
+    }
+
+    public hasDistanceDataAvailable(): boolean {
+        if (this.hasDistanceLinks()) {
+            return true;
+        }
+
+        // Inspect the loaded nodes directly instead of relying on meta.anySequences.
+        // Older/restored sessions may not repopulate that metadata flag even though
+        // their node records still contain usable sequences.
+        const hasSequenceData = (this.session.data?.nodes || []).some(node => this.hasSeq(node));
+
+        return hasSequenceData || this.hasNewickBackedDistanceSource(this.session.data?.newickString);
     }
 
     public setPatristicThresholdAnalysisEdges(
@@ -5098,10 +5117,15 @@ align(params): Promise<any> {
         $("#numberOfVisibleLinks").text(linkCount.toLocaleString());
         $("#numberOfSingletonNodes").text(singletons.toLocaleString());
         $("#numberOfDisjointComponents").text(clusterCount);
-        $("#currentLinkThreshold").text(this.formatDisplayedDistanceValue(
-            Number(this.session.style.widgets['link-threshold']),
-            this.session.style.widgets['link-sort-variable']
-        ));
+        const hasDistanceDataAvailable = this.hasDistanceDataAvailable();
+        $("#link-threshold-statistic").prop("hidden", !hasDistanceDataAvailable);
+        $("#currentLinkThreshold").text(hasDistanceDataAvailable
+            ? this.formatDisplayedDistanceValue(
+                Number(this.session.style.widgets['link-threshold']),
+                this.session.style.widgets['link-sort-variable']
+            )
+            : ""
+        );
         this.recordPerformanceTiming('statistics', 'updateStatistics', start, {
             timelineMode,
             timelineDateField,

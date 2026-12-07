@@ -33,7 +33,10 @@ TWO_D_RENDERER_CASES.forEach(({ label, mode }) => {
         positionsBefore = getTwoDNodeSnapshots(win).map(node => ({ id: node.id, x: node.x, y: node.y }));
         viewBefore = twoD.getRendererViewState();
         rendererIdentity = twoD.sigmaActive ? twoD.sigmaRenderer.getGraph() : twoD.cy;
-        twoD.openThresholdSensitivity();
+      });
+      cy.get('[data-testid="threshold-sensitivity-open"]').should('be.enabled').click();
+      cy.window().then((win: any) => {
+        const twoD = win.commonService.visuals.twoD;
         const baselineIndex = twoD.thresholdSensitivityOptions.indexOf(twoD.thresholdSensitivityBaseline);
         targetIndex = baselineIndex >= twoD.thresholdSensitivityOptions.length / 2
           ? 0
