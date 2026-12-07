@@ -2038,9 +2038,24 @@ export class CommonService extends AppComponentBase implements OnInit {
     }
 
     private buildLegacyDashboardRestoreState(oldSession: any, savedTabs: HomePageTabItem[]): DashboardRestoreState | null {
-        const viewNames = this.collectLegacyLayoutViewNames(oldSession?.layout);
+        const layoutViewNames = this.collectLegacyLayoutViewNames(oldSession?.layout);
         const defaultView = this.normalizeRestorableDashboardViewName(oldSession?.style?.widgets?.['default-view']);
-        const defaultViewWasInLayout = !defaultView || viewNames.includes(defaultView);
+        const savedViewNames = [...new Set(savedTabs
+            .map(tab => this.normalizeRestorableDashboardViewName(tab?.label))
+            .filter((viewName): viewName is string => !!viewName))];
+
+        // The legacy layout may contain only the launch view, even if the
+        // saved tabs show that the user closed it before saving.
+        const viewNames = savedViewNames.length ? savedViewNames : layoutViewNames.slice();
+        if (!savedViewNames.length && defaultView && !viewNames.includes(defaultView)) {
+            viewNames.unshift(defaultView);
+        }
+        if (!savedViewNames.length && viewNames.length <= 1) {
+            return null;
+        }
+
+        const legacyLayoutMatchesViews = layoutViewNames.length === viewNames.length
+            && layoutViewNames.every(viewName => viewNames.includes(viewName));
         const normalizedLegacyLayout = oldSession?.layout
             ? this.normalizeDashboardLayoutViewNames(
                 oldSession.layout.root
@@ -2049,30 +2064,14 @@ export class CommonService extends AppComponentBase implements OnInit {
             )
             : null;
 
-        savedTabs
-            .map(tab => this.normalizeRestorableDashboardViewName(tab.label))
-            .forEach(viewName => {
-                if (viewName && !viewNames.includes(viewName)) {
-                    viewNames.push(viewName);
-                }
-            });
-
-        if (defaultView && !viewNames.includes(defaultView)) {
-            viewNames.unshift(defaultView);
-        }
-
-        if (viewNames.length <= 1) {
-            return null;
-        }
-
         const savedActiveLabel = savedTabs
-            .filter(tab => tab.isActive)
+            .filter(tab => tab?.isActive)
             .map(tab => this.normalizeRestorableDashboardViewName(tab.label))
             .find((viewName): viewName is string => !!viewName && viewNames.includes(viewName));
-        const activeLabel = savedActiveLabel ?? defaultView ?? viewNames[0];
+        const activeLabel = savedActiveLabel ?? (viewNames.includes(defaultView) ? defaultView : viewNames[0]);
 
         return {
-            dashboardLayout: normalizedLegacyLayout?.root && defaultViewWasInLayout
+            dashboardLayout: normalizedLegacyLayout?.root && legacyLayoutMatchesViews
                 ? normalizedLegacyLayout
                 : this.buildDashboardTabStackLayout(viewNames, activeLabel),
             tabs: viewNames.map(viewName => ({

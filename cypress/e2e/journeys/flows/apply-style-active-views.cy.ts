@@ -26,6 +26,7 @@ type WinWithMT = Window & {
 const uploadStyleToActiveView = (
   fileName: string,
   widgetOverrides: Record<string, unknown>,
+  expectedWidgetOverrides: Record<string, unknown> = {},
 ): void => {
   cy.window()
     .then((rawWin: unknown) => {
@@ -52,7 +53,7 @@ const uploadStyleToActiveView = (
   cy.window()
     .its('commonService.session.style.widgets', { timeout: 15000 })
     .should((widgets) => {
-      Object.entries(widgetOverrides).forEach(([key, expected]) => {
+      Object.entries({ ...widgetOverrides, ...expectedWidgetOverrides }).forEach(([key, expected]) => {
         expect(widgets[key], `uploaded ${key}`).to.deep.equal(expected);
       });
     });
@@ -173,6 +174,9 @@ describe('Journey Flow - Apply Style while a target view is active', () => {
       'epiCurve-binSize': 'Week',
       'epiCurve-cumulative': true,
       'epiCurve-legendPosition': 'Bottom',
+    }, {
+      // The imported three-slot style is padded to the current four series slots.
+      'epiCurve-date-fields': [dateField, 'None', 'None', 'None'],
     });
 
     cy.window().should((rawWin: unknown) => {

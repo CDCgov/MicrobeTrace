@@ -1177,11 +1177,9 @@ export class MicrobeTraceNextHomeComponent extends AppComponentBase implements A
 
     private getSerializableDashboardLayout(): any | undefined {
         const savedLayout = this._goldenLayoutHostComponent?.goldenLayout?.saveLayout?.();
-        const componentCount = this.getOpenDashboardEntries()
-            .filter((entry) => entry.label !== 'Files')
-            .length;
+        const hasDashboardView = this.getOpenDashboardEntries().some(entry => entry.label !== 'Files');
 
-        if (!savedLayout?.root || componentCount <= 1) {
+        if (!savedLayout?.root || !hasDashboardView) {
             return undefined;
         }
 
