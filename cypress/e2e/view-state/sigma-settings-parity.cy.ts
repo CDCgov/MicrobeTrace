@@ -480,15 +480,20 @@ describe('Sigma settings parity', () => {
 
   it('ties Sigma neighbor emphasis to its setting and clears hover emphasis on stage clicks', () => {
     expectSigmaGraph((_win, twoD) => {
-      expect(twoD.widgets['node-highlight'], 'sample session neighbor setting').to.equal(true);
-      expect(twoD.SelectedNetworkNeighborTypeVariable, 'display setting selection').to.equal('Highlighted');
-      expect((twoD.sigmaRenderer as any).highlightNeighbors, 'Sigma neighbor setting').to.equal(true);
+      expect(twoD.widgets['node-highlight'], 'sample session neighbor setting').to.equal(false);
+      expect(twoD.SelectedNetworkNeighborTypeVariable, 'display setting selection').to.equal('Normal');
+      expect((twoD.sigmaRenderer as any).highlightNeighbors, 'Sigma neighbor setting').to.equal(false);
     });
 
     openNetworkDisplayPanel();
     cy.get('@networkTab')
       .find('#dont-highlight-neighbors-highlight-neighbors')
+      .contains('p-togglebutton', 'Normal')
+      .should('have.attr', 'aria-pressed', 'true');
+    cy.get('@networkTab')
+      .find('#dont-highlight-neighbors-highlight-neighbors')
       .contains('p-togglebutton', 'Highlighted')
+      .click({ force: true })
       .should('have.attr', 'aria-pressed', 'true');
     closeTwoDSettingsDialog();
 

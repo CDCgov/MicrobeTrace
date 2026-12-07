@@ -4,6 +4,7 @@ This folder contains performance-specific planning notes, baseline strategy, and
 
 ## Documents
 
+- `3d-network-capacity.md`: repeated 3D layout and camera-navigation benchmarks, graph-size recommendation, and opt-in reproduction commands.
 - `performance-baseline-plan.md`: performance harness design, dataset tiers, measurement model, interaction probes, budget workflow, and run commands.
 - `sigma-layout-performance.md`: repeated local Sigma layout and threshold-increase benchmarks, including the frozen Nextstrain session.
 - `performance-dataset-strategy-for-bioinformaticians.md`: bioinformatics-facing explanation of why we use both synthetic and real datasets.
