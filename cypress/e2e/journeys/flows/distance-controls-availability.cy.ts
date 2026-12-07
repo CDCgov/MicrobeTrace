@@ -113,6 +113,12 @@ describe('Journey Flow - Distance control availability', () => {
     const workbookExportPath = 'cypress/downloads/epi_network_statistics.xlsx';
 
     launchProfileToTwoD(epiProfile);
+    cy.get('[data-testid="threshold-sensitivity-open"]').should('be.disabled');
+    cy.get('[aria-describedby="threshold-sensitivity-unavailable"]').focus();
+    cy.get('#threshold-sensitivity-unavailable').should('be.visible')
+      .and('contain.text', 'Unavailable because this network has no molecular-distance data.');
+    cy.focused().type('{enter}');
+    cy.get('[data-testid="threshold-sensitivity-panel"]').should('not.exist');
     openGlobalFilteringTab();
     assertDistanceControlsDisabled();
 

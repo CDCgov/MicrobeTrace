@@ -1,5 +1,5 @@
 ﻿import { ChangeDetectionStrategy, Component, OnInit, Injector, ViewChild, ViewChildren, AfterViewInit, ComponentRef, ViewContainerRef, QueryList, ElementRef, Output, EventEmitter, ChangeDetectorRef, OnDestroy, ViewEncapsulation, Renderer2 } from '@angular/core';
-import { CommonService } from './contactTraceCommonServices/common.service';
+import { CommonService, DISTANCE_CONTROLS_UNAVAILABLE_MESSAGE } from './contactTraceCommonServices/common.service';
 import { HostListener } from '@angular/core';
 import * as d3 from 'd3';
 import { AppComponentBase } from '@shared/common/app-component-base';
@@ -398,7 +398,7 @@ export class MicrobeTraceNextHomeComponent extends AppComponentBase implements A
     thresholdStabilityRegions: ThresholdStabilityRegion[] = [];
     thresholdStabilityMessage: string = '';
     hasDistanceDataAvailable: boolean = false;
-    readonly distanceControlsUnavailableMessage = 'Unavailable because this network has no molecular-distance data.';
+    readonly distanceControlsUnavailableMessage = DISTANCE_CONTROLS_UNAVAILABLE_MESSAGE;
 
     RevealTypes: any = [
         { label: 'Everything', value: 'Everything' }

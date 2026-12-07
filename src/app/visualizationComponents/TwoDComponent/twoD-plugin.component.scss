@@ -92,6 +92,41 @@
   z-index: 0;
 }
 
+.threshold-sensitivity-toolbar {
+  float: left;
+  position: relative;
+}
+
+.threshold-sensitivity-toolbar[tabindex] {
+  cursor: not-allowed;
+}
+
+.threshold-sensitivity-toolbar button:disabled {
+  pointer-events: none;
+}
+
+.threshold-sensitivity-toolbar button:disabled .primary {
+  color: #6c757d;
+}
+
+.threshold-sensitivity-toolbar__hint {
+  display: none;
+  position: absolute;
+  top: 100%;
+  left: 0;
+  width: 205px;
+  padding: 6px 8px;
+  border-radius: 4px;
+  background: #343a40;
+  color: #fff;
+  font-size: 12px;
+}
+
+.threshold-sensitivity-toolbar:hover .threshold-sensitivity-toolbar__hint,
+.threshold-sensitivity-toolbar:focus-visible .threshold-sensitivity-toolbar__hint {
+  display: block;
+}
+
 .threshold-sensitivity-toolbar-active {
   background: #dbeafe !important;
   color: #1d4ed8 !important;

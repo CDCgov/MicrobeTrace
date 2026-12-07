@@ -23,14 +23,25 @@
         [ngClass]="commonService.session.network.allPinned ? 'disabled' : ''">
         <i class="flaticon-refresh primary"></i></a>
     </span>
-    <span style="overflow: visible; position: relative; width: 110px;">
-      <button type="button" title="Explore threshold sensitivity" data-testid="threshold-sensitivity-open"
-        class="btn btn-sm btn-clean btn-icon btn-icon-md" style="float:left"
+    <span class="threshold-sensitivity-toolbar"
+      [attr.tabindex]="hasDistanceDataAvailable ? null : 0"
+      [attr.role]="hasDistanceDataAvailable ? null : 'group'"
+      [attr.aria-label]="hasDistanceDataAvailable ? null : 'Threshold sensitivity unavailable'"
+      [attr.aria-describedby]="hasDistanceDataAvailable ? null : 'threshold-sensitivity-unavailable'">
+      <button type="button" aria-label="Explore threshold sensitivity" data-testid="threshold-sensitivity-open"
+        class="btn btn-sm btn-clean btn-icon btn-icon-md"
+        [attr.title]="hasDistanceDataAvailable ? 'Explore threshold sensitivity' : null"
+        [disabled]="!hasDistanceDataAvailable"
         [attr.aria-pressed]="thresholdSensitivityActive"
         [class.threshold-sensitivity-toolbar-active]="thresholdSensitivityActive"
         (click)="openThresholdSensitivity()">
         <i class="pi pi-sliders-h primary" aria-hidden="true"></i>
       </button>
+      @if (!hasDistanceDataAvailable) {
+        <span id="threshold-sensitivity-unavailable" class="threshold-sensitivity-toolbar__hint" role="tooltip">
+          {{ distanceControlsUnavailableMessage }}
+        </span>
+      }
     </span>
   }
 </div>

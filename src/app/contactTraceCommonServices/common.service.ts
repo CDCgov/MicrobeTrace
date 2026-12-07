@@ -99,6 +99,8 @@ interface SequencePairwiseLinkGuardrailResult {
 const DEFAULT_SEQUENCE_PAIRWISE_LINK_WARNING_THRESHOLD = 1000000;
 const DEFAULT_SEQUENCE_PAIRWISE_LINK_HARD_LIMIT = 2000000;
 
+export const DISTANCE_CONTROLS_UNAVAILABLE_MESSAGE = 'Unavailable because this network has no molecular-distance data.';
+
 export type NetworkSubsetFilterOperator =
     'contains'
     | 'equals'

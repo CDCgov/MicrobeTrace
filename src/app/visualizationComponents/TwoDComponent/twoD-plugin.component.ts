@@ -4,7 +4,7 @@ import { getNetworkNodeImage } from '@app/contactTraceCommonServices/network-nod
 import { Injector, Component, Output, OnChanges, SimpleChange, EventEmitter, OnInit, AfterViewInit, ViewChild, ElementRef, ChangeDetectorRef, OnDestroy, Inject, ChangeDetectionStrategy } from '@angular/core';
 import { AppComponentBase } from '@shared/common/app-component-base';
 import { EventManager } from '@angular/platform-browser';
-import { CommonService } from '../../contactTraceCommonServices/common.service';
+import { CommonService, DISTANCE_CONTROLS_UNAVAILABLE_MESSAGE } from '../../contactTraceCommonServices/common.service';
 import * as d3 from 'd3';
 import { Clipboard } from '@angular/cdk/clipboard';
 import { SelectItem } from 'primeng/api';
@@ -1000,6 +1000,8 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Aft
     threshold: number;
     private pendingThresholdIncreaseRelayout = false;
     private preserveLayoutForNextThresholdUpdate = false;
+    hasDistanceDataAvailable = false;
+    readonly distanceControlsUnavailableMessage = DISTANCE_CONTROLS_UNAVAILABLE_MESSAGE;
     thresholdSensitivityActive = false;
     thresholdSensitivityApplying = false;
     thresholdSensitivityOptions: number[] = [];
@@ -3171,6 +3173,11 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Aft
         .pipe(takeUntil(this.destroy$))
         .subscribe(newPruned => {
             console.log('--- TwoD DATA network updated', newPruned);
+            const hasDistanceDataAvailable = this.commonService.hasDistanceDataAvailable();
+            if (this.hasDistanceDataAvailable !== hasDistanceDataAvailable) {
+                this.hasDistanceDataAvailable = hasDistanceDataAvailable;
+                this.cdref.markForCheck();
+            }
             this.refreshSelectedConnectionEvidence();
             // Sigma renders directly from visible session data and does not populate
             // the legacy Cytoscape `data` cache. Treat either renderer as initialized
@@ -3235,6 +3242,7 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Aft
             this.closeThresholdSensitivity();
             return;
         }
+        if (!this.hasDistanceDataAvailable) return;
 
         const cohort = this.commonService.getThresholdSensitivityCohort(false);
         const metric = String(this.widgets['link-sort-variable'] || 'distance');
