@@ -1,0 +1,1293 @@
+:host {
+  position: absolute;
+  inset: 0;
+  z-index: 1 !important;
+  display: block;
+  overflow: hidden;
+  padding: 1px;
+  color: #1f2937;
+  container-type: inline-size;
+}
+
+.allelic-tree-workspace {
+  display: grid;
+  grid-template:
+    'toolbar' auto
+    'method' auto
+    'context' auto
+    'content' minmax(0, 1fr) /
+    minmax(0, 1fr);
+  width: 100%;
+  height: 100%;
+  background: #f8fafc;
+}
+
+.allelic-tree-toolbar {
+  grid-area: toolbar;
+  display: flex;
+  min-height: 56px;
+  align-items: center;
+  gap: 16px;
+  padding: 8px 12px;
+  border-bottom: 1px solid #dbe4ee;
+  background: #ffffff;
+}
+
+.allelic-tree-toolbar__identity {
+  display: grid;
+  min-width: 170px;
+  line-height: 1.2;
+}
+
+.allelic-tree-toolbar__identity strong {
+  color: #0f172a;
+  font-size: 17px;
+  font-weight: 700;
+}
+
+.allelic-tree-toolbar__identity span {
+  overflow: hidden;
+  max-width: 240px;
+  margin-top: 2px;
+  color: #64748b;
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.allelic-tree-search {
+  display: flex;
+  min-width: 220px;
+  flex: 1 1 360px;
+  gap: 6px;
+}
+
+.allelic-tree-search input {
+  width: 100%;
+  min-height: 34px;
+  padding: 6px 10px;
+  border: 1px solid #cbd5e1;
+  border-radius: 7px;
+  color: #0f172a;
+}
+
+.allelic-tree-search input:focus-visible,
+.allelic-tree-layout-control select:focus-visible,
+.allelic-tree-toolbar button:focus-visible,
+.allelic-tree-export-menu summary:focus-visible,
+.allelic-tree-breadcrumb button:focus-visible {
+  outline: 2px solid #2563eb;
+  outline-offset: 2px;
+}
+
+.allelic-tree-toolbar__actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.allelic-tree-toolbar__actions > button.active {
+  background: #dbeafe;
+  color: #1d4ed8;
+  box-shadow: inset 0 0 0 1px #93c5fd;
+}
+
+.allelic-tree-layout-control {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin: 0;
+  color: #475569;
+  font-size: 12px;
+}
+
+.allelic-tree-layout-control select {
+  min-height: 31px;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  background: #ffffff;
+}
+
+.allelic-tree-export-menu {
+  position: relative;
+}
+
+.allelic-tree-export-menu summary {
+  list-style: none;
+  cursor: pointer;
+}
+
+.allelic-tree-export-menu summary::-webkit-details-marker {
+  display: none;
+}
+
+.allelic-tree-export-menu__panel {
+  position: absolute;
+  z-index: 30;
+  top: calc(100% + 6px);
+  right: 0;
+  display: grid;
+  width: 168px;
+  padding: 6px;
+  border: 1px solid #dbe4ee;
+  border-radius: 8px;
+  background: #ffffff;
+  box-shadow: 0 10px 28px rgba(15, 23, 42, 0.18);
+}
+
+.allelic-tree-export-menu__panel button {
+  padding: 7px 9px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: #334155;
+  text-align: left;
+}
+
+.allelic-tree-export-menu__panel button:hover {
+  background: #eff6ff;
+  color: #1d4ed8;
+}
+
+.allelic-tree-method-strip {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 7px 12px;
+  background: #ffffff;
+  color: #526174;
+  font-size: 12.5px;
+  line-height: 1.35;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.allelic-tree-method-strip {
+  grid-area: method;
+  overflow-x: auto;
+  border-bottom: 1px solid #e5eaf0;
+}
+
+.allelic-tree-context {
+  grid-area: context;
+}
+
+.allelic-tree-context:empty {
+  display: none;
+}
+
+.allelic-tree-quick-filter {
+  display: grid;
+  grid-template-columns: minmax(180px, 1.2fr) minmax(135px, 0.8fr) minmax(150px, 0.8fr) minmax(190px, 1fr) auto;
+  align-items: end;
+  gap: 10px;
+  padding: 9px 12px;
+  border-bottom: 1px solid #bfdbfe;
+  background: #eff6ff;
+  color: #334155;
+}
+
+.allelic-tree-quick-filter__intro {
+  display: grid;
+  align-self: center;
+  line-height: 1.25;
+}
+
+.allelic-tree-quick-filter__intro strong {
+  color: #1e3a8a;
+  font-size: 12px;
+}
+
+.allelic-tree-quick-filter__intro span,
+.allelic-tree-quick-filter label > span {
+  color: #64748b;
+  font-size: 10px;
+}
+
+.allelic-tree-quick-filter label {
+  display: grid;
+  gap: 3px;
+  margin: 0;
+}
+
+.allelic-tree-quick-filter select,
+.allelic-tree-quick-filter input {
+  width: 100%;
+  min-height: 32px;
+  padding: 5px 8px;
+  border: 1px solid #93c5fd;
+  border-radius: 6px;
+  background: #ffffff;
+  color: #0f172a;
+  font-size: 12px;
+}
+
+.allelic-tree-quick-filter__actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.allelic-tree-quick-filter__actions button {
+  min-height: 32px;
+  padding: 5px 9px;
+  border: 1px solid #bfdbfe;
+  border-radius: 6px;
+  background: #ffffff;
+  color: #1d4ed8;
+  cursor: pointer;
+  font-size: 11px;
+}
+
+.allelic-tree-quick-filter__actions button.primary {
+  border-color: #2563eb;
+  background: #2563eb;
+  color: #ffffff;
+}
+
+.allelic-tree-quick-filter__actions button:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+.allelic-tree-method-strip span + span::before {
+  margin-right: 14px;
+  color: #cbd5e1;
+  content: '•';
+}
+
+.allelic-tree-warning {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 12px;
+  border-bottom: 1px solid #f3d7a2;
+  background: #fffbeb;
+  color: #92400e;
+  font-size: 12px;
+}
+
+.allelic-tree-filter-bar {
+  display: flex;
+  min-height: 37px;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 12px;
+  overflow-x: auto;
+  border-bottom: 1px solid #bae6fd;
+  background: #f0f9ff;
+  color: #334155;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.allelic-tree-filter-bar__label {
+  color: #0369a1;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.allelic-tree-filter-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 5px 3px 8px;
+  border: 1px solid #7dd3fc;
+  border-radius: 999px;
+  background: #ffffff;
+  color: #075985;
+}
+
+.allelic-tree-filter-chip button {
+  display: grid;
+  width: 17px;
+  height: 17px;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: #e0f2fe;
+  color: #0369a1;
+  cursor: pointer;
+  font-size: 14px;
+  line-height: 1;
+}
+
+.allelic-tree-filter-chip button:hover {
+  background: #bae6fd;
+}
+
+.allelic-tree-filter-bar__count {
+  color: #64748b;
+}
+
+.allelic-tree-filter-bar__clear {
+  margin-left: auto;
+  padding: 2px 0;
+  border: 0;
+  background: transparent;
+  color: #0369a1;
+  cursor: pointer;
+  font-weight: 650;
+}
+
+.allelic-tree-breadcrumb {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 12px;
+  border-bottom: 1px solid #dbeafe;
+  background: #eff6ff;
+  color: #1e3a5f;
+  font-size: 12px;
+}
+
+.allelic-tree-breadcrumb button {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #1d4ed8;
+  cursor: pointer;
+}
+
+.allelic-tree-breadcrumb__exit {
+  margin-left: auto;
+}
+
+.allelic-tree-focus-mode {
+  display: inline-flex;
+  margin-left: auto;
+  padding: 2px;
+  border: 1px solid #bfdbfe;
+  border-radius: 6px;
+  background: #ffffff;
+}
+
+.allelic-tree-focus-mode button {
+  padding: 3px 7px;
+  border-radius: 4px;
+  color: #475569;
+}
+
+.allelic-tree-focus-mode button.active {
+  background: #dbeafe;
+  color: #1d4ed8;
+  font-weight: 700;
+}
+
+.allelic-tree-focus-mode + .allelic-tree-breadcrumb__exit {
+  margin-left: 0;
+}
+
+.allelic-tree-content {
+  display: grid;
+  grid-area: content;
+  width: 100%;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  grid-template-columns: minmax(0, 1fr) 320px;
+}
+
+.allelic-tree-content--style-open {
+  grid-template-columns: minmax(0, 1fr) 320px;
+}
+
+.allelic-tree-content--style-open .allelic-tree-canvas-wrap {
+  grid-row: 1;
+  grid-column: 1;
+}
+
+.allelic-tree-content--style-open .allelic-tree-style-panel {
+  grid-row: 1;
+  grid-column: 2;
+}
+
+.allelic-tree-content--style-open .allelic-tree-inspector {
+  display: none;
+}
+
+.allelic-tree-style-panel {
+  min-width: 0;
+  overflow: auto;
+  border-left: 1px solid #dbe4ee;
+  background: #f8fafc;
+  color: #334155;
+}
+
+.allelic-tree-style-panel__header {
+  position: sticky;
+  z-index: 2;
+  top: 0;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 14px;
+  border-bottom: 1px solid #dbe4ee;
+  background: rgba(255, 255, 255, 0.96);
+}
+
+.allelic-tree-style-panel__header > div {
+  display: grid;
+  gap: 2px;
+}
+
+.allelic-tree-style-panel__header strong {
+  color: #0f172a;
+  font-size: 14px;
+}
+
+.allelic-tree-style-panel__header span {
+  color: #64748b;
+  font-size: 10px;
+  line-height: 1.3;
+}
+
+.allelic-tree-style-panel__header button {
+  display: grid;
+  width: 25px;
+  height: 25px;
+  flex: 0 0 auto;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: #64748b;
+  cursor: pointer;
+  font-size: 18px;
+}
+
+.allelic-tree-style-panel__header button:hover {
+  background: #e2e8f0;
+  color: #0f172a;
+}
+
+.allelic-tree-style-panel section {
+  padding: 14px;
+  border-bottom: 1px solid #e2e8f0;
+}
+
+.allelic-tree-style-panel h2 {
+  margin: 0 0 11px;
+  color: #475569;
+  font-size: 10px;
+  font-weight: 750;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.allelic-tree-style-field {
+  display: grid;
+  gap: 5px;
+  margin: 0 0 13px;
+}
+
+.allelic-tree-style-field > span {
+  color: #334155;
+  font-size: 11px;
+  font-weight: 650;
+}
+
+.allelic-tree-style-field select {
+  width: 100%;
+  min-height: 33px;
+  padding: 5px 7px;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  background: #ffffff;
+  color: #0f172a;
+  font-size: 12px;
+}
+
+.allelic-tree-style-field small,
+.allelic-tree-style-toggle small {
+  color: #64748b;
+  font-size: 10px;
+  font-weight: 400;
+  line-height: 1.35;
+}
+
+.allelic-tree-style-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 0;
+  padding: 8px 0;
+  border-top: 1px solid #e2e8f0;
+  cursor: pointer;
+}
+
+.allelic-tree-style-toggle > span {
+  display: grid;
+  gap: 1px;
+}
+
+.allelic-tree-style-toggle strong {
+  color: #334155;
+  font-size: 11px;
+  font-weight: 650;
+}
+
+.allelic-tree-style-toggle input {
+  width: 15px;
+  height: 15px;
+  flex: 0 0 auto;
+  accent-color: #2563eb;
+}
+
+.allelic-tree-style-toggle.disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+.allelic-tree-style-field--range {
+  margin: 10px 0 0;
+  padding-top: 9px;
+  border-top: 1px solid #e2e8f0;
+}
+
+.allelic-tree-style-field--range > span {
+  display: flex;
+  justify-content: space-between;
+}
+
+.allelic-tree-style-field--range output {
+  color: #2563eb;
+  font-variant-numeric: tabular-nums;
+}
+
+.allelic-tree-style-field--range input {
+  width: 100%;
+  accent-color: #2563eb;
+}
+
+.allelic-tree-root-control {
+  display: grid;
+  gap: 4px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid #e2e8f0;
+}
+
+.allelic-tree-root-control > span {
+  color: #475569;
+  font-size: 10px;
+  font-weight: 750;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.allelic-tree-root-control strong {
+  overflow: hidden;
+  color: #0f172a;
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.allelic-tree-root-control small {
+  color: #64748b;
+  font-size: 10px;
+  line-height: 1.4;
+}
+
+.allelic-tree-root-control button {
+  justify-self: start;
+  margin-top: 3px;
+  padding: 5px 7px;
+  border: 1px solid #cbd5e1;
+  border-radius: 5px;
+  background: #ffffff;
+  color: #2563eb;
+  cursor: pointer;
+  font-size: 10px;
+}
+
+.allelic-tree-root-control button:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
+}
+
+.allelic-tree-style-panel__hint {
+  margin: 0;
+  padding: 12px 14px 18px;
+  color: #64748b;
+  font-size: 10px;
+  line-height: 1.45;
+}
+
+.allelic-tree-canvas-wrap {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  background: #ffffff;
+}
+
+.allelic-tree-canvas {
+  width: 100%;
+  height: 100%;
+  min-height: 320px;
+}
+
+.allelic-tree-canvas:focus-visible {
+  outline: 3px solid rgba(37, 99, 235, 0.45);
+  outline-offset: -3px;
+}
+
+.allelic-tree-legend {
+  position: absolute;
+  z-index: 8;
+  top: 12px;
+  right: 12px;
+  display: grid;
+  width: min(230px, calc(100% - 24px));
+  max-height: calc(100% - 24px);
+  overflow: hidden;
+  border: 1px solid rgba(203, 213, 225, 0.95);
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.94);
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.13);
+  backdrop-filter: blur(5px);
+}
+
+.allelic-tree-legend header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 10px 7px;
+  border-bottom: 1px solid #e2e8f0;
+}
+
+.allelic-tree-legend header strong {
+  overflow: hidden;
+  color: #0f172a;
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.allelic-tree-legend header span {
+  flex: 0 0 auto;
+  color: #64748b;
+  font-size: 9px;
+}
+
+.allelic-tree-legend__items {
+  display: grid;
+  padding: 4px;
+  overflow: auto;
+}
+
+.allelic-tree-legend__items button {
+  display: grid;
+  grid-template-columns: 11px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 6px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  color: #334155;
+  cursor: pointer;
+  text-align: left;
+}
+
+.allelic-tree-legend__items button:hover {
+  background: #f1f5f9;
+}
+
+.allelic-tree-legend__items button.active {
+  border-color: #93c5fd;
+  background: #eff6ff;
+}
+
+.allelic-tree-legend__items i {
+  width: 10px;
+  height: 10px;
+  border: 1px solid rgba(15, 23, 42, 0.15);
+  border-radius: 50%;
+}
+
+.allelic-tree-legend__items span {
+  overflow: hidden;
+  font-size: 10px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.allelic-tree-legend__items small {
+  color: #64748b;
+  font-size: 9px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.allelic-tree-legend footer {
+  padding: 6px 10px;
+  border-top: 1px solid #e2e8f0;
+  background: #f8fafc;
+  color: #64748b;
+  font-size: 9px;
+}
+
+.allelic-tree-inspector {
+  min-width: 0;
+  overflow: auto;
+  padding: 16px;
+  border-left: 1px solid #dbe4ee;
+  background: #ffffff;
+}
+
+.allelic-tree-multi-selection {
+  display: grid;
+  gap: 9px;
+  margin: -4px -4px 16px;
+  padding: 12px;
+  border: 1px solid #bfdbfe;
+  border-radius: 10px;
+  background: #eff6ff;
+}
+
+.allelic-tree-multi-selection__summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.allelic-tree-multi-selection__summary > div {
+  display: grid;
+  gap: 2px;
+}
+
+.allelic-tree-multi-selection__summary strong {
+  color: #1e3a8a;
+  font-size: 12px;
+}
+
+.allelic-tree-multi-selection__summary span {
+  color: #64748b;
+  font-size: 10px;
+}
+
+.allelic-tree-multi-selection__connect {
+  flex: 0 0 auto;
+  padding: 6px 9px;
+  border: 1px solid #2563eb;
+  border-radius: 6px;
+  background: #2563eb;
+  color: #ffffff;
+  cursor: pointer;
+  font-size: 11px;
+  font-weight: 650;
+}
+
+.allelic-tree-selected-profiles {
+  display: grid;
+  max-height: 132px;
+  gap: 5px;
+  overflow: auto;
+}
+
+.allelic-tree-selected-profile {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  border: 1px solid #dbeafe;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.78);
+  color: #334155;
+  cursor: pointer;
+  text-align: left;
+}
+
+.allelic-tree-selected-profile.active {
+  border-color: #60a5fa;
+  background: #ffffff;
+  color: #1d4ed8;
+  box-shadow: inset 3px 0 #2563eb;
+}
+
+.allelic-tree-selected-profile span {
+  overflow: hidden;
+  font-size: 11px;
+  font-weight: 650;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.allelic-tree-selected-profile small {
+  flex: 0 0 auto;
+  color: #64748b;
+  font-size: 10px;
+}
+
+.allelic-tree-multi-selection__all {
+  justify-self: start;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #1d4ed8;
+  cursor: pointer;
+  font-size: 11px;
+}
+
+.allelic-tree-inspector__heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.allelic-tree-inspector__heading span:first-child {
+  color: #64748b;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.allelic-tree-inspector h2 {
+  margin: 2px 0 0;
+  color: #0f172a;
+  font-size: 18px;
+}
+
+.allelic-tree-inspector h3 {
+  margin: 16px 0 7px;
+  color: #334155;
+  font-size: 13px;
+}
+
+.allelic-tree-section-heading {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+.allelic-tree-section-heading h3 {
+  margin: 0 0 7px;
+}
+
+.allelic-tree-section-heading span {
+  color: #64748b;
+  font-size: 10px;
+}
+
+.allelic-tree-member-controls {
+  display: grid;
+  gap: 6px;
+  margin-bottom: 7px;
+}
+
+.allelic-tree-member-controls label,
+.allelic-tree-member-controls input {
+  width: 100%;
+}
+
+.allelic-tree-member-controls input {
+  min-height: 31px;
+  padding: 5px 8px;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  color: #0f172a;
+  font-size: 12px;
+}
+
+.allelic-tree-member-controls > span {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+}
+
+.allelic-tree-member-controls button {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #2563eb;
+  cursor: pointer;
+  font-size: 11px;
+}
+
+.allelic-tree-member-badge {
+  display: grid;
+  min-width: 34px;
+  height: 34px;
+  place-items: center;
+  padding: 0 7px;
+  border-radius: 999px;
+  background: #dbeafe;
+  color: #1d4ed8;
+  font-weight: 700;
+}
+
+.allelic-tree-profile-metrics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  margin: 0;
+}
+
+.allelic-tree-profile-metrics div {
+  padding: 8px;
+  border: 1px solid #e2e8f0;
+  border-radius: 7px;
+  background: #f8fafc;
+}
+
+.allelic-tree-profile-metrics dt {
+  color: #64748b;
+  font-size: 10px;
+  line-height: 1.15;
+}
+
+.allelic-tree-profile-metrics dd {
+  margin: 4px 0 0;
+  color: #0f172a;
+  font-size: 14px;
+  font-weight: 650;
+}
+
+.allelic-tree-member-list {
+  max-height: 260px;
+  margin: 0 0 12px;
+  padding: 0;
+  overflow: auto;
+  border: 1px solid #e2e8f0;
+  border-radius: 7px;
+  list-style: none;
+}
+
+.allelic-tree-member-list li {
+  padding: 0;
+  border-bottom: 1px solid #eef2f7;
+  font-size: 12px;
+}
+
+.allelic-tree-member-list label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 7px 9px;
+  cursor: pointer;
+}
+
+.allelic-tree-member-list input {
+  width: 14px;
+  height: 14px;
+  accent-color: #2563eb;
+}
+
+.allelic-tree-member-list li:last-child {
+  border-bottom: 0;
+}
+
+.allelic-tree-member-list .allelic-tree-member-list__empty {
+  padding: 10px;
+  color: #64748b;
+  text-align: center;
+}
+
+.allelic-tree-metadata {
+  display: grid;
+  gap: 7px;
+  margin: 0 0 14px;
+}
+
+.allelic-tree-metadata > div {
+  display: grid;
+  grid-template-columns: minmax(78px, 0.8fr) minmax(0, 1.4fr);
+  gap: 8px;
+  padding: 8px;
+  border: 1px solid #e2e8f0;
+  border-radius: 7px;
+  background: #f8fafc;
+}
+
+.allelic-tree-metadata dt {
+  overflow: hidden;
+  color: #475569;
+  font-size: 11px;
+  font-weight: 650;
+  text-overflow: ellipsis;
+}
+
+.allelic-tree-metadata dd {
+  display: flex;
+  min-width: 0;
+  align-items: baseline;
+  justify-content: flex-end;
+  gap: 5px;
+  margin: 0;
+  color: #0f172a;
+  font-size: 11px;
+  text-align: right;
+}
+
+.allelic-tree-metadata dd > span:not(.allelic-tree-metadata__values) {
+  color: #64748b;
+  font-size: 10px;
+}
+
+.allelic-tree-metadata__values {
+  display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 4px;
+}
+
+.allelic-tree-metadata__values > span {
+  padding: 2px 5px;
+  border-radius: 999px;
+  background: #e2e8f0;
+  color: #475569;
+  white-space: nowrap;
+}
+
+.allelic-tree-metadata__values strong {
+  color: #0f172a;
+}
+
+.allelic-tree-inspector__empty {
+  display: grid;
+  min-height: 240px;
+  place-content: center;
+  color: #64748b;
+  text-align: center;
+}
+
+.allelic-tree-inspector__empty i {
+  margin-bottom: 10px;
+  color: #93c5fd;
+  font-size: 34px;
+}
+
+.allelic-tree-inspector__empty p {
+  max-width: 240px;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.allelic-tree-inspector-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px;
+}
+
+.allelic-tree-inspector-actions button {
+  min-width: 0;
+  white-space: normal;
+}
+
+.allelic-tree-metrics {
+  position: absolute;
+  z-index: 7;
+  right: 14px;
+  bottom: 14px;
+  display: grid;
+  min-width: 176px;
+  max-width: calc(100% - 28px);
+  padding: 7px 9px;
+  border: 1px solid #d6e0ea;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.97);
+  box-shadow: 0 4px 14px rgba(30, 41, 59, 0.12);
+  color: #334155;
+  font-size: 12px;
+  line-height: 1.35;
+  font-variant-numeric: tabular-nums;
+}
+
+.allelic-tree-metrics table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.allelic-tree-metrics td,
+.allelic-tree-metrics th {
+  padding: 1px 4px;
+  border: 0;
+}
+
+.allelic-tree-metrics td {
+  color: #0f172a;
+  font-weight: 650;
+  text-align: right;
+}
+
+.allelic-tree-metrics th {
+  color: #1e293b;
+  font-weight: 400;
+  text-align: left;
+}
+
+.allelic-tree-metrics__message {
+  margin: 6px 4px 1px;
+  padding-top: 5px;
+  border-top: 1px solid #e2e8f0;
+  color: #1d4ed8;
+  font-size: 11px;
+  white-space: normal;
+}
+
+.allelic-tree-empty {
+  display: grid;
+  width: 100%;
+  height: 100%;
+  place-content: center;
+  justify-items: center;
+  padding: 32px;
+  background: #f8fafc;
+  color: #475569;
+  text-align: center;
+}
+
+.allelic-tree-empty i {
+  margin-bottom: 14px;
+  color: #60a5fa;
+  font-size: 48px;
+}
+
+.allelic-tree-empty h1 {
+  margin: 0 0 8px;
+  color: #0f172a;
+  font-size: 22px;
+}
+
+.allelic-tree-empty p {
+  max-width: 480px;
+  margin-bottom: 18px;
+  line-height: 1.55;
+}
+
+@media (max-width: 900px) {
+  .allelic-tree-toolbar {
+    flex-wrap: wrap;
+  }
+
+  .allelic-tree-toolbar__actions {
+    width: 100%;
+    justify-content: flex-start;
+    overflow-x: auto;
+  }
+
+  .allelic-tree-content {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(360px, 1fr) minmax(200px, 38%);
+  }
+
+  .allelic-tree-content--style-open {
+    grid-template-rows: auto minmax(360px, 1fr);
+  }
+
+  .allelic-tree-content--style-open .allelic-tree-style-panel {
+    grid-row: 1;
+    grid-column: 1;
+    max-height: 265px;
+    border-right: 0;
+    border-left: 0;
+    border-bottom: 1px solid #dbe4ee;
+  }
+
+  .allelic-tree-content--style-open .allelic-tree-canvas-wrap {
+    grid-row: 2;
+    grid-column: 1;
+  }
+
+  .allelic-tree-inspector {
+    border-top: 1px solid #dbe4ee;
+    border-left: 0;
+  }
+}
+
+@container (max-width: 800px) {
+  .allelic-tree-toolbar {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .allelic-tree-toolbar__identity {
+    min-width: 130px;
+  }
+
+  .allelic-tree-search {
+    min-width: 200px;
+  }
+
+  .allelic-tree-toolbar__actions {
+    width: 100%;
+    justify-content: flex-start;
+    overflow-x: auto;
+    padding-bottom: 2px;
+  }
+
+  .allelic-tree-quick-filter {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .allelic-tree-quick-filter__intro,
+  .allelic-tree-quick-filter__actions {
+    grid-column: 1 / -1;
+  }
+
+  .allelic-tree-quick-filter__value {
+    grid-column: 1 / -1;
+  }
+
+  .allelic-tree-content {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(240px, 1.15fr) minmax(160px, 0.85fr);
+  }
+
+  .allelic-tree-content--style-open {
+    grid-template-rows: auto minmax(240px, 1fr);
+  }
+
+  .allelic-tree-content--style-open .allelic-tree-style-panel {
+    grid-row: 1;
+    grid-column: 1;
+    max-height: 240px;
+    border-right: 0;
+    border-left: 0;
+    border-bottom: 1px solid #dbe4ee;
+  }
+
+  .allelic-tree-content--style-open .allelic-tree-canvas-wrap {
+    grid-row: 2;
+    grid-column: 1;
+  }
+
+  .allelic-tree-canvas {
+    min-height: 240px;
+  }
+
+  .allelic-tree-inspector {
+    border-top: 1px solid #dbe4ee;
+    border-left: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+    transition-duration: 0.01ms !important;
+  }
+}

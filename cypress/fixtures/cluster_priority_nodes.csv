@@ -1,0 +1,9 @@
+id,eventDate,county,serviceRegion,investigation
+A1,2026-11-18,North,Metro,complete
+A2,2026-11-15,South,Rural,in progress
+A3,2026-11-01,North,Metro,not started
+A4,2026-08-01,South,Rural,not collected
+B1,2026-06-01,West,West,complete
+B2,2026-05-15,West,West,complete
+B3,2026-04-01,West,West,complete
+B4,2026-03-01,Unknown,Withheld,complete

@@ -72,6 +72,10 @@ export class WorkerModule implements OnInit {
     return new InlineWorker('networkStatistics');
   }
 
+  public getClusterPrioritizationWorker(): InlineWorker {
+    return new InlineWorker('clusterPrioritization');
+  }
+
   /**
    * Get or create the dedicated patristic distance engine worker.
    *

@@ -9,8 +9,8 @@ import {
 } from './journey-helpers';
 
 type DistanceMetric = 'tn93' | 'snps';
-type FileDatatype = 'link' | 'node' | 'matrix' | 'fasta' | 'newick' | 'MT/other';
-type DefaultView = '2D Network' | 'Table' | 'Map' | 'Phylogenetic Tree' | 'Alignment View';
+type FileDatatype = 'link' | 'node' | 'matrix' | 'fasta' | 'maple' | 'newick' | 'MT/other';
+type DefaultView = '2D Network' | '3D Network' | 'Table' | 'Map' | 'Phylogenetic Tree' | 'Alignment View';
 
 export type PerformanceFileLoadSpec = {
   name: string;
@@ -43,6 +43,7 @@ export type PerformanceScenario = {
 };
 
 export type PerformanceCounts = {
+  activeRenderer: 'sigma' | 'cytoscape-canvas' | 'cytoscape-webgl' | '3d-force-graph' | 'unknown';
   nodes: number;
   visibleNodes: number;
   totalLinks: number;
@@ -52,6 +53,14 @@ export type PerformanceCounts = {
   singletonNodes: number;
   sequencesWithData: number;
   cytoscapeVisibleEdges: number | null;
+  sigmaResidentNodes: number | null;
+  sigmaResidentLinks: number | null;
+  sigmaDrawnLinks: number | null;
+};
+
+export type PerformanceLaunchOptions = {
+  renderer?: 'sigma' | 'cytoscape-canvas' | 'cytoscape-webgl';
+  beforeLoad?: (win: PerfWindow) => void;
 };
 
 export type HeapSnapshot = {
@@ -141,8 +150,16 @@ export function collectPerformanceCounts(win: PerfWindow): PerformanceCounts {
   const nodes = data.nodes || [];
   const links = data.links || [];
   const clusters = data.clusters || [];
+  const twoD = win.commonService?.visuals?.twoD;
+  const sigmaSummary = twoD?.sigmaSummary;
+  const activeRenderer = win.commonService?.visuals?.threeD?.viewActive
+    ? '3d-force-graph'
+    : twoD?.sigmaActive
+    ? 'sigma'
+    : (twoD?.requestedRendererMode || (win.cytoscapeInstance ? 'cytoscape-canvas' : 'unknown'));
 
   return {
+    activeRenderer,
     nodes: nodes.length,
     visibleNodes: nodes.filter((node: any) => node.visible !== false).length,
     totalLinks: links.length,
@@ -153,6 +170,15 @@ export function collectPerformanceCounts(win: PerfWindow): PerformanceCounts {
     sequencesWithData: nodes.filter((node: any) => typeof node.seq === 'string' && node.seq.length > 0).length,
     cytoscapeVisibleEdges: win.cytoscapeInstance?.edges
       ? win.cytoscapeInstance.edges(':visible').length
+      : null,
+    sigmaResidentNodes: typeof sigmaSummary?.residentNodeCount === 'number'
+      ? sigmaSummary.residentNodeCount
+      : null,
+    sigmaResidentLinks: typeof sigmaSummary?.residentLinkCount === 'number'
+      ? sigmaSummary.residentLinkCount
+      : null,
+    sigmaDrawnLinks: typeof sigmaSummary?.drawnLinkCount === 'number'
+      ? sigmaSummary.drawnLinkCount
       : null,
   };
 }
@@ -264,16 +290,20 @@ export function assertScenarioExpectedCounts(
 export function launchPerformanceScenarioToTwoD(
   scenario: PerformanceScenario,
   timeout = 120000,
+  options: PerformanceLaunchOptions = {},
 ): Cypress.Chainable<PerformanceMeasurement> {
   const profile = asJourneyProfile(scenario);
   const marks = {} as TimingMarks;
   let initialHeap: number | null = null;
 
-  visitAppAndAcceptEula();
+  visitAppAndAcceptEula(options.renderer
+    ? { extraQuery: { renderer: options.renderer } }
+    : {});
   startPerformanceCapture();
 
   cy.window().then((win: unknown) => {
     const perfWindow = win as PerfWindow;
+    options.beforeLoad?.(perfWindow);
     marks.uploadStart = perfWindow.performance.now();
     initialHeap = readHeapUsed(perfWindow);
   });
@@ -298,12 +328,30 @@ export function launchPerformanceScenarioToTwoD(
     marks.viewStart = marks.fullyLoaded;
   });
 
-  ensureTwoDNetworkView();
+  ensureTwoDNetworkView(timeout);
+
+  // A Sigma adapter exists before its asynchronous layout has finished.
+  if (options.renderer === 'sigma') {
+    cy.window({ timeout }).should((win: any) => {
+      const twoD = win.commonService.visuals.twoD;
+      expect(twoD?.isRendererReady(), 'Sigma layout and renderer ready').to.equal(true);
+      expect(twoD?.sigmaLoading, 'Sigma loading finished').to.equal(false);
+      expect(twoD?.sigmaRendering, 'Sigma render finished').to.equal(false);
+      expect(twoD.sigmaRenderer.getGraph().order, 'Sigma resident nodes').to.equal(scenario.expected.nodes);
+      if (scenario.expected.visibleLinks !== undefined) {
+        expect(twoD.sigmaRenderer.getGraph().size, 'Sigma resident links').to.equal(scenario.expected.visibleLinks);
+      }
+    });
+  }
 
   return cy.window().then((win: unknown) => {
     marks.viewReady = (win as Window).performance.now();
     const measurement = buildMeasurement(scenario, marks, initialHeap, win as PerfWindow);
     assertScenarioExpectedCounts(scenario, measurement.counts);
+    if (options.renderer) {
+      expect(measurement.counts.activeRenderer, `${scenario.id} active renderer`)
+        .to.equal(options.renderer);
+    }
     return measurement;
   });
 }

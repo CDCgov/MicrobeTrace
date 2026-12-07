@@ -7,8 +7,8 @@ import { CommonService } from '@app/contactTraceCommonServices/common.service';
 import { MicobeTraceNextPluginEvents } from '@app/helperClasses/interfaces';
 import { MicrobeTraceNextVisuals } from '@app/microbe-trace-next-plugin-visuals';
 import { ComponentContainer } from 'golden-layout';
-import cytoscape, { Core } from 'cytoscape';
-import svg from 'cytoscape-svg';
+import type cytoscape from 'cytoscape';
+import type { Core } from 'cytoscape';
 import { ExportService, ExportOptions } from '@app/contactTraceCommonServices/export.service';
 import { Subject, Subscription, takeUntil } from 'rxjs';
 import { CommonStoreService } from '@app/contactTraceCommonServices/common-store.services';
@@ -105,6 +105,9 @@ export class BubbleComponent extends BaseComponentDirective implements OnInit, M
   SelectedNodeCollapsingTypeVariable: boolean;
 
   private suppressCySelectionEvents: boolean = false;
+  private cytoscapeFactoryPromise: Promise<typeof cytoscape> | null = null;
+  private destroyed = false;
+  private resizeTimer: ReturnType<typeof setTimeout> | null = null;
 
   private destroy$ = new Subject<void>();
 
@@ -122,7 +125,22 @@ export class BubbleComponent extends BaseComponentDirective implements OnInit, M
     this.visuals.bubble = this;
     this.widgets = this.commonService.session.style.widgets;
 
-    cytoscape.use(svg);
+  }
+
+  private loadCytoscapeRenderer(): Promise<typeof cytoscape> {
+    if (!this.cytoscapeFactoryPromise) {
+      this.cytoscapeFactoryPromise = Promise.all([
+        import('cytoscape'),
+        import('cytoscape-svg')
+      ]).then(([cytoscapeModule, svgModule]) => {
+        const cytoscapeFactory = (cytoscapeModule as any).default || cytoscapeModule;
+        const svgExtension = (svgModule as any).default || svgModule;
+        cytoscapeFactory.use(svgExtension);
+        return cytoscapeFactory;
+      });
+    }
+
+    return this.cytoscapeFactoryPromise;
   }
 
   ngOnInit(): void {
@@ -198,8 +216,9 @@ export class BubbleComponent extends BaseComponentDirective implements OnInit, M
     });
   }
 
-  ngAfterViewInit(): void {
-    this.generateCytoscape();
+  async ngAfterViewInit(): Promise<void> {
+    await this.generateCytoscape();
+    if (this.destroyed) return;
     if (this.SelectedNodeCollapsingTypeVariable) {
       this.refreshCollapsedData();
     }
@@ -207,6 +226,11 @@ export class BubbleComponent extends BaseComponentDirective implements OnInit, M
   }
 
   ngOnDestroy(): void {
+    this.destroyed = true;
+    if (this.resizeTimer !== null) {
+      clearTimeout(this.resizeTimer);
+      this.resizeTimer = null;
+    }
     this.destroy$.next();
     this.destroy$.complete();
     $(document).off('.bubbleView');
@@ -253,7 +277,7 @@ export class BubbleComponent extends BaseComponentDirective implements OnInit, M
     // Bubble can be the first launched view, so it must explicitly release
     // the shared processing modal after its first Cytoscape draw completes.
     window.setTimeout(() => {
-      this.store.setNetworkRendered(true);
+      if (!this.destroyed) this.store.setNetworkRendered(true);
     }, 0);
   }
 
@@ -527,14 +551,16 @@ export class BubbleComponent extends BaseComponentDirective implements OnInit, M
       {
         selector: 'node:selected',
         css: {
-            'border-color': '#ff8300',
+            'border-color': () => this.widgets['selected-color'],
         }
       },
     ]
   }
 
-  generateCytoscape() {
-    this.cy = cytoscape({
+  async generateCytoscape(): Promise<void> {
+    const cytoscapeFactory = await this.loadCytoscapeRenderer();
+    if (!this.cyContainer?.nativeElement) return;
+    this.cy = cytoscapeFactory({
       container: this.cyContainer.nativeElement,
       elements: this.mapDataToCytoscapElements(this.visibleData),
       style: this.getCytoscapeStyle(),
@@ -1129,13 +1155,19 @@ export class BubbleComponent extends BaseComponentDirective implements OnInit, M
     }
   }
 
-  goldenLayoutComponentResize() {    
+  goldenLayoutComponentResize() {
+    if (this.destroyed) return;
     this.viewHeight = this.container.height - 73;
     this.viewWidth = this.container.width - 42;
-    this.cdref.detectChanges()
-    setTimeout(() => {
-      this.cy.fit(this.cy.nodes(), 30);
-      this.onLabelSizeChange()
+    this.cdref.detectChanges();
+    if (this.resizeTimer !== null) clearTimeout(this.resizeTimer);
+    const cy = this.cy;
+    if (!cy) return;
+    this.resizeTimer = setTimeout(() => {
+      this.resizeTimer = null;
+      if (this.destroyed || this.cy !== cy || cy.destroyed()) return;
+      cy.fit(cy.nodes(), 30);
+      this.onLabelSizeChange();
     }, 200);
   }
 
@@ -1361,7 +1393,9 @@ export class BubbleComponent extends BaseComponentDirective implements OnInit, M
   }
 
   updateLinkColor() {}
-  updateVisualization() {}
+  updateVisualization() {
+    this.cy?.style().update();
+  }
   applyStyleFileSettings() {
     this.widgets = (window as any).context.commonService.session.style.widgets;
 

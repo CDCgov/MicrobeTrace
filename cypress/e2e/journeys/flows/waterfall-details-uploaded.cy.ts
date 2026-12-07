@@ -69,9 +69,7 @@ function buildExpansionRows(commonService: any, source: Record<string, any>): Ex
       let rawValue = String(source[key]);
 
       if (key === 'mean_genetic_distance') {
-        rawValue = commonService.tn93PercentageDisplayEnabled('mean_genetic_distance')
-          ? commonService.formatDisplayedDistanceValue(source[key], 'mean_genetic_distance')
-          : Number(source[key]).toFixed(3);
+        rawValue = commonService.formatDisplayedDistanceValue(source[key], 'mean_genetic_distance');
       } else if (key === 'links_per_node') {
         rawValue = Number(source[key]).toFixed(3);
       } else if (key === 'distance') {
@@ -276,7 +274,7 @@ describe('Journey Flow - Waterfall uploaded detail expansions and selection rese
         .forEach((row) => {
           expect(row.value, `${row.key} formatting`).to.match(
             row.key === 'Mean Genetic Distance'
-              ? /^-?\d+(?:\.\d{3})?$/
+              ? /^-?\d+(?:\.\d+)?%?$/
               : /^-?\d+\.\d{3}$/,
           );
         });

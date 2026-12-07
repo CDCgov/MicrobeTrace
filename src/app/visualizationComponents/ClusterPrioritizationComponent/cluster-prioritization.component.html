@@ -1,0 +1,280 @@
+<div class="cluster-priority-shell" data-testid="cluster-priorities-view">
+  <header class="cluster-priority-toolbar">
+    <div>
+      <h2>Cluster Priorities</h2>
+      <p>Transparent cluster-level decision support for review and service coordination.</p>
+    </div>
+    <div class="cluster-priority-actions">
+      <button type="button" class="btn btn-outline-primary" data-testid="cluster-priority-configure" (click)="openConfiguration()">Configure</button>
+      <button type="button" class="btn btn-outline-primary" data-testid="cluster-priority-refresh" [disabled]="loading" (click)="refreshPriorities()">Refresh</button>
+      <button type="button" class="btn btn-primary" data-testid="cluster-priority-export" [disabled]="!snapshot" (click)="openExport()">Export</button>
+    </div>
+  </header>
+
+  <div class="sr-only" aria-live="polite">{{ liveStatus }}</div>
+
+  @if (!hasData) {
+    <div class="cluster-priority-empty" data-testid="cluster-priority-empty">Add and launch network data to calculate cluster priorities.</div>
+  } @else {
+    <section class="cluster-priority-scope" data-testid="cluster-priority-scope">
+      <div>
+        <strong>{{ activeProfile.name }} v{{ activeProfile.profileVersion }}</strong>
+        @if (!activeProfile.configured) {
+          <span class="profile-review-badge">Example profile—review mappings</span>
+        }
+      </div>
+      @if (snapshot) {
+        <div>{{ scopeSummary }} · as of {{ asOfDisplay }}</div>
+        <div>
+          Subset: {{ snapshot.scope.subsetDescription }} · minimum visible cluster size {{ snapshot.scope.minimumVisibleClusterSize }}
+          · Timeline ignored · {{ scoredCount }} scored · {{ unrankedCount }} insufficient data
+        </div>
+      }
+    </section>
+
+    <div class="cluster-priority-responsible-use" role="note">
+      This ranks clusters for review. It does not identify who transmitted an infection, establish direction, or assign responsibility to any person.
+    </div>
+
+    @if (loading) {
+      <div class="cluster-priority-state" data-testid="cluster-priority-loading">Calculating transparent cluster scores…</div>
+    }
+    @if (errorMessage) {
+      <div class="cluster-priority-state cluster-priority-error" data-testid="cluster-priority-error">{{ errorMessage }}</div>
+    }
+
+    @if (snapshot && !loading) {
+      <div class="cluster-priority-workspace" [class.cluster-priority-workspace--details]="selectedResult">
+        <div class="cluster-priority-table-wrap">
+          <table class="cluster-priority-table">
+            <thead>
+              <tr>
+                <th scope="col">Rank</th>
+                <th scope="col">Cluster</th>
+                <th scope="col">Priority</th>
+                <th scope="col">Main drivers</th>
+                <th scope="col">Growth</th>
+                <th scope="col">Recency</th>
+                <th scope="col">Spread</th>
+                <th scope="col">Bridging</th>
+                <th scope="col">Investigation</th>
+                <th scope="col">Evidence</th>
+                <th scope="col">Review status</th>
+              </tr>
+            </thead>
+            <tbody>
+              @for (result of snapshot.results; track result.membershipFingerprint) {
+                <tr
+                  tabindex="0"
+                  data-testid="cluster-priority-row"
+                  [class.cluster-priority-row--selected]="selectedResult?.membershipFingerprint === result.membershipFingerprint"
+                  [class.cluster-priority-row--unranked]="result.scoreStatus === 'insufficient_data'"
+                  (click)="selectResult(result)"
+                  (keydown.enter)="selectResult(result)">
+                  <td>{{ result.rank ?? '—' }}</td>
+                  <td><strong>{{ result.displayClusterId }}</strong><br><span>{{ result.memberCount }} members</span></td>
+                  <td>
+                    <span class="priority-score">{{ scoreDisplay(result) }}</span>
+                    @if (result.score !== null) {
+                      <span class="priority-score-bar" aria-hidden="true"><span [style.width.%]="result.score"></span></span>
+                    }
+                  </td>
+                  <td>{{ topDriverLabel(result) }}</td>
+                  <td>{{ getMeasure(result, 'recentGrowth')?.rawDisplay }}</td>
+                  <td>{{ getMeasure(result, 'recency')?.rawDisplay }}</td>
+                  <td>{{ getMeasure(result, 'geographicSpread')?.rawDisplay }}</td>
+                  <td>{{ getMeasure(result, 'bridging')?.rawDisplay }}</td>
+                  <td>{{ getMeasure(result, 'investigationGap')?.rawDisplay }}</td>
+                  <td>{{ percentDisplay(result.evidenceCoverage) }}</td>
+                  <td (click)="$event.stopPropagation()">
+                    <select
+                      class="form-control form-control-sm"
+                      aria-label="Review status for {{ result.displayClusterId }}"
+                      [ngModel]="annotationStatus(result)"
+                      (ngModelChange)="updateAnnotationStatus(result, $event)">
+                      @for (status of workflowStatuses; track status.value) {
+                        <option [ngValue]="status.value">{{ status.label }}</option>
+                      }
+                    </select>
+                  </td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        </div>
+
+        @if (selectedResult) {
+          <aside class="cluster-priority-details" data-testid="cluster-priority-details" aria-label="Score explanation">
+            <div class="cluster-priority-details__header">
+              <div>
+                <span class="eyebrow">How this score was calculated</span>
+                <h3>{{ selectedResult.displayClusterId }}</h3>
+                <p>
+                  @if (selectedResult.rank !== null) { Rank {{ selectedResult.rank }} · {{ scoreDisplay(selectedResult) }}/100 }
+                  @else { Insufficient evidence to rank }
+                </p>
+              </div>
+              <button type="button" class="details-close" aria-label="Close score explanation" (click)="selectedResult = null">×</button>
+            </div>
+
+            <div class="details-summary">
+              <span>{{ selectedResult.memberCount }} members</span>
+              <span>{{ selectedResult.linkCount }} links</span>
+              <span>{{ percentDisplay(selectedResult.evidenceCoverage) }} evidence</span>
+            </div>
+
+            @for (measure of selectedResult.measures; track measure.key) {
+              <section class="measure-card" [class.measure-card--unavailable]="measure.availability === 'unavailable'">
+                <div class="measure-card__title">
+                  <h4>{{ measure.label }}</h4>
+                  @if (measure.pointContribution !== null) { <strong>{{ measure.pointContribution.toFixed(1) }} points</strong> }
+                  @else { <strong>Unavailable</strong> }
+                </div>
+                <p class="measure-raw">{{ measure.rawDisplay }}</p>
+                <p>{{ measure.explanation }}</p>
+                @if (measure.availability === 'available') {
+                  <div class="contribution-track" aria-hidden="true"><span [style.width.%]="contributionWidth(measure)"></span></div>
+                  <dl>
+                    <div><dt>Coverage</dt><dd>{{ percentDisplay(measure.coverage) }}</dd></div>
+                    <div><dt>Signal</dt><dd>{{ percentDisplay(measure.signal) }}</dd></div>
+                    <div><dt>Weight used</dt><dd>{{ percentDisplay(measure.normalizedAvailableWeight) }}</dd></div>
+                  </dl>
+                  <span class="equation-label">Equation</span><code>{{ measure.equation }}</code>
+                }
+                @for (warning of measure.warnings; track warning) {
+                  <p class="measure-warning">{{ warning }}</p>
+                }
+              </section>
+            }
+
+            <label class="annotation-label" for="cluster-priority-note">Analyst note (does not affect score)</label>
+            <textarea
+              id="cluster-priority-note"
+              rows="3"
+              class="form-control"
+              [ngModel]="annotationNote(selectedResult)"
+              (ngModelChange)="updateAnnotationNote(selectedResult, $event)"></textarea>
+
+            <button type="button" class="btn btn-outline-primary focus-cluster" (click)="focusCluster(selectedResult)">Focus cluster in linked views</button>
+            <p class="details-disclaimer">No member receives a priority, source, superspreader, or bridging label.</p>
+          </aside>
+        }
+      </div>
+    }
+  }
+</div>
+
+<p-dialog
+  [(visible)]="showConfiguration"
+  header="Configure Cluster Priority Profile"
+  [modal]="true"
+  [style]="{width: '760px', maxWidth: 'calc(100vw - 32px)'}"
+  appendTo="body">
+  <div class="priority-config" data-testid="cluster-priority-config-dialog">
+    <div class="config-intro">
+      Scores use fixed anchors and normalize enabled weights automatically. These settings rank clusters for review, not people.
+    </div>
+    <div class="config-grid config-grid--profile">
+      <label>Profile name<input class="form-control" [(ngModel)]="draftProfile.name"></label>
+      <label>Minimum cluster size<input type="number" min="2" class="form-control" [(ngModel)]="draftProfile.minimumClusterSize"></label>
+      <label>Evidence floor (%)<input type="number" min="0" max="100" class="form-control" [ngModel]="draftProfile.minimumEvidenceWeightFraction * 100" (ngModelChange)="draftProfile.minimumEvidenceWeightFraction = $event / 100"></label>
+      <label>As-of policy
+        <select class="form-control" [(ngModel)]="draftProfile.asOf.policy">
+          <option value="max_eligible_event_date">Latest eligible event date</option>
+          <option value="fixed">Fixed date</option>
+        </select>
+      </label>
+      @if (draftProfile.asOf.policy === 'fixed') {
+        <label>Fixed as-of date<input type="date" class="form-control" [(ngModel)]="draftProfile.asOf.fixedDate"></label>
+      }
+    </div>
+
+    <section class="config-measure">
+      <label class="config-measure__toggle"><input type="checkbox" [(ngModel)]="draftProfile.measures.recentGrowth.enabled"> Recent growth</label>
+      <div class="config-grid">
+        <label>Event-date field<select class="form-control" [(ngModel)]="draftProfile.measures.recentGrowth.dateField"><option value="">Select field</option>@for (field of availableNodeFields; track field) {<option [value]="field">{{ field }}</option>}</select></label>
+        <label>Window (days)<input type="number" min="1" class="form-control" [(ngModel)]="draftProfile.measures.recentGrowth.windowDays"></label>
+        <label>Mode<select class="form-control" [(ngModel)]="draftProfile.measures.recentGrowth.mode"><option value="count">Recent count</option><option value="share">Recent share</option></select></label>
+        <label>Weight<input type="number" min="0" class="form-control" [(ngModel)]="draftProfile.measures.recentGrowth.weight"></label>
+        <label>Minimum coverage (%)<input type="number" min="0" max="100" class="form-control" [ngModel]="draftProfile.measures.recentGrowth.minimumCoverage * 100" (ngModelChange)="draftProfile.measures.recentGrowth.minimumCoverage = $event / 100"></label>
+        <label>0-point anchor<input type="number" class="form-control" [(ngModel)]="draftProfile.measures.recentGrowth.low"></label>
+        <label>100-point anchor<input type="number" class="form-control" [(ngModel)]="draftProfile.measures.recentGrowth.high"></label>
+      </div>
+    </section>
+
+    <section class="config-measure">
+      <label class="config-measure__toggle"><input type="checkbox" [(ngModel)]="draftProfile.measures.recency.enabled"> Recency</label>
+      <div class="config-grid">
+        <label>Event-date field<select class="form-control" [(ngModel)]="draftProfile.measures.recency.dateField"><option value="">Select field</option>@for (field of availableNodeFields; track field) {<option [value]="field">{{ field }}</option>}</select></label>
+        <label>Weight<input type="number" min="0" class="form-control" [(ngModel)]="draftProfile.measures.recency.weight"></label>
+        <label>Minimum coverage (%)<input type="number" min="0" max="100" class="form-control" [ngModel]="draftProfile.measures.recency.minimumCoverage * 100" (ngModelChange)="draftProfile.measures.recency.minimumCoverage = $event / 100"></label>
+        <label>100 points at days<input type="number" class="form-control" [(ngModel)]="draftProfile.measures.recency.low"></label>
+        <label>0 points at days<input type="number" class="form-control" [(ngModel)]="draftProfile.measures.recency.high"></label>
+      </div>
+    </section>
+
+    <section class="config-measure">
+      <label class="config-measure__toggle"><input type="checkbox" [(ngModel)]="draftProfile.measures.geographicSpread.enabled"> Geographic spread</label>
+      <div class="config-grid">
+        <label>Jurisdiction field<select class="form-control" [(ngModel)]="draftProfile.measures.geographicSpread.geographyField"><option value="">Select field</option>@for (field of availableNodeFields; track field) {<option [value]="field">{{ field }}</option>}</select></label>
+        <label>Weight<input type="number" min="0" class="form-control" [(ngModel)]="draftProfile.measures.geographicSpread.weight"></label>
+        <label>Minimum coverage (%)<input type="number" min="0" max="100" class="form-control" [ngModel]="draftProfile.measures.geographicSpread.minimumCoverage * 100" (ngModelChange)="draftProfile.measures.geographicSpread.minimumCoverage = $event / 100"></label>
+        <label>0-point anchor<input type="number" class="form-control" [(ngModel)]="draftProfile.measures.geographicSpread.low"></label>
+        <label>100-point anchor<input type="number" class="form-control" [(ngModel)]="draftProfile.measures.geographicSpread.high"></label>
+      </div>
+    </section>
+
+    <section class="config-measure">
+      <label class="config-measure__toggle"><input type="checkbox" [(ngModel)]="draftProfile.measures.bridging.enabled"> Bridging (aggregate cross-group links)</label>
+      <div class="config-grid">
+        <label>Approved grouping field<select class="form-control" [(ngModel)]="draftProfile.measures.bridging.groupField"><option value="">Select field</option>@for (field of availableNodeFields; track field) {<option [value]="field">{{ field }}</option>}</select></label>
+        <label>Minimum eligible links<input type="number" min="1" class="form-control" [(ngModel)]="draftProfile.measures.bridging.minimumEligibleLinks"></label>
+        <label>Weight<input type="number" min="0" class="form-control" [(ngModel)]="draftProfile.measures.bridging.weight"></label>
+        <label>Minimum link coverage (%)<input type="number" min="0" max="100" class="form-control" [ngModel]="draftProfile.measures.bridging.minimumCoverage * 100" (ngModelChange)="draftProfile.measures.bridging.minimumCoverage = $event / 100"></label>
+        <label>0-point fraction<input type="number" min="0" max="1" step="0.05" class="form-control" [(ngModel)]="draftProfile.measures.bridging.low"></label>
+        <label>100-point fraction<input type="number" min="0" max="1" step="0.05" class="form-control" [(ngModel)]="draftProfile.measures.bridging.high"></label>
+      </div>
+      <p class="config-help">Only aggregate counts are scored. Endpoint identity and person-level centrality are never included.</p>
+    </section>
+
+    <section class="config-measure">
+      <label class="config-measure__toggle"><input type="checkbox" [(ngModel)]="draftProfile.measures.investigationGap.enabled"> Investigation completeness</label>
+      <div class="config-grid">
+        <label>Status field<select class="form-control" [(ngModel)]="draftProfile.measures.investigationGap.statusField"><option value="">Select field</option>@for (field of availableNodeFields; track field) {<option [value]="field">{{ field }}</option>}</select></label>
+        <label>Completed values<input class="form-control" [(ngModel)]="draftCompleteValues" placeholder="complete, completed"></label>
+        <label>Weight<input type="number" min="0" class="form-control" [(ngModel)]="draftProfile.measures.investigationGap.weight"></label>
+        <label>Minimum coverage (%)<input type="number" min="0" max="100" class="form-control" [ngModel]="draftProfile.measures.investigationGap.minimumCoverage * 100" (ngModelChange)="draftProfile.measures.investigationGap.minimumCoverage = $event / 100"></label>
+        <label>0-point gap<input type="number" min="0" max="1" step="0.05" class="form-control" [(ngModel)]="draftProfile.measures.investigationGap.low"></label>
+        <label>100-point gap<input type="number" min="0" max="1" step="0.05" class="form-control" [(ngModel)]="draftProfile.measures.investigationGap.high"></label>
+      </div>
+    </section>
+
+    @if (configErrors.length) {
+      <div class="config-errors" role="alert">
+        <strong>Resolve these configuration issues:</strong>
+        <ul>@for (error of configErrors; track error) {<li>{{ error }}</li>}</ul>
+      </div>
+    }
+  </div>
+  <ng-template #footer>
+    <button type="button" class="btn btn-secondary" (click)="showConfiguration = false">Cancel</button>
+    <button type="button" class="btn btn-primary" data-testid="cluster-priority-apply-config" (click)="applyConfiguration()">Apply as new profile version</button>
+  </ng-template>
+</p-dialog>
+
+<p-dialog [(visible)]="showExport" header="Export Cluster Priorities" [modal]="true" appendTo="body">
+  <div class="export-form" data-testid="cluster-priority-export-dialog">
+    <label>Filename<input class="form-control" [(ngModel)]="exportFilename"></label>
+    <label>File type
+      <select class="form-control" [(ngModel)]="exportFileType">
+        <option value="xlsx">Excel workbook (.xlsx)</option>
+        <option value="csv">Multi-section CSV (.csv)</option>
+      </select>
+    </label>
+    <p>Exports contain cluster-level scores, explanations, and methodology. Member identifiers are excluded.</p>
+  </div>
+  <ng-template #footer>
+    <button type="button" class="btn btn-secondary" (click)="showExport = false">Cancel</button>
+    <button type="button" class="btn btn-primary" data-testid="cluster-priority-export-confirm" (click)="exportPriorities()">Export</button>
+  </ng-template>
+</p-dialog>

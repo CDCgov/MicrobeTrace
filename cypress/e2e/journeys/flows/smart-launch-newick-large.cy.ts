@@ -87,7 +87,7 @@ describe('Smart Launch Newick analysis above the pair limit', () => {
     });
   });
 
-  it('shows the renderable Smart Launch recommendation in Global Settings', () => {
+  it('shows the recommended-limit Smart Launch choice in Global Settings', () => {
     let selected = 0;
     visitAppAndAcceptEula();
     cy.loadFiles(smallProfile.files);
@@ -96,7 +96,7 @@ describe('Smart Launch Newick analysis above the pair limit', () => {
     cy.window().then((win: any) => {
       win.commonService.session.meta.guardrails = {
         ...(win.commonService.session.meta.guardrails || {}),
-        newickVisibleLinkHardLimit: 10,
+        newickAllLinksRecommendedLimit: 10,
       };
     });
 
@@ -115,8 +115,13 @@ describe('Smart Launch Newick analysis above the pair limit', () => {
     openGlobalFilteringTab();
     cy.get('[data-testid="threshold-stability-toggle"]').click({ force: true });
     cy.get('[data-testid="threshold-score-recommendation"]')
-      .should('contain.text', '10-link browser limit')
-      .find('[data-testid="threshold-score-apply"]')
+      .should('contain.text', 'Highest composite score within the 10-link browser limit')
+      .find('[data-testid="threshold-score-preview"]')
+      .should(($button) => {
+        expect(Number($button.attr('data-threshold'))).to.eq(selected);
+      })
+      .click({ force: true });
+    cy.get('[data-testid="threshold-preview-apply"]')
       .should(($button) => {
         expect(Number($button.attr('data-threshold'))).to.eq(selected);
       });

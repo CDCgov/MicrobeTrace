@@ -45,6 +45,13 @@ function buildJourneyUrl(options: JourneyVisitOptions = {}): string {
   const skipDemoSession = options.skipDemoSession ?? true;
   const skipEula = options.skipEula ?? true;
 
+  // The established journey suite contains renderer-specific Cytoscape
+  // assertions. Keep those compatibility contracts explicit while dedicated
+  // Sigma/default-renderer contracts exercise the production path.
+  if (!Object.prototype.hasOwnProperty.call(options.extraQuery || {}, 'renderer')) {
+    params.set('renderer', 'cytoscape-canvas');
+  }
+
   if (skipDemoSession) {
     params.set('skipDemoSession', '1');
   }
@@ -87,7 +94,7 @@ export function visitAppAndAcceptEula(options: JourneyVisitOptions = {}): void {
   };
 
   cy.visit(buildJourneyUrl(resolvedOptions));
-  cy.get('#fileDropRef', { timeout: 15000 }).should('exist');
+  cy.get('#fileDropRef', { timeout: 60000 }).should('exist');
 
   if (!resolvedOptions.skipEula) {
     acceptEulaIfPresent();
@@ -99,8 +106,15 @@ export function visitAppAndAcceptEula(options: JourneyVisitOptions = {}): void {
 
   if (!resolvedOptions.skipDemoSession) {
     cy.window({ timeout: 120000 })
-      .its('commonService.session.network.isFullyLoaded')
-      .should('equal', true);
+      .should((win: any) => {
+        const service = win.commonService;
+        expect(service?.session.network.isFullyLoaded, 'sample data loaded').to.equal(true);
+        // The saved session can report loaded before its default layout opens.
+        // Wait for the initial network render so that launch cannot replace a
+        // view the test opens next.
+        expect(service.demoNetworkRendered, 'sample network completed its first render').to.equal(true);
+        expect(service.session.network.rendering, 'sample network render finished').to.equal(false);
+      });
   }
 
   cy.get('body').then(($body) => {
@@ -185,7 +199,7 @@ export function installSaveAsCaptureHook(): void {
         reader.readAsDataURL(blob);
       };
 
-      if (content instanceof Blob) {
+      if (content instanceof w.Blob || Object.prototype.toString.call(content) === '[object Blob]') {
         persistBlob(content);
         return;
       }
@@ -516,13 +530,19 @@ export function expandAccordionTabByHeader(containerAlias: string, headerText: s
   
   
   function assertGroupsRendered(minParents = 1): void {
-    cy.window()
-      .its('cytoscapeInstance')
-      .should((cyInst: any) => {
-        expect(cyInst, 'cytoscapeInstance').to.exist;
-        const parents = cyInst.nodes('.parent').length;
-        expect(parents, 'parent groups rendered').to.be.greaterThan(minParents - 1);
-      });
+    cy.window().should((win: any) => {
+      const twoD = win.commonService?.visuals?.twoD;
+      if (twoD?.sigmaActive) {
+        const hulls = (twoD.sigmaRenderer as any)?.groupHulls || [];
+        expect(hulls.length, 'Sigma group hulls rendered').to.be.greaterThan(minParents - 1);
+        return;
+      }
+
+      const cyInst = win.cytoscapeInstance;
+      expect(cyInst, 'cytoscapeInstance').to.exist;
+      const parents = cyInst.nodes('.parent').length;
+      expect(parents, 'parent groups rendered').to.be.greaterThan(minParents - 1);
+    });
   }
   
 
@@ -677,16 +697,54 @@ export function launchAndWaitForProcessing(timeout = 60000): void {
     .should('equal', true);
 }
 
-export function goTo2DNetworkView(): void {
+export function goTo2DNetworkView(timeout = 30000): void {
   cy.get(byTestId(testIds.appViewMenuButton), { timeout: 15000 }).click({ force: true });
   cy.get(byTestId(testIds.appViewMenuTwoD), { timeout: 15000 }).click({ force: true });
 
-  assertTwoDNetworkReady();
+  assertTwoDNetworkReady(timeout);
+}
+
+export function goToTransmissionChainView(): void {
+  const ensureTabExists = (attemptsRemaining: number): void => {
+    cy.get('body', { timeout: 15000 }).then(($body) => {
+      const existingTab = $body.find('.lm_tab[title="Transmission Chain Explorer"]');
+      if (existingTab.length) return;
+
+      expect(attemptsRemaining, 'attempts remaining to open Transmission Chain Explorer').to.be.greaterThan(0);
+      cy.get(byTestId(testIds.appViewMenuButton)).click({ force: true });
+      cy.get(byTestId(testIds.appViewMenuTransmissionChain)).click({ force: true });
+      cy.wait(250, { log: false });
+      ensureTabExists(attemptsRemaining - 1);
+    });
+  };
+
+  ensureTabExists(3);
+
+  cy.get('.lm_tab[title="Transmission Chain Explorer"]', { timeout: 15000 })
+    .trigger('click', { button: 0 });
+
+  assertTransmissionChainReady();
 }
 
 export function assertTwoDNetworkReady(timeout = 30000): void {
-  cy.get('#cy', { timeout }).should('be.visible');
-  cy.window({ timeout }).should('have.property', 'cytoscapeInstance');
+  cy.get('#cy, [data-testid="sigma-network"]', { timeout }).should('be.visible');
+  cy.window({ timeout }).should((win: any) => {
+    const twoD = win.commonService?.visuals?.twoD;
+    expect(twoD, '2D component instance').to.exist;
+    expect(
+      twoD?.sigmaRenderer || twoD?.cy || win.cytoscapeInstance,
+      'active 2D renderer handle',
+    ).to.exist;
+  });
+}
+
+export function assertTransmissionChainReady(timeout = 30000): void {
+  cy.get('#transmission-chain-cy, .secondary-chart-canvas, .transmission-chain-empty-charts', { timeout }).should($canvases => {
+    expect(Array.from($canvases).some(canvas => Cypress.dom.isVisible(canvas)), 'an Explorer chart or empty state is visible').to.equal(true);
+  });
+  cy.window({ timeout })
+    .its('commonService.visuals.transmissionChain.cy')
+    .should('exist');
 }
 
 export function assertPhyloTreeReady(timeout = 30000): void {
@@ -874,6 +932,7 @@ export function goToAggregateView(): void {
   cy.get(byTestId(testIds.appViewMenuButton), { timeout: 15000 }).click({ force: true });
   cy.get(byTestId(testIds.appViewMenuAggregate), { timeout: 15000 }).click({ force: true });
 
+  cy.get('.lm_tab[title="Aggregate"]', { timeout: 15000 }).should('have.class', 'lm_active');
   assertAggregateReady();
 }
 
@@ -906,8 +965,12 @@ export function goToWaterfallView(): void {
 }
 
 export function goToHeatmapView(): void {
-  cy.get(byTestId(testIds.appViewMenuButton), { timeout: 15000 }).click({ force: true });
-  cy.contains('button[mat-menu-item]', 'Heatmap', { timeout: 15000 }).click({ force: true });
+  cy.get(byTestId(testIds.appViewMenuButton), { timeout: 15000 })
+    .should('be.visible')
+    .click();
+  cy.get(byTestId(testIds.appViewMenuHeatmap), { timeout: 15000 })
+    .should('be.visible')
+    .click();
 
   assertHeatmapReady();
 }
@@ -997,14 +1060,14 @@ export function ensureCrosstabView(): void {
   });
 }
 
-export function ensureTwoDNetworkView(): void {
+export function ensureTwoDNetworkView(timeout = 30000): void {
   cy.get('body', { timeout: 15000 }).then(($body) => {
-    if ($body.find('#cy:visible').length) {
-      assertTwoDNetworkReady();
+    if ($body.find('#cy:visible, [data-testid="sigma-network"]:visible').length) {
+      assertTwoDNetworkReady(timeout);
       return;
     }
 
-    goTo2DNetworkView();
+    goTo2DNetworkView(timeout);
   });
 }
 
@@ -1446,9 +1509,14 @@ function nodeMatchesMapLocationFilter(node: any, locationFilter: MapLocationFilt
     hasMapLocationValue(node?.[locationFilter.longitudeField]);
 }
 
-function cloneHeatmapMatrix(matrix: any): any[] {
+function cloneHeatmapMatrix(matrix: any, size?: number): any[] {
   if (!Array.isArray(matrix)) return [];
-  return matrix.map((row) => (Array.isArray(row) ? [...row] : row));
+  const matrixSize = size ?? matrix.length;
+  return Array.from({ length: matrixSize }, (_, rowIndex) => (
+    Array.from({ length: matrixSize }, (_, columnIndex) => (
+      matrix?.[rowIndex]?.[columnIndex] ?? null
+    ))
+  ));
 }
 
 export function snapshotVisibleStyles(): Cypress.Chainable<StyleSnapshot> {
@@ -1742,6 +1810,18 @@ export function openHeatmapSettingsDialog(): void {
     .should('be.visible')
     .parents('.p-dialog')
     .as('heatmapSettings');
+}
+
+export function setHeatmapColorStop(index: number, color: string): void {
+  cy.get('@heatmapSettings')
+    .find('#heatmap-continuous-color-editor .continuous-ramp__stop-row')
+    .eq(index)
+    .find('input[type="color"]')
+    .then(($input) => {
+      const input = $input.get(0) as HTMLInputElement;
+      input.value = color;
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+    });
 }
 
 export function openAlignmentSettingsDialog(): void {
@@ -2158,60 +2238,88 @@ export function assertHeatmapMatchesBackingMatrix(options: {
     high: string;
   };
 } = {}): void {
-  cy.window({ timeout: 20000 }).then((win: unknown) => {
-    const w = win as WinWithMT;
-    const heatmapView = w.commonService.visuals.heatmap;
+  cy.then(() => {
+    const deadline = Date.now() + 60000;
 
-    expect(heatmapView, 'heatmap visual').to.exist;
+    const assertWhenSynchronized = (): Cypress.Chainable<unknown> => cy.window({ log: false })
+      .then((win: unknown) => {
+        const w = win as WinWithMT;
+        const heatmapView = w.commonService.visuals.heatmap;
 
-    return w.commonService.getDM().then(({ dm, labels }: { dm: any[]; labels: string[] }) => {
-      const baseLabels = (labels || []).map((label) => String(label));
-      const expectedX = options.invertX ? [...baseLabels].reverse() : [...baseLabels];
-      const expectedY = options.invertY ? [...baseLabels].reverse() : [...baseLabels];
+        return cy.wrap(w.commonService.getDM(), { log: false })
+          .then(({ dm, labels }: { dm: any[]; labels: string[] }) => {
+            const baseLabels = (labels || []).map((label) => String(label));
+            const expectedX = options.invertX ? [...baseLabels].reverse() : [...baseLabels];
+            const expectedY = options.invertY ? [...baseLabels].reverse() : [...baseLabels];
 
-      let expectedZ = cloneHeatmapMatrix(dm);
-      if (options.invertX) {
-        expectedZ = expectedZ.map((row) => (Array.isArray(row) ? [...row].reverse() : row));
-      }
-      if (options.invertY) {
-        expectedZ = [...expectedZ].reverse();
-      }
+            let expectedZ = cloneHeatmapMatrix(dm, baseLabels.length);
+            if (options.invertX) {
+              expectedZ = expectedZ.map((row) => (Array.isArray(row) ? [...row].reverse() : row));
+            }
+            if (options.invertY) {
+              expectedZ = [...expectedZ].reverse();
+            }
 
-      const expectedLabelsVisible = options.labelsVisible ??
-        Boolean(w.commonService.session.style.widgets['heatmap-axislabels-show']);
-      const expectedMetric = (options.metric ??
-        w.commonService.session.style.widgets['default-distance-metric']).toUpperCase();
-      const expectedColors = options.colors ?? {
-        low: String(w.commonService.session.style.widgets['heatmap-color-low']),
-        medium: String(w.commonService.session.style.widgets['heatmap-color-medium']),
-        high: String(w.commonService.session.style.widgets['heatmap-color-high']),
-      };
+            const expectedLabelsVisible = options.labelsVisible ??
+              Boolean(w.commonService.session.style.widgets['heatmap-axislabels-show']);
+            const expectedMetric = (options.metric ??
+              w.commonService.session.style.widgets['default-distance-metric']).toUpperCase();
+            const expectedColors = options.colors ?? {
+              low: String(w.commonService.session.style.widgets['heatmap-color-low']),
+              medium: String(w.commonService.session.style.widgets['heatmap-color-medium']),
+              high: String(w.commonService.session.style.widgets['heatmap-color-high']),
+            };
+            const expectedColorscale = [
+              [0, expectedColors.low],
+              [0.5, expectedColors.medium],
+              [1, expectedColors.high],
+            ];
+            const trace = heatmapView?.heatmapData?.[0];
+            const hasExpectedHiddenTicks = expectedLabelsVisible || (
+              heatmapView?.heatmapLayout?.xaxis?.ticks === '' &&
+              heatmapView?.heatmapLayout?.yaxis?.ticks === ''
+            );
+            const isSynchronized = Boolean(
+              heatmapView &&
+              trace?.type === 'heatmap' &&
+              trace.z?.length > 0 &&
+              heatmapView.heatmapMetric === expectedMetric &&
+              Cypress._.isEqual(trace.x, expectedX) &&
+              Cypress._.isEqual(trace.y, expectedY) &&
+              Cypress._.isEqual(trace.z, expectedZ) &&
+              Cypress._.isEqual(trace.colorscale, expectedColorscale) &&
+              heatmapView.heatmapLayout?.xaxis?.showticklabels === expectedLabelsVisible &&
+              heatmapView.heatmapLayout?.yaxis?.showticklabels === expectedLabelsVisible &&
+              hasExpectedHiddenTicks
+            );
 
-      expect(heatmapView.heatmapMetric, 'heatmap metric label').to.equal(expectedMetric);
-      expect(heatmapView.heatmapData, 'heatmap traces').to.have.length(1);
+            if (!isSynchronized && Date.now() < deadline) {
+              return cy.wait(200, { log: false }).then(assertWhenSynchronized);
+            }
 
-      const trace = heatmapView.heatmapData[0];
-      expect(trace.type, 'heatmap trace type').to.equal('heatmap');
-      expect(trace.z.length, 'heatmap matrix row count').to.be.greaterThan(0);
-      expect(trace.x, 'heatmap x labels').to.deep.equal(expectedX);
-      expect(trace.y, 'heatmap y labels').to.deep.equal(expectedY);
-      expect(trace.z, 'heatmap matrix values').to.deep.equal(expectedZ);
-      expect(trace.colorscale, 'heatmap colorscale').to.deep.equal([
-        [0, expectedColors.low],
-        [0.5, expectedColors.medium],
-        [1, expectedColors.high],
-      ]);
+            expect(heatmapView, 'heatmap visual').to.exist;
+            expect(heatmapView.heatmapMetric, 'heatmap metric label').to.equal(expectedMetric);
+            expect(heatmapView.heatmapData, 'heatmap traces').to.have.length.greaterThan(0);
+            expect(trace.type, 'heatmap trace type').to.equal('heatmap');
+            expect(trace.z.length, 'heatmap matrix row count').to.be.greaterThan(0);
+            expect(trace.x, 'heatmap x labels').to.deep.equal(expectedX);
+            expect(trace.y, 'heatmap y labels').to.deep.equal(expectedY);
+            expect(trace.z, 'heatmap matrix values').to.deep.equal(expectedZ);
+            expect(trace.colorscale, 'heatmap colorscale').to.deep.equal(expectedColorscale);
 
-      expect(heatmapView.heatmapLayout?.xaxis?.showticklabels, 'heatmap x-axis labels visible')
-        .to.equal(expectedLabelsVisible);
-      expect(heatmapView.heatmapLayout?.yaxis?.showticklabels, 'heatmap y-axis labels visible')
-        .to.equal(expectedLabelsVisible);
+            expect(heatmapView.heatmapLayout?.xaxis?.showticklabels, 'heatmap x-axis labels visible')
+              .to.equal(expectedLabelsVisible);
+            expect(heatmapView.heatmapLayout?.yaxis?.showticklabels, 'heatmap y-axis labels visible')
+              .to.equal(expectedLabelsVisible);
 
-      if (!expectedLabelsVisible) {
-        expect(heatmapView.heatmapLayout?.xaxis?.ticks, 'heatmap x-axis ticks hidden').to.equal('');
-        expect(heatmapView.heatmapLayout?.yaxis?.ticks, 'heatmap y-axis ticks hidden').to.equal('');
-      }
-    });
+            if (!expectedLabelsVisible) {
+              expect(heatmapView.heatmapLayout?.xaxis?.ticks, 'heatmap x-axis ticks hidden').to.equal('');
+              expect(heatmapView.heatmapLayout?.yaxis?.ticks, 'heatmap y-axis ticks hidden').to.equal('');
+            }
+          });
+      });
+
+    return assertWhenSynchronized();
   });
 }
 

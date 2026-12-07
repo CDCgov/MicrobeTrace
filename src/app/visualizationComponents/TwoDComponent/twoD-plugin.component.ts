@@ -1,7 +1,11 @@
-import { Injector, Component, Output, OnChanges, SimpleChange, EventEmitter, OnInit, ViewChild, ElementRef, ChangeDetectorRef, OnDestroy, Inject, ChangeDetectionStrategy } from '@angular/core';
+import { createNetworkCytoscapeStyles } from '../shared/network-cytoscape-styles';
+import { setNetworkNeighborHover } from '../shared/network-neighbor-hover';
+import { getNetworkNodeImage } from '@app/contactTraceCommonServices/network-node-appearance';
+import { Injector, Component, Output, OnChanges, SimpleChange, EventEmitter, OnInit, AfterViewInit, ViewChild, ElementRef, ChangeDetectorRef, OnDestroy, Inject, ChangeDetectionStrategy } from '@angular/core';
 import { AppComponentBase } from '@shared/common/app-component-base';
 import { EventManager } from '@angular/platform-browser';
 import { CommonService } from '../../contactTraceCommonServices/common.service';
+import { getNetworkLinkExtremities, hasVisibleNetworkLinkDistance, scaleNetworkValue } from '@app/contactTraceCommonServices/network-link-presentation';
 import * as d3 from 'd3';
 import { Clipboard } from '@angular/cdk/clipboard';
 import { SelectItem } from 'primeng/api';
@@ -14,8 +18,11 @@ import { saveSvgAsPng } from 'save-svg-as-png';
 import { ComponentContainer } from 'golden-layout';
 import { GraphData } from './data';
 import { getCustomNodeShapeData, getCustomNodeShapeVectorData, getMixedNodeShapeDataUri, isCustomNodeShape as isCustomNodeIconShape, resolveNodeShapeCytoscapeShape as resolveCustomNodeIconCytoscapeShape, resolveNodeShapeForNode, resolveNodeShapeKey } from '@app/contactTraceCommonServices/node-shapes';
-import cytoscape, { Core, Style } from 'cytoscape';
-import svg from 'cytoscape-svg';
+import type cytoscape from 'cytoscape';
+import type { Core, Style } from 'cytoscape';
+import { layoutClustersBySize } from './cluster-size-layout';
+import { layoutSparseDisconnectedComponents } from './sparse-component-layout';
+import { layoutClusterForces, type ClusterMemberLayout } from './cluster-force-layout';
 import { Subject, Subscription, takeUntil } from 'rxjs';
 //import fcose from 'cytoscape-fcose';
 import * as d3f from 'd3-force';
@@ -32,9 +39,62 @@ import {
 } from '../KeyTablesComponent/style-key-table.component';
 import { showColorTransparencyPicker } from '../KeyTablesComponent/color-transparency-picker';
 import { buildThresholdConnectedComponents } from '@app/contactTraceCommonServices/threshold-analysis';
-import { buildPieChartSlicesWithSegmentedFills, buildPieChartSvgDataUri, getCollapsedAggregateBorderWidth, getCollapsedAggregateMinimumRenderedSize, PieChartSlice } from '@app/contactTraceCommonServices/pie-chart-utils';
+import {
+    buildThresholdSensitivityModel,
+    buildThresholdStabilityReport,
+    compareThresholds,
+    nearestThresholdOptionIndex,
+    type ThresholdSensitivityComparison,
+    type ThresholdSensitivityModel,
+    type ThresholdStabilityReport
+} from '@app/contactTraceCommonServices/threshold-sensitivity';
+import {
+    getTemporalLinkKey,
+    type TemporalNodeChangeStatus
+} from '@app/contactTraceCommonServices/temporal-comparison';
+import { buildPieChartPathSlices, buildPieChartSlicesWithSegmentedFills, buildPieChartSvgDataUri, getCollapsedAggregateBorderWidth, getCollapsedAggregateMinimumRenderedSize, PieChartSlice } from '@app/contactTraceCommonServices/pie-chart-utils';
 import { buildCanonicalNodeColorCounts } from '@app/contactTraceCommonServices/color-mapping.service';
+import {
+    applyNetworkNodeCompositionSegments,
+    buildNetworkNodeVisualFeatures,
+    hasMixedValueDonut,
+    hasNetworkNodeVisualFeatures,
+    type NetworkNodeFeatureFields,
+    type NetworkNodeVisualFeatures
+} from '@app/contactTraceCommonServices/network-node-features';
 import { createGlobalSettingsDialogRequest, GlobalSettingsDialogRequest } from '@app/helperClasses/globalSettingsDialogRequest';
+import {
+    canCreateWebGL2Context,
+    resolveNetworkRendererMode,
+    shouldUseTableOnlyCanvasFallback,
+    type NetworkRendererMode
+} from './network-renderer-comparison';
+import {
+    assignSigmaOverviewPositions,
+    selectSigmaLayoutBackbone,
+    shouldComputeSigmaInitialLayout,
+    SigmaNetworkRendererAdapter,
+    THRESHOLD_SENSITIVITY_ADDED_COLOR,
+    THRESHOLD_SENSITIVITY_CHANGED_COLOR,
+    THRESHOLD_SENSITIVITY_REMOVED_COLOR,
+    type NetworkThresholdSensitivityOverlay,
+    type SigmaEdgeDetailMode,
+    type SigmaNodeShape,
+    type SigmaPocRenderSummary
+} from './sigma-network-renderer.adapter';
+import {
+    normalizeNetworkRendererViewState,
+    type NetworkRendererViewState
+} from './network-renderer-view-state';
+import {
+    captureNetworkRendererComposite,
+    type NetworkRendererCompositeExport
+} from './network-renderer-export';
+import { ConnectionEvidenceService } from '@app/contactTraceCommonServices/connection-evidence.service';
+import {
+    ConnectionEvidenceConfig,
+    ConnectionEvidenceExplanation
+} from '@app/contactTraceCommonServices/connection-evidence.model';
 
 interface CustomNodeSvgExportReplacement {
     exportHeight: number;
@@ -51,6 +111,7 @@ interface CustomNodeSvgExportReplacement {
 }
 
 type PolygonColorTableDisplayMode = 'Show' | 'Dock' | 'Hide';
+type TwoDNetworkLayout = 'force-directed' | 'order-by-size';
 
 interface CollapsedAggregatePositionAnchor {
     id: string;
@@ -65,6 +126,17 @@ interface TwoDViewportBoundingBox {
     y2: number;
 }
 
+interface CollapsedPieSvgExportReplacement {
+    borderColor: string;
+    borderOpacity: number;
+    borderWidth: number;
+    exportHeight: number;
+    exportWidth: number;
+    exportX: number;
+    exportY: number;
+    slices: PieChartSlice[];
+}
+
 @Component({
     selector: 'TwoDComponent',
     templateUrl: './twoD-plugin.component.html',
@@ -72,22 +144,82 @@ interface TwoDViewportBoundingBox {
     changeDetection: ChangeDetectionStrategy.OnPush,
     standalone: false
 })
-export class TwoDComponent extends BaseComponentDirective implements OnInit, MicobeTraceNextPluginEvents, OnDestroy {
+export class TwoDComponent extends BaseComponentDirective implements OnInit, AfterViewInit, MicobeTraceNextPluginEvents, OnDestroy {
     @Output() DisplayGlobalSettingsDialogEvent = new EventEmitter<GlobalSettingsDialogRequest>();
 
     // Reference to the Cytoscape container
     @ViewChild('cy', { static: false }) cyContainer: ElementRef;
+    @ViewChild('sigmaNetwork', { static: false }) sigmaContainer: ElementRef;
     @ViewChild('exportContainer') exportContainer: ElementRef;
     @ViewChild('polygonColorTable') polygonColorTable!: ElementRef;
     @ViewChild('networkStats') networkStatisticsTable!: ElementRef;
 
     // Cytoscape core instance
     cy: Core;
+    readonly requestedRendererMode: NetworkRendererMode = typeof window !== 'undefined'
+        ? resolveNetworkRendererMode(window.location.href)
+        : 'sigma';
+    readonly sigmaRequested = this.requestedRendererMode === 'sigma';
+    sigmaActive = this.sigmaRequested
+        && typeof document !== 'undefined'
+        && canCreateWebGL2Context(document);
+    sigmaFallbackReason: string | null = this.sigmaRequested && !this.sigmaActive
+        ? 'The accelerated network display is unavailable; using compatibility mode.'
+        : null;
+    canvasFallbackSuppressed = false;
+    sigmaRecoveryMessage: string | null = null;
+    sigmaLoading = false;
+    sigmaLoadingMessage = 'Preparing the network';
+    showAllLinksConfirmation = false;
+    pendingSigmaEdgeDetailMode: SigmaEdgeDetailMode | null = null;
+    private sigmaAllLinksPreviousMode: SigmaEdgeDetailMode = 'detail';
+    private confirmedAllLinksSignature: string | null = null;
+    sigmaClusterLayoutSummary: Awaited<ReturnType<typeof layoutClusterForces>> | null = null;
+    rendererAccessibleFeatureSummary = 'No renderer feature data is available.';
+    rendererAccessibleFeatureItems: Array<{
+        id: string;
+        description: string;
+        selected: boolean;
+    }> = [];
+    rendererKeyboardFocusedNodeId: string | null = null;
+    rendererKeyboardLiveStatus = 'Use the arrow keys to move through network nodes. Press Enter to select a node and Escape to clear selection.';
+    sigmaSummary: SigmaPocRenderSummary = {
+        residentNodeCount: 0,
+        residentLinkCount: 0,
+        drawnLinkCount: 0,
+        groupHullCount: 0,
+        edgeDetailMode: 'overview',
+        edgeStride: 1
+    };
+    private sigmaRenderer: SigmaNetworkRendererAdapter | null = null;
+    private sigmaRendering = false;
+    private sigmaRenderQueued = false;
+    private sigmaRenderTimer: ReturnType<typeof setTimeout> | null = null;
+    private sigmaViewInitialized = false;
+    private sigmaSettingsReady = false;
+    private sigmaViewSettingsGeneration = -1;
+    private sigmaLayoutRequested = false;
+    private sigmaViewFitting = false;
+    private sigmaViewFitGeneration = 0;
+    private sigmaStyleRefreshQueued = false;
+    private sigmaStylesCaptured = false;
+    private sigmaMemberLayouts = new Map<string, ClusterMemberLayout>();
+    sigmaLayoutDiagnostics: { simulatedClusters: number; reusedClusters: number; simulatedNodes: number; memberTicks: number } | null = null;
+    private sigmaRecoveryInProgress = false;
+    private readonly sigmaLayoutGroupByNodeId = new Map<string, string>();
+    private readonly sigmaManuallyPositionedNodeIds = new Set<string>();
+    private sigmaLayoutDataGeneration = -1;
+    private cytoscapeFactoryPromise: Promise<typeof cytoscape> | null = null;
+    private rendererViewStateTimer: ReturnType<typeof setTimeout> | null = null;
+    private containerResizeTimer: ReturnType<typeof setTimeout> | null = null;
+    private containerShowTimer: ReturnType<typeof setTimeout> | null = null;
     vizLoaded = true;
     nodePositions: Map<string, { x: number; y: number }> = new Map();
+    private forceDirectedLayoutSnapshot: Map<string, { x: number; y: number }> = new Map();
     private nodeDataById: Map<string, any> = new Map();
     data;
     pendingPartialUpdate = false;
+    private partialUpdateGeneration = 0;
     rerenderTimeout: any;
     private isDestroyed = false;
     layoutParallelNodesPerColumn = 4;
@@ -108,6 +240,47 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Mic
     private nodeCollapseShapeWarningPending = false;
     private nodeCollapseRefreshPending = false;
     private nodeCollapseRefreshScheduled = false;
+
+    private readonly handleContainerResize = (): void => {
+        if (this.containerResizeTimer) clearTimeout(this.containerResizeTimer);
+        this.containerResizeTimer = setTimeout(() => {
+            this.containerResizeTimer = null;
+            if (this.isDestroyed) return;
+            if (
+                this.getNetworkLayout() === 'order-by-size'
+                && !this.isTimelineFilteringActive()
+                && !this.commonService.session.network.allPinned
+            ) {
+                this.applyOrderByClusterSizeLayout();
+            } else {
+                this.resizeActiveRenderer();
+            }
+        }, 200);
+    };
+
+    private readonly handleContainerHide = (): void => {
+        if (this.isDestroyed) return;
+        this.viewActive = false;
+        this.cdref.detectChanges();
+    };
+
+    private readonly handleContainerShow = (): void => {
+        if (this.isDestroyed) return;
+        this.viewActive = true;
+        this.cdref.detectChanges();
+        if (this.containerShowTimer) clearTimeout(this.containerShowTimer);
+        this.containerShowTimer = setTimeout(() => {
+            this.containerShowTimer = null;
+            if (this.isDestroyed) return;
+            if (this.rerenderOnActive) {
+                this._rerender();
+                this.rerenderOnActive = false;
+            }
+            this.resizeActiveRenderer();
+            this.commonService.onStatisticsChanged("Show");
+            this.syncPolygonColorTableVisibility();
+        }, 50);
+    };
 
     private getPerformanceNow(): number {
         return typeof performance !== 'undefined' && performance.now
@@ -148,6 +321,43 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Mic
                 : this.mapNodeSize(fallbackNodeSize);
 
         return (renderedDiameter / 2) + 6;
+    }
+
+    private applySparseDisconnectedComponentLayout(nodes: any[], links: any[]): void {
+        const container = this.sigmaActive
+            ? this.sigmaContainer?.nativeElement
+            : this.cyContainer?.nativeElement;
+        const bounds = container?.getBoundingClientRect?.();
+        const result = layoutSparseDisconnectedComponents(
+            nodes.map(node => {
+                const radius = this.getNodeCollisionRadius(node);
+                const x = Number(node.x);
+                const y = Number(node.y);
+                return {
+                    id: this.getNodeId(node),
+                    x,
+                    y,
+                    minX: x - radius,
+                    minY: y - radius,
+                    maxX: x + radius,
+                    maxY: y + radius,
+                };
+            }),
+            links.map(link => ({
+                source: this.getLinkEndpointId(link.source),
+                target: this.getLinkEndpointId(link.target),
+            })),
+            this.getNodeLayoutSpacing(),
+            Number(bounds?.width) || 1280,
+            Number(bounds?.height) || 720,
+        );
+        if (!result.applied) return;
+
+        nodes.forEach(node => {
+            const position = result.positions.get(this.getNodeId(node));
+            if (!position) return;
+            Object.assign(node, position, { vx: 0, vy: 0 });
+        });
     }
 
     private assignNoLinkGridPositions(nodes: any[], force: boolean = false): void {
@@ -250,6 +460,35 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Mic
 
         const groupingField = String(this.widgets?.['polygons-foci'] || '').trim();
         return groupingField && groupingField !== 'None' ? groupingField : null;
+    }
+
+    private syncSigmaPolygonGroups(nodes: any[], groupingField: string | null): void {
+        if (!groupingField) {
+            this.commonService.temp.polygonGroups = [];
+            return;
+        }
+
+        const groupMap = new Map<string, string[]>();
+        (nodes || []).forEach(node => {
+            const group = this.normalizeGroupingValue(node?.[groupingField]);
+            if (group === null) return;
+
+            if (!groupMap.has(group)) {
+                groupMap.set(group, []);
+            }
+            groupMap.get(group)?.push(this.getNodeId(node));
+        });
+
+        const groupedNodeCount = Array.from(groupMap.values())
+            .reduce((sum, nodeIds) => sum + nodeIds.length, 0);
+        if (this.shouldSkipSingletonClusterGroups(groupingField, groupMap.size, groupedNodeCount)) {
+            this.commonService.temp.polygonGroups = [];
+            return;
+        }
+
+        this.commonService.temp.polygonGroups = Array.from(groupMap.entries())
+            .map(([key, values], index) => ({ key, index, values }));
+        this.commonService.createPolygonColorMap();
     }
 
     private isRenderedLayoutNode(node: cytoscape.NodeSingular): boolean {
@@ -418,6 +657,7 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Mic
             y: node.y,
             visible: node.visible,
             selected: node.selected,
+            temporalChangeStatus: node.temporalChangeStatus,
             degree: node.degree,
             label: node.label,
             isCollapsedAggregate: node.isCollapsedAggregate,
@@ -434,6 +674,7 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Mic
             mixedColorImageCoversShape,
             pieBackgroundImage: node.pieBackgroundImage,
             borderWidth: node.borderWidth,
+            borderColor: '#000000',
             selectedBorderColor: this.widgets['selected-color'],
             fontSize: this.getNodeFontSize(node),
             shape: resolveCustomNodeIconCytoscapeShape(shapeKey),
@@ -448,36 +689,14 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Mic
     }
 
     private getMixedColorNodeImage(
-        node: any,
-        shapeKey: string,
-        fillColor: string,
-        fillOpacity: number,
-        renderedSize?: number
+        node: any, shapeKey: string, fillColor: string, fillOpacity: number,
+        renderedSize?: number, strokeColor = '#000000',
+        strokeWidth = Number(this.widgets['node-border-width'])
     ): string | undefined {
-        const segments = this.commonService.getNodeFillStyle(node).segments;
-        if (!segments || segments.length < 2) {
-            return undefined;
-        }
-
-        const normalizedShapeKey = resolveNodeShapeKey(shapeKey);
-        const isCustomShape = isCustomNodeIconShape(normalizedShapeKey);
-
-        return getMixedNodeShapeDataUri(
-            normalizedShapeKey,
-            fillColor,
-            '#000000',
-            1,
-            fillOpacity,
-            segments,
-            null,
-            {
-                fillCanvas: !isCustomShape,
-                includeStroke: isCustomShape,
-                useNativeShapeClip: this.mixedColorImageShouldCoverShape(normalizedShapeKey),
-                customShapePadding: 0,
-                customShapeViewBoxPadding: 0,
-                renderedSize: renderedSize ?? this.mapNodeSize(Number(node?.nodeSize ?? this.widgets['node-radius']))
-            }
+        return getNetworkNodeImage(
+            shapeKey, fillColor, fillOpacity, strokeColor, strokeWidth,
+            renderedSize ?? this.mapNodeSize(Number(node?.nodeSize ?? this.widgets['node-radius'])),
+            this.commonService.getNodeFillStyle(node).segments, !this.sigmaActive
         );
     }
 
@@ -628,6 +847,11 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Mic
     FieldList: SelectItem[] = [];
     ToolTipFieldList: SelectItem[] = [];
     LinkToolTipList: SelectItem[] = [];
+    EvidenceLinkFieldList: SelectItem[] = [];
+    EvidenceNodeFieldList: SelectItem[] = [];
+    connectionEvidenceConfig: ConnectionEvidenceConfig;
+    selectedConnectionEvidence: ConnectionEvidenceExplanation | null = null;
+    private selectedConnectionLink: any = null;
 
     ctrlPressed: boolean = false;
     dragging: boolean = false;
@@ -664,7 +888,8 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Mic
     SelectedNodeCollapseMetricLabel: string = 'TN93';
     NodeCollapseThresholdMinDisplayed: number = 0;
     NodeCollapseThresholdMaxDisplayed: number = 1;
-    NodeCollapseThresholdStepDisplayed: number = 0.001;
+    NodeCollapseThresholdStepDisplayed: number | 'any' = 'any';
+    NodeCollapseThresholdIncrementDisplayed: number = 0.001;
 
     SelectedNetworkTableTypeVariable: PolygonColorTableDisplayMode = "Dock";
     polygonColorRows: StyleKeyTableRow[] = [];
@@ -674,7 +899,7 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Mic
     SelectedLinkTooltipVariable: any = "None";
     SelectedLinkLabelVariable: string = "None";
     SelectedLinkDecimalVariable: number = 3;
-    SelectedLinkTransparencyVariable: any = 0;
+    SelectedLinkTransparencyVariable: any = 1;
     SelectedLinkWidthByVariable: string = "None";
     SelectedLinkWidthMax: number = 27;
     SelectedLinkWidthMin: number = 3;
@@ -719,6 +944,14 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Mic
     SelectedNetworkNeighborTypeVariable: string = "Normal";
 
     SelectedNetworkGridLineTypeVariable: string = "Hide";
+
+    get NetworkLayoutOptions(): { label: string; value: TwoDNetworkLayout }[] {
+        return [
+            { label: 'Force directed', value: 'force-directed' },
+            { label: 'Order clusters by size', value: 'order-by-size' },
+        ];
+    }
+    SelectedNetworkLayoutVariable: TwoDNetworkLayout = 'force-directed';
 
     SelecetedNetworkLinkStrengthVariable: any = 0.123;
     SelectedNetworkExportFilenameVariable: string = "";
@@ -766,6 +999,28 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Mic
     isMac: boolean = navigator.userAgent.toUpperCase().indexOf('MAC') >= 0;
     thresholdSubscription: any;
     threshold: number;
+    private pendingThresholdIncreaseRelayout = false;
+    private preserveLayoutForNextThresholdUpdate = false;
+    thresholdSensitivityActive = false;
+    thresholdSensitivityApplying = false;
+    thresholdSensitivityOptions: number[] = [];
+    thresholdSensitivityPreviewIndex = 0;
+    thresholdSensitivityRangeStartIndex = 0;
+    thresholdSensitivityRangeEndIndex = 0;
+    thresholdSensitivityBaseline = 0;
+    thresholdSensitivityMetric = 'distance';
+    thresholdSensitivityDistanceMetric = 'snps';
+    thresholdSensitivityCohortSize = 0;
+    thresholdSensitivityComparison: ThresholdSensitivityComparison | null = null;
+    thresholdSensitivityReport: ThresholdStabilityReport | null = null;
+    thresholdSensitivityOverlayTruncated = false;
+    private thresholdSensitivityModel: ThresholdSensitivityModel | null = null;
+    private thresholdSensitivityFrame: number | null = null;
+    private thresholdSensitivityRequestedPreviewIndex = 0;
+    private thresholdSensitivityFrozenPositions = new Map<string, { x: number; y: number }>();
+    private thresholdSensitivityFrozenViewState: NetworkRendererViewState | null = null;
+    /** The current layout is only the placeholder grid used while no links exist. */
+    private layoutUsedNoLinkGrid = false;
     networkUpdatedSubscription: any;
     settingsLoadedSubscription: any;
     private styleFileSub: any;
@@ -778,7 +1033,8 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Mic
         private clipboard: Clipboard,
         private store: CommonStoreService,
         private exportService: ExportService,
-        private zone: NgZone 
+        private zone: NgZone,
+        private connectionEvidenceService: ConnectionEvidenceService
     ) {
 
         super(elRef.nativeElement);
@@ -786,37 +1042,369 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Mic
         // this.setExpanded(this.mainSite);
 
         this.widgets = this.commonService.session.style.widgets;
+        this.connectionEvidenceConfig = this.connectionEvidenceService.ensureSessionConfig(this.commonService.session);
         this.ensureNodeCollapseWidgetDefaults();
+        this.ensureNetworkLayoutWidgetDefault();
 
-        this.container.on('resize', () => { setTimeout(() => this.fit(), 200)})
-        this.container.on('hide', () => { 
-            this.viewActive = false; 
-            this.cdref.detectChanges();
-        })
-        this.container.on('show', () => { 
-            this.viewActive = true; 
-            this.cdref.detectChanges();
-            setTimeout(() => {
-                if (this.rerenderOnActive) {
-                    this._rerender()
-                    this.rerenderOnActive = false;
-                }
-                this.fit()
-                this.commonService.onStatisticsChanged("Show");
-                this.syncPolygonColorTableVisibility();
-            }, 50)
-        })
+        this.container.on('resize', this.handleContainerResize);
+        this.container.on('hide', this.handleContainerHide);
+        this.container.on('show', this.handleContainerShow);
 
         this.widgets['node-symbol'] = this.mapPreviousShapeNameToCurrent(this.widgets['node-symbol']);
-
-        cytoscape.use(svg);
 
     }
 
     private destroy$ = new Subject<void>();
 
+    private loadCytoscapeRenderer(): Promise<typeof cytoscape> {
+        if (!this.cytoscapeFactoryPromise) {
+            this.cytoscapeFactoryPromise = Promise.all([
+                import('cytoscape'),
+                import('cytoscape-svg')
+            ]).then(([cytoscapeModule, svgModule]) => {
+                const cytoscapeFactory = (cytoscapeModule as any).default || cytoscapeModule;
+                const svgExtension = (svgModule as any).default || svgModule;
+                cytoscapeFactory.use(svgExtension);
+                return cytoscapeFactory;
+            });
+        }
+
+        return this.cytoscapeFactoryPromise;
+    }
+
+    public getRendererViewState(): NetworkRendererViewState | null {
+        if (this.sigmaActive) return this.sigmaRenderer?.getViewState() || null;
+        if (!this.cy || !this.cyContainer?.nativeElement) return null;
+
+        const bounds = this.cyContainer.nativeElement.getBoundingClientRect();
+        const zoom = this.cy.zoom();
+        const pan = this.cy.pan();
+        if (!Number.isFinite(zoom) || zoom <= 0 || bounds.width <= 0 || bounds.height <= 0) {
+            return null;
+        }
+
+        return {
+            centerX: (bounds.width / 2 - pan.x) / zoom,
+            centerY: (bounds.height / 2 - pan.y) / zoom,
+            graphUnitsPerPixel: 1 / zoom,
+            edgeDetailMode: this.resolveSavedSigmaEdgeDetailMode()
+        };
+    }
+
+    public isRendererReady(): boolean {
+        if (this.sigmaActive) {
+            return Boolean(this.sigmaRenderer && this.sigmaSettingsReady && !this.sigmaLoading && !this.sigmaRendering
+                && !this.sigmaRenderQueued && !this.sigmaLayoutRequested && !this.sigmaViewFitting
+                && !this.sigmaStyleRefreshQueued);
+        }
+        return Boolean(this.cy && !(typeof this.cy.destroyed === 'function' && this.cy.destroyed()));
+    }
+
+    public setRendererViewState(stateValue: NetworkRendererViewState, persist = true): void {
+        const state = normalizeNetworkRendererViewState(stateValue);
+        if (!state) return;
+
+        if (this.sigmaActive) {
+            this.sigmaRenderer?.setViewState(state);
+        } else if (this.cy && this.cyContainer?.nativeElement) {
+            const bounds = this.cyContainer.nativeElement.getBoundingClientRect();
+            const zoom = 1 / state.graphUnitsPerPixel;
+            this.cy.zoom(zoom);
+            this.cy.pan({
+                x: bounds.width / 2 - state.centerX * zoom,
+                y: bounds.height / 2 - state.centerY * zoom
+            });
+        }
+
+        this.widgets['network-edge-detail-mode'] = state.edgeDetailMode;
+        if (persist) this.persistRendererViewState(state);
+    }
+
+    private resolveSavedSigmaEdgeDetailMode(): SigmaEdgeDetailMode {
+        const mode = this.widgets?.['network-edge-detail-mode'];
+        return mode === 'detail' || mode === 'all' ? mode : 'overview';
+    }
+
+    private restoreRendererViewState(): boolean {
+        const state = normalizeNetworkRendererViewState(
+            (this.commonService.session?.meta as any)?.rendererViewState
+        );
+        if (!state) return false;
+        if (this.sigmaActive ? !this.sigmaRenderer : !this.cy) return false;
+        this.setRendererViewState(state, false);
+        return true;
+    }
+
+    private cancelRendererViewStatePersistence(): void {
+        if (this.rendererViewStateTimer) clearTimeout(this.rendererViewStateTimer);
+        this.rendererViewStateTimer = null;
+    }
+
+    private persistRendererViewState(stateValue?: NetworkRendererViewState | null): void {
+        // An explicit change supersedes camera updates still waiting to save.
+        this.cancelRendererViewStatePersistence();
+        const state = normalizeNetworkRendererViewState(stateValue || this.getRendererViewState());
+        if (!state) return;
+        const sessionMeta = this.commonService.session.meta as any;
+        sessionMeta.rendererViewState = state;
+        this.widgets['network-edge-detail-mode'] = state.edgeDetailMode;
+    }
+
+    public flushRendererViewStatePersistence(): void {
+        this.persistRendererViewState();
+    }
+
+    private scheduleRendererViewStatePersistence(): void {
+        this.cancelRendererViewStatePersistence();
+        this.rendererViewStateTimer = setTimeout(() => {
+            this.rendererViewStateTimer = null;
+            // Camera bounds can continue changing after the event that scheduled
+            // this debounce. Persist the live final view, not that earlier snapshot.
+            this.persistRendererViewState();
+        }, 100);
+    }
+
+    private getNetworkNodeFeatureFields(): NetworkNodeFeatureFields {
+        return {
+            compositionField: String(this.widgets?.['node-color-variable'] || 'None')
+        };
+    }
+
+    private buildRendererNodeFeatures(node: any): NetworkNodeVisualFeatures {
+        const fields = this.getNetworkNodeFeatureFields();
+        const features = buildNetworkNodeVisualFeatures(node, fields);
+        const fillStyle = this.commonService.getNodeFillStyle(node);
+        return applyNetworkNodeCompositionSegments(
+            features,
+            fields.compositionField,
+            fillStyle.segments
+        );
+    }
+
+    private summarizeRendererNodeFeatures(features: NetworkNodeVisualFeatures[]): {
+        mixedValueDonutNodeCount: number;
+    } {
+        return {
+            mixedValueDonutNodeCount: features.filter(feature => hasMixedValueDonut(feature)).length
+        };
+    }
+
+    private updateRendererAccessibleFeatures(nodes: any[]): void {
+        const featureRows = nodes.map(node => ({
+            id: this.getNodeId(node),
+            selected: node.selected === true,
+            features: this.buildRendererNodeFeatures(node)
+        }));
+        const summary = this.summarizeRendererNodeFeatures(featureRows.map(row => row.features));
+        this.rendererAccessibleFeatureSummary = [
+            `${nodes.length} network nodes`,
+            `${summary.mixedValueDonutNodeCount} mixed-value nodes`
+        ].join('; ');
+        this.rendererAccessibleFeatureItems = featureRows
+            .filter(row => hasNetworkNodeVisualFeatures(row.features))
+            .slice(0, 200)
+            .map(row => ({
+                id: row.id,
+                description: row.features.accessibleLabel,
+                selected: row.selected
+            }));
+    }
+
+    private syncRendererAccessibleSelection(selectedIds: ReadonlySet<string>): void {
+        this.rendererAccessibleFeatureItems = this.rendererAccessibleFeatureItems.map(item => ({
+            ...item,
+            selected: selectedIds.has(item.id)
+        }));
+    }
+
+    private getRendererKeyboardNodeIds(): string[] {
+        const ids = this.sigmaActive
+            ? this.sigmaRenderer?.getNodeIds() || []
+            : this.cy?.nodes(':visible')
+                .filter(node => !node.isParent())
+                .map(node => node.id()) || [];
+        return ids.map(String).sort((left, right) => left.localeCompare(right));
+    }
+
+    private isRendererNodeSelected(nodeId: string): boolean {
+        return this.sigmaActive
+            ? Boolean(this.sigmaRenderer?.getSelectedNodeIds().includes(nodeId))
+            : Boolean(this.cy?.getElementById(nodeId).selected());
+    }
+
+    private describeRendererKeyboardNode(nodeId: string): string {
+        if (this.sigmaActive && this.sigmaRenderer?.getGraph().hasNode(nodeId)) {
+            const attributes: any = this.sigmaRenderer.getGraph().getNodeAttributes(nodeId);
+            const featureDescription = attributes.features?.accessibleLabel;
+            return featureDescription
+                ? `${attributes.label || nodeId}; ${featureDescription}`
+                : String(attributes.label || nodeId);
+        }
+        const node = this.cy?.getElementById(nodeId);
+        return node && !node.empty() ? String(node.data('label') || nodeId) : nodeId;
+    }
+
+    private focusRendererKeyboardNode(nodeId: string, announce = true): void {
+        const nodeIds = this.getRendererKeyboardNodeIds();
+        if (!nodeIds.includes(nodeId)) return;
+        this.rendererKeyboardFocusedNodeId = nodeId;
+        if (this.sigmaActive) {
+            this.sigmaRenderer?.setKeyboardFocusedNode(nodeId);
+        } else if (this.cy) {
+            this.cy.elements().removeClass('renderer-keyboard-focus');
+            this.cy.getElementById(nodeId).addClass('renderer-keyboard-focus');
+        }
+        if (announce) {
+            const position = nodeIds.indexOf(nodeId) + 1;
+            const selected = this.isRendererNodeSelected(nodeId) ? '; selected' : '';
+            this.rendererKeyboardLiveStatus = `Node ${position} of ${nodeIds.length}: ${nodeId}; ${this.describeRendererKeyboardNode(nodeId)}${selected}.`;
+        }
+        this.cdref.markForCheck();
+    }
+
+    private clearRendererKeyboardFocus(): void {
+        this.rendererKeyboardFocusedNodeId = null;
+        this.rendererKeyboardLiveStatus = '';
+        if (this.sigmaActive) {
+            this.sigmaRenderer?.setKeyboardFocusedNode(null);
+        } else if (this.cy) {
+            this.cy.elements().removeClass('renderer-keyboard-focus');
+        }
+        this.cdref.markForCheck();
+    }
+
+    onRendererPointerInteraction(): void {
+        // A pointer click can focus the tabindex-enabled network container.
+        // Clear on both pointerdown and the resulting click so a renderer that
+        // focuses its container during either phase cannot leave node 1 active.
+        this.clearRendererKeyboardFocus();
+    }
+
+    onRendererKeyboardFocus(event?: FocusEvent): void {
+        const target = event?.currentTarget;
+        if (target instanceof HTMLElement && !target.matches(':focus-visible')) {
+            this.clearRendererKeyboardFocus();
+            return;
+        }
+        const nodeIds = this.getRendererKeyboardNodeIds();
+        if (!nodeIds.length) return;
+        this.focusRendererKeyboardNode(
+            this.rendererKeyboardFocusedNodeId && nodeIds.includes(this.rendererKeyboardFocusedNodeId)
+                ? this.rendererKeyboardFocusedNodeId
+                : nodeIds[0]
+        );
+    }
+
+    onRendererKeydown(event: KeyboardEvent): void {
+        const nodeIds = this.getRendererKeyboardNodeIds();
+        if (!nodeIds.length) return;
+        const currentIndex = this.rendererKeyboardFocusedNodeId
+            ? nodeIds.indexOf(this.rendererKeyboardFocusedNodeId)
+            : -1;
+        let targetIndex: number | null = null;
+        if (event.key === 'ArrowRight' || event.key === 'ArrowDown') {
+            targetIndex = (Math.max(0, currentIndex) + 1) % nodeIds.length;
+        } else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') {
+            targetIndex = (currentIndex <= 0 ? nodeIds.length : currentIndex) - 1;
+        } else if (event.key === 'Home') {
+            targetIndex = 0;
+        } else if (event.key === 'End') {
+            targetIndex = nodeIds.length - 1;
+        }
+
+        if (targetIndex !== null) {
+            event.preventDefault();
+            this.focusRendererKeyboardNode(nodeIds[targetIndex]);
+            return;
+        }
+
+        if (event.key === 'Enter' || event.key === ' ') {
+            event.preventDefault();
+            const nodeId = this.rendererKeyboardFocusedNodeId || nodeIds[0];
+            const shouldSelect = !this.isRendererNodeSelected(nodeId);
+            if (this.sigmaActive) {
+                const selectedIds = new Set(this.sigmaRenderer?.getSelectedNodeIds() || []);
+                if (shouldSelect) selectedIds.add(nodeId);
+                else selectedIds.delete(nodeId);
+                this.sigmaRenderer?.selectNodes(selectedIds);
+            } else {
+                const node = this.cy?.getElementById(nodeId);
+                if (shouldSelect) node?.select();
+                else node?.unselect();
+            }
+            this.rendererKeyboardLiveStatus = `${nodeId} ${shouldSelect ? 'selected' : 'deselected'}.`;
+            this.cdref.markForCheck();
+            return;
+        }
+
+        if (event.key === 'Escape') {
+            event.preventDefault();
+            if (this.sigmaActive) this.sigmaRenderer?.clearSelection();
+            else this.cy?.elements().unselect();
+            this.rendererKeyboardLiveStatus = 'Network selection cleared.';
+            this.cdref.markForCheck();
+        }
+    }
+
+    public async exportRendererComposite(
+        pixelRatio?: number,
+        encodePng: boolean = true
+    ): Promise<NetworkRendererCompositeExport> {
+        const host = (this.sigmaActive
+            ? this.sigmaContainer?.nativeElement
+            : this.cyContainer?.nativeElement) as HTMLElement | undefined;
+        if (!host) throw new Error('The active network renderer is not available for export.');
+
+        let residentNodeCount = 0;
+        let residentEdgeCount = 0;
+        let drawnNodeCount = 0;
+        let drawnEdgeCount = 0;
+        let collapsedGroupIds: string[] = [];
+        let featureSummary = {
+            mixedValueDonutNodeCount: 0
+        };
+
+        if (this.sigmaActive && this.sigmaRenderer) {
+            this.sigmaRenderer.refreshForExport();
+            const graph = this.sigmaRenderer.getGraph();
+            const displayGraph = this.sigmaRenderer.getDisplayGraph();
+            const features: NetworkNodeVisualFeatures[] = [];
+            graph.forEachNode((nodeId, attributes: any) => {
+                features.push(attributes.features);
+                if (attributes.raw?.raw?.isCollapsedAggregate === true) {
+                    collapsedGroupIds.push(nodeId);
+                }
+            });
+            featureSummary = this.summarizeRendererNodeFeatures(features);
+            residentNodeCount = graph.order;
+            residentEdgeCount = graph.size;
+            drawnNodeCount = displayGraph.order;
+            drawnEdgeCount = displayGraph.size;
+        } else if (this.cy) {
+            residentNodeCount = this.cy.nodes().length;
+            residentEdgeCount = this.cy.edges().length;
+            drawnNodeCount = this.cy.nodes(':visible').length;
+            drawnEdgeCount = this.cy.edges(':visible').length;
+            collapsedGroupIds = this.cy.nodes('[isCollapsedAggregate]').map(node => node.id());
+        }
+
+        return captureNetworkRendererComposite(host, {
+            renderer: this.sigmaActive ? 'sigma' : 'cytoscape-canvas',
+            residentNodeCount,
+            residentEdgeCount,
+            drawnNodeCount,
+            drawnEdgeCount,
+            collapsedGroupIds,
+            ...featureSummary
+        }, String(this.widgets?.['background-color'] || '#ffffff'), pixelRatio, encodePng);
+    }
+
     private isCytoscapeContainerReady(): boolean {
-        const element = this.cyContainer?.nativeElement as HTMLElement | undefined;
+        const element = (
+            this.sigmaActive
+                ? this.sigmaContainer?.nativeElement
+                : this.cyContainer?.nativeElement
+        ) as HTMLElement | undefined;
         if (!element) return false;
 
         const rect = element.getBoundingClientRect();
@@ -1121,6 +1709,727 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Mic
         return { nodes, links };
     }
 
+    private applyTemporalComparisonStatus(networkData: { nodes: any[]; links: any[] }): void {
+        const comparison = this.commonService.getTemporalComparisonResult();
+        if (!comparison || comparison.baselineDate.getTime() === comparison.currentDate.getTime()) {
+            networkData.nodes.forEach(node => delete node.temporalChangeStatus);
+            networkData.links.forEach(link => delete link.temporalChangeStatus);
+            return;
+        }
+
+        const statusPriority: Record<TemporalNodeChangeStatus, number> = {
+            unchanged: 0,
+            historical: 1,
+            changed: 2,
+            new: 3
+        };
+        networkData.nodes.forEach(node => {
+            const memberIds = node?.isCollapsedAggregate === true
+                ? (node.collapsedMemberIds || []).map((memberId: any) => String(memberId))
+                : [this.getNodeId(node)];
+            node.temporalChangeStatus = memberIds
+                .map((memberId: string) => comparison.nodeStatusById[memberId])
+                .filter(Boolean)
+                .sort((left, right) => statusPriority[right] - statusPriority[left])[0];
+        });
+
+        networkData.links.forEach((link, index) => {
+            const comparisonKey = String(link?.temporalComparisonKey || getTemporalLinkKey(link, index));
+            link.temporalComparisonKey = comparisonKey;
+            link.temporalChangeStatus = comparison.linkStatusById[comparisonKey];
+        });
+    }
+
+    private getSigmaGroupColor(group: string): string {
+        try {
+            return this.widgets['polygons-color-show']
+                ? this.commonService.temp.style.polygonColorMap(group)
+                : this.widgets['polygon-color'];
+        } catch {
+            return '#2563eb';
+        }
+    }
+
+    private getSigmaGroupOpacity(group: string): number {
+        try {
+            const opacity = Number(this.commonService.temp.style.polygonAlphaMap(group));
+            return Number.isFinite(opacity) ? Math.max(0, Math.min(1, opacity)) : 1;
+        } catch {
+            return 1;
+        }
+    }
+
+    private getSigmaGroupLabelPosition(): 'left' | 'right' | 'above' | 'below' | 'over' {
+        switch (String(this.widgets['polygon-label-orientation'] || 'Top').toLowerCase()) {
+            case 'left': return 'left';
+            case 'right': return 'right';
+            case 'bottom': return 'below';
+            case 'middle':
+            case 'center': return 'over';
+            default: return 'above';
+        }
+    }
+
+    private getSigmaNodeRadius(node: any): number {
+        const aggregateDiameter = Number(node?.aggregateRenderedSize);
+        const configuredSize = Number(node?.nodeSize ?? this.widgets['node-radius']);
+        const renderedDiameter = node?.isCollapsedAggregate === true && Number.isFinite(aggregateDiameter)
+            ? aggregateDiameter
+            : this.mapNodeSize(Math.max(0, Math.min(100, Number.isFinite(configuredSize) ? configuredSize : 20)));
+        return Math.max(2.5, renderedDiameter / 2);
+    }
+
+    private getSigmaLabelPosition(): 'left' | 'right' | 'above' | 'below' | 'over' {
+        switch (String(this.widgets['node-label-orientation'] || 'Right').toLowerCase()) {
+            case 'left': return 'left';
+            case 'top': return 'above';
+            case 'bottom': return 'below';
+            case 'middle':
+            case 'center': return 'over';
+            default: return 'right';
+        }
+    }
+
+    private getSigmaNodeShape(shapeKey: string): SigmaNodeShape {
+        const resolvedShape = resolveNodeShapeKey(shapeKey);
+        switch (resolvedShape) {
+            case 'triangle':
+                return 'triangle';
+            case 'rectangle':
+                return 'square';
+            case 'diamond':
+                return 'diamond';
+            case 'rhomboid':
+            case 'pentagon':
+            case 'hexagon':
+            case 'heptagon':
+            case 'octagon':
+            case 'star':
+            case 'barrel':
+            case 'tag':
+            case 'vee':
+                return resolvedShape;
+            default: {
+                const cytoscapeShape = resolveCustomNodeIconCytoscapeShape(shapeKey);
+                if (cytoscapeShape.includes('triangle')) return 'triangle';
+                if (cytoscapeShape.includes('diamond') || cytoscapeShape.includes('rhomboid')) return 'diamond';
+                if (cytoscapeShape.includes('rectangle') || cytoscapeShape.includes('square') || cytoscapeShape === 'barrel') {
+                    return 'square';
+                }
+                return 'circle';
+            }
+        }
+    }
+
+    private getSigmaLinkExtremities(link: any): { head: 'arrow' | 'none'; tail: 'arrow' | 'none' } {
+        return getNetworkLinkExtremities(link, this.widgets['link-directed'], this.widgets['link-bidirectional']);
+    }
+
+    private syncSigmaSelection(selectedIds: ReadonlySet<string>): void {
+        let selectionChanged = false;
+        const syncNodes = (nodes: any[]) => {
+            (nodes || []).forEach(node => {
+                const selected = selectedIds.has(this.getNodeId(node));
+                if (node.selected !== selected) {
+                    node.selected = selected;
+                    selectionChanged = true;
+                }
+            });
+        };
+
+        syncNodes(this.commonService.session.data.nodes);
+        syncNodes(this.commonService.session.data.nodeFilteredValues);
+        this.syncRendererAccessibleSelection(selectedIds);
+        if (selectionChanged) {
+            $(document).trigger('node-selected');
+        }
+    }
+
+    private fallbackFromSigma(reason: string): void {
+        if (!this.sigmaActive || this.isDestroyed) return;
+
+        this.sigmaRenderer?.destroy();
+        this.sigmaRenderer = null;
+        this.sigmaActive = false;
+        this.sigmaFallbackReason = reason;
+        this.sigmaLoading = false;
+        this.sigmaRendering = false;
+        this.sigmaRenderQueued = false;
+        this.setNetworkRendering(false);
+        this.store.setNetworkRendered(false);
+        this.cdref.detectChanges();
+        setTimeout(() => this.onLoadNewData(), 0);
+    }
+
+    private suppressUnsafeCanvasFallbackIfNeeded(): boolean {
+        if (!this.sigmaRequested || this.sigmaActive) {
+            this.canvasFallbackSuppressed = false;
+            return false;
+        }
+
+        const nodeCount = this.commonService.getVisibleNodes().length;
+        const edgeCount = this.commonService.getVisibleLinks(true).length;
+        const shouldSuppress = shouldUseTableOnlyCanvasFallback(nodeCount, edgeCount);
+        this.canvasFallbackSuppressed = shouldSuppress;
+        if (!shouldSuppress) return false;
+
+        this.sigmaFallbackReason = [
+            'The interactive network display could not be started.',
+            `The ${nodeCount.toLocaleString()}-node, ${edgeCount.toLocaleString()}-link network is above the safe compatibility-display limit,`,
+            'so the graph remains available through the data tables to protect browser stability.'
+        ].join(' ');
+        this.rendererAccessibleFeatureSummary = [
+            `${nodeCount.toLocaleString()} network nodes`,
+            `${edgeCount.toLocaleString()} network links`,
+            'table-only Canvas safety mode'
+        ].join('; ');
+        this.setNetworkRendering(false);
+        this.store.setNetworkRendered(true);
+        this.cdref.markForCheck();
+        return true;
+    }
+
+    private recoverSigmaWebglContext(): void {
+        if (!this.sigmaRenderer || this.sigmaRecoveryInProgress || this.isDestroyed) return;
+        this.sigmaRecoveryInProgress = true;
+        const viewState = this.sigmaRenderer.getViewState();
+        this.sigmaRecoveryMessage = 'Restoring the network display';
+        this.cdref.markForCheck();
+
+        setTimeout(() => {
+            const recovered = this.sigmaRenderer?.recoverWebglContext() || false;
+            if (recovered) {
+                if (viewState) this.sigmaRenderer?.setViewState(viewState);
+                this.sigmaRecoveryMessage = 'Network display restored.';
+                this.sigmaSummary = this.sigmaRenderer?.getSummary() || this.sigmaSummary;
+                this.sigmaRecoveryInProgress = false;
+                this.cdref.markForCheck();
+                return;
+            }
+
+            this.sigmaRecoveryInProgress = false;
+            this.sigmaRecoveryMessage = null;
+            this.fallbackFromSigma(
+                'The accelerated network display could not be restored; continuing in compatibility mode.'
+            );
+        }, 0);
+    }
+
+    private scheduleSigmaRenderAfterSettings(): void {
+        if (!this.sigmaActive || this.isDestroyed || !this.sigmaRenderQueued
+            || !this.sigmaViewInitialized || !this.store.settingsLoadedValue
+            || this.sigmaViewSettingsGeneration !== this.commonService.getDataLoadGeneration()
+            || this.sigmaRenderTimer !== null) return;
+
+        // Settings notifications and view initialization can request rendering in
+        // the same turn. Start once they have all restored their saved values.
+        this.sigmaRenderTimer = setTimeout(() => {
+            this.sigmaRenderTimer = null;
+            if (this.isDestroyed || !this.store.settingsLoadedValue
+                || this.sigmaViewSettingsGeneration !== this.commonService.getDataLoadGeneration()) return;
+            this.sigmaSettingsReady = true;
+            void this.renderSigma(false);
+        }, 0);
+    }
+
+    private async renderSigma(timelineTick = false): Promise<void> {
+        if (!this.sigmaActive || this.isDestroyed) return;
+        if (!this.sigmaSettingsReady || !this.store.settingsLoadedValue) {
+            this.sigmaRenderQueued = true;
+            this.scheduleSigmaRenderAfterSettings();
+            return;
+        }
+        if (this.sigmaRendering) {
+            this.sigmaRenderQueued = true;
+            return;
+        }
+        if (!this.isCytoscapeContainerReady()) {
+            if (this.viewActive) {
+                setTimeout(() => void this.renderSigma(timelineTick), 50);
+            } else {
+                this.rerenderOnActive = true;
+            }
+            return;
+        }
+
+        const renderStartedAt = this.getPerformanceNow();
+        if (this.sigmaRenderTimer !== null) clearTimeout(this.sigmaRenderTimer);
+        this.sigmaRenderTimer = null;
+        this.sigmaRenderQueued = false;
+        this.sigmaRendering = true;
+        this.sigmaStylesCaptured = false;
+        this.sigmaLoading = true;
+        this.sigmaLoadingMessage = 'Preparing the complete client-side graph';
+        this.setNetworkRendering(true);
+        this.store.setNetworkRendered(false);
+        this.cdref.markForCheck();
+
+        try {
+            const dataGeneration = this.commonService.getDataLoadGeneration();
+            if (dataGeneration !== this.sigmaLayoutDataGeneration) {
+                this.sigmaManuallyPositionedNodeIds.clear();
+                this.sigmaMemberLayouts.clear();
+                this.sigmaLayoutDataGeneration = dataGeneration;
+            }
+            let networkData = this.getVisibleNetworkDataForRender(
+                timelineTick || this.isTimelineFilteringActive()
+            );
+            this.normalizeNetworkDataForCytoscape(networkData, false);
+            this.applyTemporalComparisonStatus(networkData);
+            const sigmaGroupingNodes = networkData.nodes;
+            networkData = this.applyNodeCollapseToNetworkData(networkData);
+            this.normalizeNetworkDataForCytoscape(networkData, false);
+            const nextAllLinksSignature = this.buildAllLinksConfirmationSignature(
+                networkData.nodes.length,
+                networkData.links.length
+            );
+            if (
+                networkData.links.length > this.sigmaRecommendedAllLinksLimit
+                && this.confirmedAllLinksSignature !== nextAllLinksSignature
+                && this.sigmaRenderer?.getSummary().edgeDetailMode === 'all'
+            ) {
+                // A threshold, filter, or collapse change produced a new large
+                // graph. Return to Detailed until the user confirms the new cost.
+                this.sigmaRenderer.setEdgeDetailMode('detail');
+                this.widgets['network-edge-detail-mode'] = 'detail';
+            }
+            this.applyTemporalComparisonStatus(networkData);
+
+            networkData.nodes.forEach(node => {
+                node.nodeSize = Number(this.getNodeSize(node));
+                const currentPosition = this.nodePositions.get(this.getNodeId(node));
+                if (currentPosition) {
+                    Object.assign(node, currentPosition, { vx: 0, vy: 0 });
+                }
+            });
+
+            const groupField = this.getActiveNodeGroupingField();
+            const showGroupHulls = Boolean(groupField);
+            this.syncSigmaPolygonGroups(sigmaGroupingNodes, groupField);
+            const layoutBackbone = selectSigmaLayoutBackbone(networkData.links, 3);
+            const preserveCommittedThresholdLayout = this.preserveLayoutForNextThresholdUpdate;
+            const settleMergedClusters = !preserveCommittedThresholdLayout
+                && this.pendingThresholdIncreaseRelayout
+                && this.getNetworkLayout() === 'order-by-size'
+                && !this.isTimelineFilteringActive();
+            this.pendingThresholdIncreaseRelayout = false;
+            const requestedLayout = this.sigmaLayoutRequested;
+            const needsInitialLayout = requestedLayout || shouldComputeSigmaInitialLayout(
+                Boolean(this.sigmaRenderer),
+                this.layoutUsedNoLinkGrid,
+                networkData.links.length,
+                networkData.nodes.some(node => !this.hasFinitePosition(node))
+            );
+            this.sigmaLayoutRequested = false;
+            const previousGraph = this.sigmaRenderer?.getGraph();
+            const topologyChanged = previousGraph && !this.isTimelineFilteringActive() && (
+                previousGraph.order !== networkData.nodes.length
+                || previousGraph.size !== networkData.links.length
+                || networkData.nodes.some(node => !previousGraph.hasNode(this.getNodeId(node)))
+            );
+
+            if ((needsInitialLayout || settleMergedClusters || (topologyChanged && !preserveCommittedThresholdLayout))
+                && !this.commonService.session.network.allPinned) {
+                this.sigmaLoadingMessage = 'Computing the network layout';
+                if (networkData.links.length > 0) this.layoutUsedNoLinkGrid = false;
+                this.cdref.markForCheck();
+                const preserveCenters = networkData.nodes.every(node => this.nodePositions.has(this.getNodeId(node)));
+                const ticks = networkData.nodes.length > 2500 ? 90 : 180;
+                const geneticEdges = this.getNetworkLayout() === 'force-directed' && (!groupField || groupField === 'cluster')
+                    ? await this.commonService.getClusterMergeLayoutEdges(sigmaGroupingNodes.map(node => this.getNodeId(node)))
+                    : [];
+                if (this.isDestroyed || !this.sigmaActive || !this.commonService.isCurrentDataLoad(dataGeneration)) return;
+                const clusteredLayout = await layoutClusterForces(
+                    networkData.nodes,
+                    networkData.links,
+                    layoutBackbone,
+                    {
+                        linkLength: Number(this.SelectedLinkLengthVariable) || 50,
+                        nodeRadius: node => this.getNodeCollisionRadius(node),
+                        groupBy: showGroupHulls ? node => this.normalizeGroupingValue(node[groupField]) : undefined,
+                        preserveCenters,
+                        geneticEdges,
+                        anchoredNodeIds: this.sigmaManuallyPositionedNodeIds,
+                        memberLayouts: this.sigmaMemberLayouts,
+                        reuseMembers: !needsInitialLayout,
+                        onSettled: diagnostics => { this.sigmaLayoutDiagnostics = diagnostics; },
+                        ticks,
+                        runTicks: (simulation, count) => this.runStoppedD3Ticks(
+                            simulation, count, this.getD3TicksPerYield(networkData.nodes, layoutBackbone)
+                        ),
+                    }
+                );
+                this.sigmaClusterLayoutSummary = clusteredLayout;
+                const overviewLayout = !clusteredLayout.applied && !preserveCenters
+                    ? assignSigmaOverviewPositions(
+                        networkData.nodes, networkData.links, showGroupHulls ? groupField : null,
+                        Number(this.SelectedLinkLengthVariable) || 50
+                    ) : { applied: false };
+                if (!clusteredLayout.applied && !overviewLayout.applied) {
+                    const layout = await this.precomputePositionsWithD3(
+                        networkData.nodes,
+                        layoutBackbone,
+                        ticks,
+                        !preserveCenters && !settleMergedClusters
+                    );
+                    networkData.nodes = layout.nodes;
+                }
+            }
+
+            if (this.isDestroyed || !this.sigmaActive) return;
+
+            this.applyTimelineFinalCollapsedAggregatePositions(networkData.nodes);
+            networkData.nodes.forEach(node => {
+                const nodeId = this.getNodeId(node);
+                const position = this.getNodeRenderPosition(node);
+                node.x = position.x;
+                node.y = position.y;
+                this.nodePositions.set(nodeId, position);
+                if (node._sigmaLayoutGroup) {
+                    this.sigmaLayoutGroupByNodeId.set(nodeId, String(node._sigmaLayoutGroup));
+                }
+            });
+            this.setSigmaNodePositions(new Map(networkData.nodes.map(node => [
+                this.getNodeId(node), { x: Number(node.x), y: Number(node.y) }
+            ])));
+            if (this.getNetworkLayout() === 'order-by-size'
+                && !this.isTimelineFilteringActive()
+                && !this.commonService.session.network.allPinned
+                && !preserveCommittedThresholdLayout) {
+                this.layoutSigmaClusters(networkData.nodes, networkData.links);
+            }
+            this.updateRendererAccessibleFeatures(networkData.nodes);
+
+            this.sigmaStylesCaptured = true;
+            const sigmaNodes = networkData.nodes.map(node => {
+                const [color, opacity] = this.getNodeColor(node);
+                const nodeId = this.getNodeId(node);
+                const shapeKey = this.getNodeShape(node);
+                const temporalChangeStatus = String(node.temporalChangeStatus || '');
+                const borderColor = temporalChangeStatus === 'new'
+                    ? '#f97316'
+                    : temporalChangeStatus === 'changed' ? '#7c3aed' : String(node.borderColor || '#000000');
+                const borderWidth = temporalChangeStatus === 'new'
+                    ? Math.max(5, this.getNodeBorderWidth(node))
+                    : temporalChangeStatus === 'changed'
+                        ? Math.max(4, this.getNodeBorderWidth(node))
+                        : this.getNodeBorderWidth(node);
+                const size = this.getSigmaNodeRadius(node);
+                const imageDataUri = node.pieBackgroundImage || this.getMixedColorNodeImage(
+                    node,
+                    shapeKey,
+                    color,
+                    opacity,
+                    size * 2,
+                    borderColor,
+                    borderWidth
+                );
+                const group = groupField
+                    ? this.normalizeGroupingValue(node[groupField])
+                    : this.sigmaLayoutGroupByNodeId.get(nodeId) || null;
+                return {
+                    id: nodeId,
+                    x: Number(node.x) || 0,
+                    y: Number(node.y) || 0,
+                    label: String(this.getNodeLabel(node)),
+                    labelSize: Math.max(6, Number(this.widgets['node-label-size']) || 12),
+                    labelPosition: this.getSigmaLabelPosition(),
+                    shape: this.getSigmaNodeShape(shapeKey),
+                    shapeKey,
+                    iconVectorData: getCustomNodeShapeVectorData(shapeKey),
+                    imageDataUri,
+                    borderColor,
+                    borderWidth,
+                    color: String(color || '#2563eb'),
+                    opacity: temporalChangeStatus === 'historical'
+                        ? Math.min(0.2, Number.isFinite(Number(opacity)) ? Number(opacity) : 1)
+                        : Number.isFinite(Number(opacity)) ? Number(opacity) : 1,
+                    size,
+                    selected: node.selected === true,
+                    group,
+                    groupColor: group ? this.getSigmaGroupColor(group) : undefined,
+                    groupOpacity: group ? this.getSigmaGroupOpacity(group) : undefined,
+                    features: this.buildRendererNodeFeatures(node),
+                    raw: node
+                };
+            });
+            const sigmaLinks = networkData.links.map((link, index) => {
+                const originValues = Array.isArray(link?.origin) ? link.origin : [];
+                const splitOriginLink = String(this.widgets['link-color-variable'] || '').toLowerCase() === 'origin'
+                    && originValues.length > 1;
+                const firstOriginLink = splitOriginLink
+                    ? { ...link, origin: [originValues[0]], Origin: [originValues[0]] }
+                    : link;
+                const secondOriginLink = splitOriginLink
+                    ? { ...link, origin: [originValues[1]], Origin: [originValues[1]] }
+                    : null;
+                const linkColor = this.getLinkColor(firstOriginLink);
+                const overlayDashColor = secondOriginLink ? this.getLinkColor(secondOriginLink) : null;
+                const temporalChangeStatus = String(link.temporalChangeStatus || '');
+                const temporalOverlayColor = temporalChangeStatus === 'bridge'
+                    ? '#7c3aed'
+                    : temporalChangeStatus === 'new' ? '#0ea5e9' : null;
+                const extremities = this.getSigmaLinkExtremities(link);
+                return {
+                    id: String(link.id ?? `${this.getLinkEndpointId(link.source)}--${this.getLinkEndpointId(link.target)}--${index}`),
+                    source: this.getLinkEndpointId(link.source),
+                    target: this.getLinkEndpointId(link.target),
+                    color: String(linkColor.color || '#94a3b8'),
+                    opacity: temporalChangeStatus === 'historical'
+                        ? Math.min(0.14, Number.isFinite(Number(linkColor.opacity)) ? Number(linkColor.opacity) : 0.25)
+                        : Number.isFinite(Number(linkColor.opacity))
+                            ? Math.max(0, Math.min(1, Number(linkColor.opacity)))
+                            : 0.25,
+                    size: Math.max(0.25, Number(this.getLinkWidth(link)) || 0.75),
+                    distance: Number.isFinite(Number(link.distance)) ? Number(link.distance) : undefined,
+                    label: String(this.getLinkLabel(link).text || ''),
+                    labelSize: Math.max(6, Number(this.widgets['link-label-size']) || 12),
+                    overlayDashColor: overlayDashColor?.color,
+                    overlayDashOpacity: overlayDashColor?.opacity,
+                    changeOverlayColor: temporalOverlayColor || undefined,
+                    changeOverlayOpacity: temporalOverlayColor ? 0.82 : undefined,
+                    changeOverlayDashed: temporalChangeStatus === 'bridge',
+                    ...extremities,
+                    raw: link
+                };
+            });
+
+            const creatingSigmaRenderer = !this.sigmaRenderer;
+            if (!this.sigmaRenderer) {
+                this.sigmaRenderer = new SigmaNetworkRendererAdapter(
+                    this.sigmaContainer.nativeElement,
+                    String(this.widgets['selected-color'] || '#ff2d55'),
+                    {
+                        onNodeSelectionChange: selectedIds => this.zone.run(() => {
+                            this.syncSigmaSelection(selectedIds);
+                        }),
+                        onNodeHover: (node, event) => this.zone.run(() => {
+                            if (node && event) this.showNodeTooltip(node.raw, event);
+                            else this.hideTooltip();
+                        }),
+                        onEdgeHover: (link, event) => this.zone.run(() => {
+                            if (link && event) this.showLinkTooltip(link.raw, event);
+                            else this.hideTooltip();
+                        }),
+                        onEdgeClick: link => this.zone.run(() => {
+                            this.openConnectionEvidence(link.raw);
+                        }),
+                        onNodeContextMenu: (node, event) => this.zone.run(() => {
+                            if (node.raw?.isCollapsedAggregate === true) return;
+                            this.showContextMenu(node.raw, event);
+                        }),
+                        onNodePositionChange: (nodeId, position) => this.zone.run(() => {
+                            this.sigmaManuallyPositionedNodeIds.add(nodeId);
+                            this.nodePositions.set(nodeId, position);
+                            this.commonService.updateNodePosition(nodeId, position);
+                        }),
+                        onSummaryChange: summary => this.zone.run(() => {
+                            this.sigmaSummary = summary;
+                            this.cdref.markForCheck();
+                        }),
+                        onViewStateChange: () => this.zone.run(() => {
+                            this.scheduleRendererViewStatePersistence();
+                        }),
+                        onWebglContextLost: () => this.zone.run(() => {
+                            this.recoverSigmaWebglContext();
+                        })
+                    }
+                );
+            }
+
+            this.sigmaRenderer.setSelectedColor(String(this.widgets['selected-color'] || '#ff2d55'));
+            this.sigmaRenderer.render({
+                nodes: sigmaNodes,
+                links: sigmaLinks,
+                showGroupHulls,
+                showGroupLabels: this.widgets['polygons-label-show'] !== false,
+                groupLabelSize: Number(this.widgets['polygons-label-size']) || 12,
+                groupLabelPosition: this.getSigmaGroupLabelPosition(),
+                edgeLabelSize: Number(this.widgets['link-label-size']) || 12
+            }, Boolean(this.sigmaRenderer.getRenderer()));
+            this.sigmaRenderer.setNodeDraggingEnabled(!this.commonService.session.network.allPinned);
+            this.sigmaRenderer.setNeighborHighlighting(Boolean(this.widgets['node-highlight']));
+            if (creatingSigmaRenderer) {
+                if (
+                    sigmaLinks.length > this.sigmaRecommendedAllLinksLimit
+                    && this.confirmedAllLinksSignature !== nextAllLinksSignature
+                ) {
+                    this.widgets['network-edge-detail-mode'] = 'detail';
+                    const rendererViewState = (this.commonService.session?.meta as any)?.rendererViewState;
+                    if (rendererViewState?.edgeDetailMode === 'all') {
+                        (this.commonService.session.meta as any).rendererViewState = {
+                            ...rendererViewState,
+                            edgeDetailMode: 'detail',
+                        };
+                    }
+                }
+                if (!this.restoreRendererViewState()) {
+                    this.sigmaRenderer.setEdgeDetailMode(this.resolveSavedSigmaEdgeDetailMode());
+                }
+            }
+            this.sigmaSummary = this.sigmaRenderer.getSummary();
+            this.store.setNetworkRendered(true);
+            this.store.setNetworkUpdated(false);
+            this.setNetworkRendering(false);
+            this.commonService.demoNetworkRendered = true;
+            if (preserveCommittedThresholdLayout) this.preserveLayoutForNextThresholdUpdate = false;
+            this.recordTwoDRenderTiming('twoDSigmaRender', renderStartedAt, {
+                nodes: this.sigmaSummary.residentNodeCount,
+                edges: this.sigmaSummary.residentLinkCount,
+                drawnEdges: this.sigmaSummary.drawnLinkCount,
+                layoutEdges: layoutBackbone.length
+            });
+        } catch (error) {
+            console.error('Unable to render the network with Sigma.', error);
+            this.fallbackFromSigma(
+                'The accelerated network display could not start; using compatibility mode.'
+            );
+        } finally {
+            this.sigmaLoading = false;
+            this.sigmaRendering = false;
+            this.cdref.markForCheck();
+            if (this.sigmaRenderQueued && !this.isDestroyed && this.sigmaActive) {
+                // Keep readiness false until the queued render actually starts.
+                this.sigmaRenderTimer = setTimeout(() => {
+                    this.sigmaRenderTimer = null;
+                    this.sigmaRenderQueued = false;
+                    void this.renderSigma(false);
+                }, 0);
+            }
+        }
+    }
+
+    get sigmaRecommendedAllLinksLimit(): number {
+        const guardrails = (this.commonService.session?.meta as any)?.guardrails || {};
+        const configured = Number(
+            guardrails.newickAllLinksRecommendedLimit ?? guardrails.newickVisibleLinkHardLimit
+        );
+        return Number.isFinite(configured) && configured > 0 ? Math.floor(configured) : 100000;
+    }
+
+    get sigmaAllLinksExceedsRecommendedLimit(): boolean {
+        return this.sigmaSummary.residentLinkCount > this.sigmaRecommendedAllLinksLimit;
+    }
+
+    get sigmaAllLinksLabel(): string {
+        return this.isNodeCollapseEnabled() ? 'All group links' : 'All links';
+    }
+
+    get sigmaPriorDetailModeLabel(): string {
+        return this.sigmaSummary.edgeDetailMode === 'overview' ? 'Overview' : 'Detailed';
+    }
+
+    private buildAllLinksConfirmationSignature(nodeCount: number, linkCount: number): string {
+        return [
+            nodeCount,
+            linkCount,
+            this.commonService.session?.style?.widgets?.['link-threshold'],
+            this.isNodeCollapseEnabled(),
+            this.getNodeCollapseThresholdRaw(),
+        ].join('|');
+    }
+
+    private getAllLinksConfirmationSignature(): string {
+        return this.buildAllLinksConfirmationSignature(
+            this.sigmaSummary.residentNodeCount,
+            this.sigmaSummary.residentLinkCount
+        );
+    }
+
+    setSigmaEdgeDetailMode(mode: SigmaEdgeDetailMode): void {
+        if (
+            mode === 'all'
+            && this.sigmaAllLinksExceedsRecommendedLimit
+            && this.confirmedAllLinksSignature !== this.getAllLinksConfirmationSignature()
+        ) {
+            this.sigmaAllLinksPreviousMode = this.sigmaSummary.edgeDetailMode;
+            this.pendingSigmaEdgeDetailMode = mode;
+            this.showAllLinksConfirmation = true;
+            this.cdref.markForCheck();
+            return;
+        }
+
+        this.applySigmaEdgeDetailMode(mode);
+    }
+
+    confirmSigmaAllLinks(): void {
+        if (this.pendingSigmaEdgeDetailMode !== 'all') return;
+        this.showAllLinksConfirmation = false;
+        this.pendingSigmaEdgeDetailMode = null;
+        this.confirmedAllLinksSignature = this.getAllLinksConfirmationSignature();
+        this.sigmaLoading = true;
+        this.sigmaLoadingMessage = `Preparing ${this.sigmaSummary.residentLinkCount.toLocaleString()} links`;
+        this.cdref.markForCheck();
+
+        // Yield once so the warning dialog closes and the preparation state is
+        // painted before Graphology builds the complete display projection.
+        setTimeout(() => {
+            if (this.isDestroyed || !this.sigmaActive) {
+                this.sigmaLoading = false;
+                this.cdref.markForCheck();
+                return;
+            }
+            try {
+                this.applySigmaEdgeDetailMode('all');
+            } catch (error) {
+                console.error('Unable to show all network links.', error);
+                this.confirmedAllLinksSignature = null;
+                try {
+                    this.applySigmaEdgeDetailMode(this.sigmaAllLinksPreviousMode);
+                } catch (recoveryError) {
+                    console.error('Unable to restore the prior link detail level.', recoveryError);
+                }
+                this.sigmaRecoveryMessage = 'All links could not be displayed; keeping the prior link detail level.';
+            } finally {
+                this.sigmaLoading = false;
+                this.cdref.markForCheck();
+            }
+        }, 0);
+    }
+
+    cancelSigmaAllLinks(): void {
+        this.showAllLinksConfirmation = false;
+        this.pendingSigmaEdgeDetailMode = null;
+        this.cdref.markForCheck();
+    }
+
+    private applySigmaEdgeDetailMode(mode: SigmaEdgeDetailMode): void {
+        this.sigmaRenderer?.setEdgeDetailMode(mode);
+        this.sigmaSummary = this.sigmaRenderer?.getSummary() || this.sigmaSummary;
+        this.sigmaRecoveryMessage = null;
+        this.widgets['network-edge-detail-mode'] = mode;
+        this.persistRendererViewState();
+        this.cdref.markForCheck();
+    }
+
+    private refreshSigmaForStyleChange(recomputeLayout = false): boolean {
+        if (!this.sigmaActive) return false;
+        if (recomputeLayout) {
+            this.captureSigmaNodePositions();
+            this.sigmaRenderer?.destroy();
+            this.sigmaRenderer = null;
+            this.sigmaLayoutGroupByNodeId.clear();
+        }
+        // Color-domain updates and networkUpdated$ can arrive in the same turn.
+        // Let the full network update start first; its final style pass then
+        // includes these changes without building the same graph twice.
+        if (recomputeLayout) {
+            void this.renderSigma(false);
+        } else if (!this.sigmaRendering) {
+            // Start an idle style refresh immediately. Most style-only renders
+            // complete synchronously, keeping the public settings handlers and
+            // renderer attributes in lockstep for exports and accessibility.
+            void this.renderSigma(false);
+        } else if (!this.sigmaStyleRefreshQueued) {
+            this.sigmaStyleRefreshQueued = true;
+            queueMicrotask(() => {
+                this.sigmaStyleRefreshQueued = false;
+                if (!this.sigmaRendering || this.sigmaStylesCaptured) void this.renderSigma(false);
+            });
+        }
+        return true;
+    }
+
     private ensureNodeCollapseWidgetDefaults(): void {
         const sessionWidgets = this.commonService.session?.style?.widgets;
         if (sessionWidgets) {
@@ -1133,6 +2442,28 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Mic
         if (!Number.isFinite(Number(this.widgets['network-node-collapse-threshold']))) {
             this.widgets['network-node-collapse-threshold'] = 0;
         }
+        if (!['overview', 'detail', 'all'].includes(this.widgets['network-edge-detail-mode'])) {
+            this.widgets['network-edge-detail-mode'] = 'overview';
+        }
+    }
+
+    private ensureNetworkLayoutWidgetDefault(): void {
+        const sessionWidgets = this.commonService.session?.style?.widgets;
+        if (sessionWidgets) {
+            this.widgets = sessionWidgets;
+        }
+        if (!this.widgets) return;
+
+        const layout = this.widgets['network-layout'];
+        if (layout !== 'force-directed' && layout !== 'order-by-size') {
+            this.widgets['network-layout'] = 'force-directed';
+        }
+    }
+
+    private getNetworkLayout(): TwoDNetworkLayout {
+        return this.widgets?.['network-layout'] === 'order-by-size'
+            ? 'order-by-size'
+            : 'force-directed';
     }
 
     private getNodeCollapseMetric(): string {
@@ -1153,13 +2484,6 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Mic
         }
 
         return this.commonService.titleize(effectiveMetric);
-    }
-
-    private getNodeCollapseRawStep(metric: string): number {
-        return String(metric || '').toLowerCase() === 'snps' ||
-            String(this.widgets?.['default-distance-metric'] || '').toLowerCase() === 'snps'
-            ? 1
-            : 0.001;
     }
 
     private getNodeCollapseThresholdRaw(): number {
@@ -1241,12 +2565,13 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Mic
             .sort((a, b) => a - b);
 
         const storedThreshold = this.getNodeCollapseThresholdRaw();
-        const rawStep = this.getNodeCollapseRawStep(metric);
+        const thresholdPolicy = this.commonService.getDistanceThresholdPolicy(metric, values);
+        const rawIncrement = thresholdPolicy.increment;
         const rawMin = values.length ? Math.min(0, values[0]) : 0;
         const linkThreshold = Number(this.widgets?.['link-threshold']);
         const rawMax = Number.isFinite(linkThreshold)
             ? Math.max(rawMin, linkThreshold)
-            : Math.max(rawMin, rawStep);
+            : Math.max(rawMin, rawIncrement);
         const clampedStoredThreshold = Math.min(Math.max(storedThreshold, rawMin), rawMax);
 
         if (clampedStoredThreshold !== storedThreshold) {
@@ -1256,7 +2581,10 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Mic
         this.SelectedNodeCollapseMetricLabel = this.getNodeCollapseMetricLabel(metric);
         this.NodeCollapseThresholdMinDisplayed = this.commonService.toDisplayedDistanceValue(rawMin, metric);
         this.NodeCollapseThresholdMaxDisplayed = this.commonService.toDisplayedDistanceValue(rawMax, metric);
-        this.NodeCollapseThresholdStepDisplayed = this.commonService.toDisplayedDistanceValue(rawStep, metric);
+        this.NodeCollapseThresholdStepDisplayed = thresholdPolicy.inputStep === 'any'
+            ? 'any'
+            : this.commonService.toDisplayedDistanceValue(thresholdPolicy.inputStep, metric);
+        this.NodeCollapseThresholdIncrementDisplayed = this.commonService.toDisplayedDistanceValue(rawIncrement, metric);
         this.SelectedNodeCollapseThresholdDisplayedVariable = this.commonService.toDisplayedDistanceValue(clampedStoredThreshold, metric);
         this.syncNodeCollapseThresholdDomControls();
     }
@@ -1436,7 +2764,8 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Mic
             Math.max(displayedValue, this.NodeCollapseThresholdMinDisplayed),
             this.NodeCollapseThresholdMaxDisplayed
         );
-        const rawThreshold = this.commonService.fromDisplayedDistanceValue(clampedDisplayedValue, metric);
+        const convertedThreshold = this.commonService.fromDisplayedDistanceValue(clampedDisplayedValue, metric);
+        const rawThreshold = this.commonService.normalizeDistanceThresholdValue(convertedThreshold, metric);
 
         if (!Number.isFinite(rawThreshold)) {
             return;
@@ -1459,7 +2788,7 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Mic
         const currentValue = Number.isFinite(inputValue)
             ? inputValue
             : this.SelectedNodeCollapseThresholdDisplayedVariable;
-        const step = Number(this.NodeCollapseThresholdStepDisplayed);
+        const step = Number(this.NodeCollapseThresholdIncrementDisplayed);
 
         if (!Number.isFinite(currentValue) || !Number.isFinite(step) || step <= 0) {
             return;
@@ -1725,7 +3054,20 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Mic
             component.nodeIds.forEach(nodeId => renderedNodeIdByOriginalId.set(nodeId, aggregateNode.id));
         });
 
-        const renderedLinks = (networkData.links || []).reduce((acc, link, index) => {
+        const directedLinks = Boolean(this.widgets?.['link-directed'] || this.widgets?.['link-bidirected']);
+        const renderedLinkByEndpoints = new Map<string, any>();
+        const normalizeOrigins = (origin: unknown): string[] => {
+            if (Array.isArray(origin)) {
+                return origin
+                    .filter(value => value !== null && value !== undefined && String(value).length > 0)
+                    .map(String);
+            }
+            return origin === null || origin === undefined || String(origin).length === 0
+                ? []
+                : [String(origin)];
+        };
+
+        (networkData.links || []).forEach((link, index) => {
             const source = this.getLinkEndpointId(link.source);
             const target = this.getLinkEndpointId(link.target);
             const collapsedSource = renderedNodeIdByOriginalId.get(source) || source;
@@ -1736,17 +3078,58 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Mic
                 !renderedNodeIds.has(collapsedSource) ||
                 !renderedNodeIds.has(collapsedTarget)
             ) {
-                return acc;
+                return;
             }
 
-            acc.push({
-                ...link,
-                id: link.id ?? `collapsed-link-${index}`,
-                source: collapsedSource,
-                target: collapsedTarget
-            });
-            return acc;
-        }, [] as any[]);
+            const endpointKey = directedLinks
+                ? `${collapsedSource}\u0000${collapsedTarget}`
+                : [collapsedSource, collapsedTarget].sort().join('\u0000');
+            const numericDistance = this.getNumericNodeCollapseDistanceValue(link, metric);
+            const existing = renderedLinkByEndpoints.get(endpointKey);
+
+            if (!existing) {
+                renderedLinkByEndpoints.set(endpointKey, {
+                    ...link,
+                    id: `collapsed-link-${index}`,
+                    source: collapsedSource,
+                    target: collapsedTarget,
+                    collapsedLinkCount: 1,
+                    collapsedLinkMinimumDistance: numericDistance,
+                    collapsedLinkMaximumDistance: numericDistance,
+                    collapsedLinkDistanceTotal: numericDistance ?? 0,
+                    collapsedLinkDistanceCount: numericDistance === null ? 0 : 1,
+                });
+                return;
+            }
+
+            existing.collapsedLinkCount += 1;
+            if (numericDistance !== null) {
+                existing.collapsedLinkMinimumDistance = existing.collapsedLinkMinimumDistance === null
+                    ? numericDistance
+                    : Math.min(existing.collapsedLinkMinimumDistance, numericDistance);
+                existing.collapsedLinkMaximumDistance = existing.collapsedLinkMaximumDistance === null
+                    ? numericDistance
+                    : Math.max(existing.collapsedLinkMaximumDistance, numericDistance);
+                existing.collapsedLinkDistanceTotal += numericDistance;
+                existing.collapsedLinkDistanceCount += 1;
+                // The shortest constituent link is the most useful representative
+                // for layout, labels, and threshold-aware styling.
+                existing[metric] = existing.collapsedLinkMinimumDistance;
+            }
+
+            const origins = new Set<string>([
+                ...normalizeOrigins(existing.origin),
+                ...normalizeOrigins(link.origin),
+            ]);
+            if (origins.size) existing.origin = Array.from(origins);
+        });
+
+        const renderedLinks = Array.from(renderedLinkByEndpoints.values()).map(link => ({
+            ...link,
+            collapsedLinkMeanDistance: link.collapsedLinkDistanceCount > 0
+                ? link.collapsedLinkDistanceTotal / link.collapsedLinkDistanceCount
+                : null,
+        }));
 
         return {
             nodes: renderedNodes,
@@ -1757,7 +3140,7 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Mic
 
     ngOnInit() {
         this.commonService.visuals.twoD = this;
-        
+
         // Console log this out to see what the window objetc has like temp
         // const windowKeys = Reflect.ownKeys(window);
 
@@ -1772,7 +3155,17 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Mic
         .pipe(takeUntil(this.destroy$))
         .subscribe(newPruned => {
             console.log('--- TwoD DATA network updated', newPruned);
-            if (this.data && this.store.settingsLoadedValue && newPruned) {
+            this.refreshSelectedConnectionEvidence();
+            // Sigma renders directly from visible session data and does not populate
+            // the legacy Cytoscape `data` cache. Treat either renderer as initialized
+            // so visibility-only changes (such as Minimum Cluster Size) are rendered.
+            const rendererInitialized = this.sigmaActive
+                ? Boolean(this.sigmaRenderer)
+                : Boolean(this.data);
+            if (newPruned && this.thresholdSensitivityActive && !this.thresholdSensitivityApplying) {
+                this.closeThresholdSensitivity();
+            }
+            if (rendererInitialized && this.store.settingsLoadedValue && newPruned) {
                 console.log(`TwoD view to be rerendered.  ${this.viewActive ? 'Updating Now' : 'Updating when view is active'}`);
                 if (this.viewActive){
                     this._rerender(false);
@@ -1786,7 +3179,9 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Mic
         this.settingsLoadedSubscription = this.store.settingsLoaded$
         .pipe(takeUntil(this.destroy$))
         .subscribe(loaded => {
-            if(loaded && this.commonService.activeTab === '2D Network') {
+            if (!loaded) this.sigmaSettingsReady = false;
+            if (loaded && (this.commonService.activeTab === '2D Network'
+                || (this.sigmaActive && this.sigmaRenderQueued))) {
 
                  this._rerender();
 
@@ -1796,26 +3191,276 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Mic
     this.thresholdSubscription = this.store.linkThreshold$
         .pipe(takeUntil(this.destroy$))
         .subscribe(newThreshold => {
+            const previousThreshold = Number(this.threshold);
+            const nextThreshold = Number(newThreshold);
+            if (
+                Number.isFinite(previousThreshold)
+                && Number.isFinite(nextThreshold)
+                && nextThreshold !== previousThreshold
+            ) {
+                this.pendingThresholdIncreaseRelayout = !this.preserveLayoutForNextThresholdUpdate
+                    && nextThreshold > previousThreshold;
+            }
+            this.threshold = newThreshold;
             this.syncNodeCollapseControlsFromWidgets();
             this.cdref.markForCheck();
 
-            if (!this.commonService.session.network.isFullyLoaded) return;
-
-            if(this.commonService.activeTab === '2D Network') {
-                if (this.threshold !== newThreshold) {
-                    console.log('--- TwoD partial threshold changed', newThreshold);
-                    this._partialUpdate();
-                }
-            }
+            // linkThreshold$ is emitted before link visibility and cluster membership
+            // are recalculated. The subsequent networkUpdated$ event renders the
+            // completed graph once; rendering here races that update and lays out the
+            // old components immediately before newly merged components arrive.
         });
         this.InitView();
 
     }
 
+    openThresholdSensitivity(): void {
+        if (this.thresholdSensitivityActive) {
+            this.closeThresholdSensitivity();
+            return;
+        }
+
+        const cohort = this.commonService.getThresholdSensitivityCohort(false);
+        const metric = String(this.widgets['link-sort-variable'] || 'distance');
+        const baseline = Number(this.widgets['link-threshold']);
+        if (!Number.isFinite(baseline) || cohort.nodes.length === 0) return;
+
+        const model = buildThresholdSensitivityModel(cohort.nodes, cohort.links, metric);
+        if (!this.sigmaActive && this.isCytoscapeUsable(this.cy)) {
+            const frozenPositions = new Map(
+                this.cy.nodes().map(node => [node.id(), { ...node.position() }]),
+            );
+            this.cy.elements().stop();
+            this.cy.batch(() => frozenPositions.forEach((position, nodeId) => {
+                const node = this.cy.getElementById(nodeId);
+                if (node.length) node.position(position);
+            }));
+            this.thresholdSensitivityFrozenPositions = frozenPositions;
+        } else {
+            this.thresholdSensitivityFrozenPositions.clear();
+        }
+        this.thresholdSensitivityFrozenViewState = this.getRendererViewState();
+        const options = Array.from(new Set([...model.thresholds, baseline])).sort((left, right) => left - right);
+        this.thresholdSensitivityModel = model;
+        this.thresholdSensitivityOptions = options.length ? options : [baseline];
+        this.thresholdSensitivityBaseline = baseline;
+        this.thresholdSensitivityMetric = metric;
+        this.thresholdSensitivityDistanceMetric = String(this.widgets['default-distance-metric'] || 'snps');
+        this.thresholdSensitivityCohortSize = model.nodeIds.length;
+        this.thresholdSensitivityPreviewIndex = nearestThresholdOptionIndex(this.thresholdSensitivityOptions, baseline);
+        this.thresholdSensitivityRequestedPreviewIndex = this.thresholdSensitivityPreviewIndex;
+        this.thresholdSensitivityRangeStartIndex = 0;
+        this.thresholdSensitivityRangeEndIndex = this.thresholdSensitivityOptions.length - 1;
+        this.thresholdSensitivityActive = true;
+        this.refreshThresholdSensitivityReport();
+        this.applyThresholdSensitivityPreview();
+        this.cdref.markForCheck();
+    }
+
+    onThresholdSensitivityPreviewIndexChange(index: number): void {
+        this.thresholdSensitivityRequestedPreviewIndex = Math.max(
+            0,
+            Math.min(this.thresholdSensitivityOptions.length - 1, Number(index) || 0),
+        );
+        if (this.thresholdSensitivityFrame !== null) return;
+        this.thresholdSensitivityFrame = requestAnimationFrame(() => {
+            this.thresholdSensitivityFrame = null;
+            this.thresholdSensitivityPreviewIndex = this.thresholdSensitivityRequestedPreviewIndex;
+            this.applyThresholdSensitivityPreview();
+            this.cdref.markForCheck();
+        });
+    }
+
+    onThresholdSensitivityRangeStartIndexChange(index: number): void {
+        this.thresholdSensitivityRangeStartIndex = Math.max(
+            0,
+            Math.min(Number(index) || 0, this.thresholdSensitivityRangeEndIndex),
+        );
+        this.refreshThresholdSensitivityReport();
+        this.cdref.markForCheck();
+    }
+
+    onThresholdSensitivityRangeEndIndexChange(index: number): void {
+        this.thresholdSensitivityRangeEndIndex = Math.min(
+            this.thresholdSensitivityOptions.length - 1,
+            Math.max(Number(index) || 0, this.thresholdSensitivityRangeStartIndex),
+        );
+        this.refreshThresholdSensitivityReport();
+        this.cdref.markForCheck();
+    }
+
+    private refreshThresholdSensitivityReport(): void {
+        if (!this.thresholdSensitivityModel) return;
+        const rangeMin = this.thresholdSensitivityOptions[this.thresholdSensitivityRangeStartIndex]
+            ?? this.thresholdSensitivityBaseline;
+        const rangeMax = this.thresholdSensitivityOptions[this.thresholdSensitivityRangeEndIndex]
+            ?? this.thresholdSensitivityBaseline;
+        this.thresholdSensitivityReport = buildThresholdStabilityReport(
+            this.thresholdSensitivityModel,
+            this.thresholdSensitivityBaseline,
+            rangeMin,
+            rangeMax,
+        );
+    }
+
+    private applyThresholdSensitivityPreview(): void {
+        const model = this.thresholdSensitivityModel;
+        if (!model || !this.thresholdSensitivityActive) return;
+        const preview = this.thresholdSensitivityOptions[this.thresholdSensitivityPreviewIndex]
+            ?? this.thresholdSensitivityBaseline;
+        const comparison = compareThresholds(model, this.thresholdSensitivityBaseline, preview);
+        this.thresholdSensitivityComparison = comparison;
+        const structural = new Set(comparison.structuralEdgeIds);
+        const changedIds = [
+            ...comparison.structuralEdgeIds,
+            ...comparison.nonStructuralEdgeIds,
+        ];
+        const overlayLimit = 5000;
+        this.thresholdSensitivityOverlayTruncated = changedIds.length > overlayLimit;
+        const added = new Set(comparison.addedEdgeIds);
+        const mergeNodeIds = comparison.transitions
+            .filter(transition => transition.kind === 'merge')
+            .flatMap(transition => transition.affectedNodeIds);
+        const splitNodeIds = comparison.transitions
+            .filter(transition => transition.kind === 'split')
+            .flatMap(transition => transition.affectedNodeIds);
+        const overlay: NetworkThresholdSensitivityOverlay = {
+            baselineThreshold: this.thresholdSensitivityBaseline,
+            previewThreshold: preview,
+            edges: changedIds.slice(0, overlayLimit).flatMap(id => {
+                const edge = model.edgeById.get(id);
+                return edge ? [{
+                    id: edge.id,
+                    sourceId: edge.sourceId,
+                    targetId: edge.targetId,
+                    kind: added.has(id) ? 'added' as const : 'removed' as const,
+                    structural: structural.has(id),
+                    preserveContext: !added.has(id) && this.hasNonGeneticLinkContext(edge.raw),
+                }] : [];
+            }),
+            changedNodeIds: comparison.changedNodeIds,
+            mergeNodeIds: Array.from(new Set(mergeNodeIds)),
+            splitNodeIds: Array.from(new Set(splitNodeIds)),
+            truncated: this.thresholdSensitivityOverlayTruncated,
+        };
+
+        if (this.sigmaActive) this.sigmaRenderer?.setThresholdSensitivityOverlay(overlay);
+        else this.applyCytoscapeThresholdSensitivityOverlay(overlay);
+    }
+
+    private hasNonGeneticLinkContext(link: any): boolean {
+        const origins = (Array.isArray(link?.origin) ? link.origin : [link?.origin])
+            .filter(Boolean)
+            .map(String);
+        const distanceOrigins = this.commonService.getLinkDistanceOrigins(link).map(String);
+        return origins.some(origin => !distanceOrigins.some(distanceOrigin => origin.includes(distanceOrigin)));
+    }
+
+    private clearCytoscapeThresholdSensitivityOverlay(): void {
+        if (!this.isCytoscapeUsable(this.cy)) return;
+        this.cy.batch(() => {
+            this.cy.edges('[thresholdSensitivityTemporary]').remove();
+            this.cy.elements().removeClass(
+                'threshold-sensitivity-added threshold-sensitivity-removed threshold-sensitivity-structural ' +
+                'threshold-sensitivity-changed threshold-sensitivity-merge threshold-sensitivity-split',
+            );
+        });
+    }
+
+    private applyCytoscapeThresholdSensitivityOverlay(overlay: NetworkThresholdSensitivityOverlay): void {
+        if (!this.isCytoscapeUsable(this.cy)) return;
+        this.clearCytoscapeThresholdSensitivityOverlay();
+        const mergeNodes = new Set(overlay.mergeNodeIds);
+        const splitNodes = new Set(overlay.splitNodeIds);
+        this.cy.batch(() => {
+            overlay.edges.forEach(edge => {
+                let cyEdge = this.cy.getElementById(edge.id);
+                if (((!cyEdge || !cyEdge.length) && edge.kind === 'added') || edge.preserveContext) {
+                    const source = this.cy.getElementById(edge.sourceId);
+                    const target = this.cy.getElementById(edge.targetId);
+                    if (!source.length || !target.length) return;
+                    cyEdge = this.cy.add({
+                        group: 'edges',
+                        data: {
+                            id: `threshold-sensitivity-${edge.kind}-${edge.id}`,
+                            source: edge.sourceId,
+                            target: edge.targetId,
+                            thresholdSensitivityTemporary: true,
+                        },
+                    });
+                }
+                if (!cyEdge?.length) return;
+                cyEdge.addClass(edge.kind === 'added'
+                    ? 'threshold-sensitivity-added'
+                    : 'threshold-sensitivity-removed');
+                if (edge.structural) cyEdge.addClass('threshold-sensitivity-structural');
+            });
+            overlay.changedNodeIds.forEach(nodeId => {
+                const node = this.cy.getElementById(nodeId);
+                if (!node.length) return;
+                node.addClass('threshold-sensitivity-changed');
+                if (mergeNodes.has(nodeId)) node.addClass('threshold-sensitivity-merge');
+                if (splitNodes.has(nodeId)) node.addClass('threshold-sensitivity-split');
+            });
+            this.thresholdSensitivityFrozenPositions.forEach((position, nodeId) => {
+                const node = this.cy.getElementById(nodeId);
+                if (node.length) node.position(position);
+            });
+        });
+        if (this.thresholdSensitivityFrozenViewState) {
+            this.setRendererViewState(this.thresholdSensitivityFrozenViewState, false);
+        }
+    }
+
+    closeThresholdSensitivity(): void {
+        if (this.thresholdSensitivityFrame !== null) cancelAnimationFrame(this.thresholdSensitivityFrame);
+        this.thresholdSensitivityFrame = null;
+        this.sigmaRenderer?.setThresholdSensitivityOverlay(null);
+        this.clearCytoscapeThresholdSensitivityOverlay();
+        if (!this.sigmaActive && this.isCytoscapeUsable(this.cy)) {
+            this.cy.batch(() => this.thresholdSensitivityFrozenPositions.forEach((position, nodeId) => {
+                const node = this.cy.getElementById(nodeId);
+                if (node.length) node.position(position);
+            }));
+        }
+        if (this.thresholdSensitivityFrozenViewState) {
+            this.setRendererViewState(this.thresholdSensitivityFrozenViewState, false);
+        }
+        this.thresholdSensitivityActive = false;
+        this.thresholdSensitivityModel = null;
+        this.thresholdSensitivityComparison = null;
+        this.thresholdSensitivityReport = null;
+        this.thresholdSensitivityOverlayTruncated = false;
+        this.thresholdSensitivityFrozenPositions.clear();
+        this.thresholdSensitivityFrozenViewState = null;
+        this.cdref.markForCheck();
+    }
+
+    async applyThresholdSensitivityThreshold(): Promise<void> {
+        const threshold = this.thresholdSensitivityOptions[this.thresholdSensitivityPreviewIndex];
+        if (!Number.isFinite(threshold) || this.thresholdSensitivityApplying) return;
+        this.thresholdSensitivityApplying = true;
+        this.preserveLayoutForNextThresholdUpdate = true;
+        this.closeThresholdSensitivity();
+        try {
+            await this.commonService.applyLinkThreshold(threshold);
+        } catch (error) {
+            this.preserveLayoutForNextThresholdUpdate = false;
+            console.error('Unable to apply threshold sensitivity preview.', error);
+        } finally {
+            this.thresholdSensitivityApplying = false;
+            this.cdref.markForCheck();
+        }
+    }
+
     ngAfterViewInit(): void {
         console.log('--- TwoD ngAfterViewInit called');
+        this.sigmaViewInitialized = true;
 
-        if (this.commonService.session.data.nodes.length > 0 && !this.cy) {
+        if (
+            this.commonService.session.data.nodes.length > 0
+            && (this.sigmaActive ? !this.sigmaRenderer : !this.cy)
+        ) {
             this.onLoadNewData();
         }
       }
@@ -1896,7 +3541,7 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Mic
 	            return {
 	                data: this.buildCytoscapeNodeData(node, shapeKey, parent),
 	                position: this.getNodeRenderPosition(node)
-                  
+
             };
         }
     });
@@ -1918,290 +3563,128 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Mic
     }
 
     getCytoscapeStyles(): cytoscape.StylesheetCSS[] {
-        return [
+        const baseStyles = createNetworkCytoscapeStyles(this.widgets, {
+            explorer: false,
+            linkWidth: edge => Number(edge.data('width')),
+            edgeRouting: { 'curve-style': 'straight' }
+        });
+        const sensitivityStyles: cytoscape.StylesheetCSS[] = [
             {
-                selector: 'node',
+                selector: 'edge.threshold-sensitivity-added',
                 css: {
-                    'background-color': 'data(nodeColor)', // Use dynamic node color
-                    // 'width': 'mapData(nodeSize, 0, 100, 10, 50)', // Existing dynamic sizing
-                    // 'height': 'mapData(nodeSize, 0, 100, 10, 50)',
-                    'border-width': 'data(borderWidth)', // Use dynamic border width
-                    // 'border-color': '#000',
-                    'color': 'black',
-                    'z-index': 10, // Not a standard Cytoscape property, but kept for clarity
-                    // 'font-size': 'data(fontSize)' // Ensure this line is included
-                }
-            },
-            {
-                selector: 'node[!isParent]',
-                css: {
-                    'text-valign': (() => {
-                        const o = (this.widgets && this.widgets['node-label-orientation']) ? this.widgets['node-label-orientation'].toLowerCase() : 'right';
-                        if (o === 'top') return 'top';
-                        if (o === 'bottom') return 'bottom';
-                        return 'center';
-                    })(),
-                    'text-halign': (() => {
-                        const o = (this.widgets && this.widgets['node-label-orientation']) ? this.widgets['node-label-orientation'].toLowerCase() : 'right';
-                        if (o === 'left') return 'left';
-                        if (o === 'right') return 'right';
-                        return 'center';
-                    })(),
-                    // @ts-ignore
-                    'shape': 'data(shape)'
-                }
-            },
-            {
-                selector: 'node[label]',
-                css: {
-                  'label': 'data(label)' 
-                }
-              },
-              {
-                selector: 'node[!label]',
-                css: {
-                  'label': '' // or omit entirely
-                }
-              },
-              // Apply styles only to nodes with nodeSize defined
-            {
-                selector: 'node[nodeSize]',
-                css: {
-                    'width': 'mapData(nodeSize, 0, 100, 10, 50)',
-                    'height': 'mapData(nodeSize, 0, 100, 10, 50)'
-                }
-            },
-            {
-                selector: 'node[!isParent][isCollapsedAggregate][aggregateRenderedSize]',
-                css: {
-                    'width': 'data(aggregateRenderedSize)',
-                    'height': 'data(aggregateRenderedSize)'
-                }
-            },
-            {
-                selector: 'node[bgOpacity]',
-                css: {
-                    // @ts-ignore
-                    'background-opacity': 'data(bgOpacity)',
-                }
-            },
-            {
-                selector: 'node[!isParent][iconBackgroundImage]',
-                css: {
-                    // @ts-ignore
-                    'background-image': 'data(iconBackgroundImage)',
-                    'background-image-containment': 'over',
-                    'background-fit': 'contain',
-                    'background-clip': 'node',
-                    'background-position-x': '50%',
-                    'background-position-y': '50%',
-                    'background-repeat': 'no-repeat',
-                    // @ts-ignore
-                    'background-image-opacity': 'data(bgOpacity)',
-                    'background-opacity': 0,
-                    'border-width': 0
-                }
-            },
-            {
-                selector: 'node[!isParent][mixedColorImage]',
-                css: {
-                    // @ts-ignore
-                    'background-image': 'data(mixedColorImage)',
-                    'background-image-containment': 'inside',
-                    'background-fit': 'contain',
-                    'background-clip': 'node',
-                    'background-position-x': '50%',
-                    'background-position-y': '50%',
-                    'background-repeat': 'no-repeat',
-                    // @ts-ignore
-                    'background-image-opacity': 1,
-                    'background-opacity': 0,
-                    'border-width': 'data(borderWidth)'
-                }
-            },
-            {
-                selector: 'node[!isParent][mixedColorImage][customIconKey]',
-                css: {
-                    'border-width': 0
-                }
-            },
-            {
-                selector: 'node[!isParent][mixedColorImage][mixedColorImageCoversShape]',
-                css: {
-                    'background-image-containment': 'inside',
-                    'background-fit': 'cover',
-                    'background-clip': 'node'
-                }
-            },
-            {
-                selector: 'node[!isParent][pieBackgroundImage]',
-                css: {
-                    // @ts-ignore
-                    'background-image': 'data(pieBackgroundImage)',
-                    'background-fit': 'cover',
-                    'background-clip': 'node',
-                    'background-position-x': '50%',
-                    'background-position-y': '50%',
-                    'background-repeat': 'no-repeat',
-                    'background-color': 'transparent',
-                    'background-opacity': 0
-                }
-            },
-                {
-                    selector: '.hidden',
-                    css: {
-                        display: 'none'
-                    }
-                },
-            // Apply styles only to nodes with nodeColor defined
-            {
-                selector: 'node[nodeColor]',
-                css: {
-                    'background-color': 'data(nodeColor)'
-                }
-            },
-            {
-                selector: 'node[!isParent][nodeColor][iconBackgroundImage]',
-                css: {
-                    'background-color': '#ffffff',
-                    // @ts-ignore
-                    'background-opacity': 'data(bgOpacity)'
-                }
-            },
-            // Apply styles only to nodes with fontSize defined
-            {
-                selector: 'node[!isParent][fontSize]',
-                css: {
-                    'font-size': 'data(fontSize)'
-                }
-            },
-            {
-                selector: 'node[!isParent][shape]',
-                css: {
-                    // @ts-ignore
-                    'shape': 'data(shape)'
-                }
-            },
-            {
-                selector: 'node.parent',
-                css: {
-                    'z-index': 20, // Not a standard Cytoscape property, but kept for clarity
-                    // We also need to ensure that it uses data(...) for color & alpha:
-                    'background-color': 'data(nodeColor)', 
-                    'border-width': 'data(borderWidth)',
-                    'shape': 'rectangle'
-                    // The critical addition (can also be 'opacity' but that will fade the label, border, etc.):
-                    // 'z-compound-depth': 'back',  // ensures parent is behind children
-                }
-            },
-            {
-                selector: 'node.parent[bgOpacity]',
-                css: {
-                    // @ts-ignore
-                    'background-opacity': 'data(bgOpacity)',
-                }
-            },
-            {
-                selector: 'edge',
-                css: {
-                    'width': 'data(width)', // Existing dynamic edge width
-                    'line-color': 'data(lineColor)', // Maps 'lineColor' data attribute to 'line-color' style
-                    // @ts-ignore
-                    'line-opacity': 'data(lineOpacity)', // Explicitly control link transparency
-
-                    'label' : 'data(label)',                   
-                    // 'target-arrow-color': '#ccc',
-                    // 'target-arrow-shape': 'triangle',
-                    'curve-style': 'straight'
-                    // 'opacity': 'data(opacity)' // Existing opacity
-                }
-            },
-            {
-                selector: 'edge[fontSize]',
-                css: {
-                    'font-size': 'data(fontSize)'
-                } // Apply font size change only to edges with font-size defined
-            },
-            {
-                selector: 'edge[secondLink]',
-                css: {
-                    'line-style': 'dashed',
-                    'line-dash-pattern': [10, 10],
-                    'line-dash-offset': 5,
-                }
-            },
-            {
-                selector: 'edge[!secondLink]',
-                css: {
+                    'line-color': THRESHOLD_SENSITIVITY_ADDED_COLOR,
+                    'opacity': 0.85,
+                    'width': 2.5,
                     'line-style': 'solid',
+                    'z-index': 40
                 }
             },
             {
-                selector: 'node:selected[!isParent][!iconBackgroundImage][!pieBackgroundImage]',
+                selector: 'edge.threshold-sensitivity-removed',
                 css: {
-                    'background-color': 'data(nodeColor)',
-                    'border-color': 'data(selectedBorderColor)',
-                    'border-width': 3
+                    'line-color': THRESHOLD_SENSITIVITY_REMOVED_COLOR,
+                    'opacity': 0.85,
+                    'width': 2.5,
+                    'line-style': 'dashed',
+                    'line-dash-pattern': [8, 6],
+                    'z-index': 40
                 }
             },
             {
-                selector: 'node:selected[!isParent][iconBackgroundImage]',
+                selector: 'edge.threshold-sensitivity-structural',
                 css: {
-                    'background-color': '#ffffff',
-                    // @ts-ignore
-                    'background-opacity': 'data(bgOpacity)',
-                    'border-color': 'data(selectedBorderColor)',
-                    'border-width': 3
+                    'width': 4,
+                    'opacity': 1
                 }
             },
             {
-                selector: 'node:selected[!isParent][mixedColorImage]',
+                selector: 'node.threshold-sensitivity-changed',
                 css: {
-                    // @ts-ignore
-                    'background-image': 'data(mixedColorImage)',
-                    'background-image-containment': 'inside',
-                    'background-fit': 'contain',
-                    'background-clip': 'node',
-                    // @ts-ignore
-                    'background-image-opacity': 1,
-                    'background-opacity': 0,
-                    'border-color': 'data(selectedBorderColor)',
-                    'border-width': 3
+                    // @ts-ignore Cytoscape supports node underlays; the bundled typings omit them.
+                    'underlay-color': THRESHOLD_SENSITIVITY_CHANGED_COLOR,
+                    'underlay-opacity': 0.3,
+                    'underlay-padding': 6
                 }
             },
             {
-                selector: 'node:selected[!isParent][pieBackgroundImage]',
+                selector: 'node.threshold-sensitivity-merge',
                 css: {
-                    'background-color': 'transparent',
-                    'background-opacity': 0,
-                    'border-color': 'data(selectedBorderColor)',
-                    'border-width': 3
+                    // @ts-ignore Cytoscape supports node underlays; the bundled typings omit them.
+                    'underlay-color': THRESHOLD_SENSITIVITY_ADDED_COLOR,
+                    'border-color': THRESHOLD_SENSITIVITY_ADDED_COLOR,
+                    'border-width': 4,
+                    'border-style': 'solid'
                 }
             },
             {
-                selector: 'node:selected[!isParent][isCollapsedAggregate]',
+                selector: 'node.threshold-sensitivity-split',
                 css: {
-                    'border-color': 'data(selectedBorderColor)',
-                    'border-width': 'data(borderWidth)'
-                }
-            },
-            {
-                selector: 'edge:selected',
-                css: {
-                    // 'line-color': '#f00',
-                    // 'target-arrow-color': '#f00',
-                    'width': 3
-                }
-            },
-            {
-                selector: 'edge.highlighted',
-                css: {
-                    'line-color': 'data(lineSelectedColor)', // Highlight color
-                    'width': '3px',
-                    'opacity': 1,
+                    // @ts-ignore Cytoscape supports node underlays; the bundled typings omit them.
+                    'underlay-color': THRESHOLD_SENSITIVITY_REMOVED_COLOR,
+                    'border-color': THRESHOLD_SENSITIVITY_REMOVED_COLOR,
+                    'border-width': 4,
+                    'border-style': 'dashed'
                 }
             }
         ];
+        const temporalStyles: cytoscape.StylesheetCSS[] = [
+            {
+                selector: 'node[temporalChangeStatus = "historical"]',
+                css: { opacity: 0.2 }
+            },
+            {
+                selector: 'node[temporalChangeStatus = "changed"]',
+                css: {
+                    'border-color': '#7c3aed',
+                    'border-width': 4,
+                    'overlay-color': '#7c3aed',
+                    'overlay-opacity': 0.08,
+                    'overlay-padding': 4
+                }
+            },
+            {
+                selector: 'node[temporalChangeStatus = "new"]',
+                css: {
+                    'border-color': '#f97316',
+                    'border-width': 5,
+                    'overlay-color': '#f97316',
+                    'overlay-opacity': 0.16,
+                    'overlay-padding': 6
+                }
+            },
+            {
+                selector: 'edge[temporalChangeStatus = "historical"]',
+                css: { 'line-opacity': 0.14 }
+            },
+            {
+                selector: 'edge[temporalChangeStatus = "new"]',
+                css: {
+                    // @ts-ignore Cytoscape supports edge underlays; the bundled typings omit them.
+                    'underlay-color': '#0ea5e9',
+                    'underlay-opacity': 0.82,
+                    'underlay-padding': 3
+                }
+            },
+            {
+                selector: 'edge[temporalChangeStatus = "bridge"]',
+                css: {
+                    'line-style': 'dashed',
+                    // @ts-ignore Cytoscape supports edge underlays; the bundled typings omit them.
+                    'underlay-color': '#7c3aed',
+                    'underlay-opacity': 0.9,
+                    'underlay-padding': 4
+                }
+            },
+            {
+                selector: 'node[temporalChangeStatus]:selected',
+                css: {
+                    'border-color': 'data(selectedBorderColor)',
+                    'border-width': 6,
+                    opacity: 1
+                }
+            }
+        ];
+        return [...baseStyles, ...sensitivityStyles, ...temporalStyles];
     }
 
     attachCytoscapeEvents() {
@@ -2210,6 +3693,7 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Mic
 
         // Debounced function to sync Cytoscape selections with the common service.
         const syncCySelectionToService = _.debounce(() => {
+            if (this.isDestroyed || !this.cy) return;
             const selectedNodes = this.cy.nodes(':selected').filter((node: any) => !node.data('isCollapsedAggregate'));
             const selectedIds = new Set(selectedNodes.map(node => node.id()));
 
@@ -2292,10 +3776,10 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Mic
 	            this.zone.run(() => {
 	                const node = evt.target;
 	                this.showNodeTooltip(this.getFullNodeDataForCyNode(node), evt.originalEvent);
-                $('html,body').css('cursor', 'grab');
+                $('html,body').css('cursor', 'pointer');
     
                 if (this.widgets['node-highlight']) {
-                    node.connectedEdges().addClass('highlighted');
+                    setNetworkNeighborHover(this.cy, node, true, false);
                 }
             });
         });
@@ -2308,7 +3792,7 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Mic
                 $('html,body').css('cursor', 'default');
     
                 if (this.widgets['node-highlight']) {
-                    node.connectedEdges().removeClass('highlighted');
+                    setNetworkNeighborHover(this.cy, null, false, false);
                 }
             });
         });
@@ -2325,6 +3809,14 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Mic
             this.zone.run(() => {
                 this.hideTooltip();
             });  
+        });
+
+        this.cy.on('tap', 'edge', (evt) => {
+            this.zone.run(() => {
+                this.cy.edges().unselect();
+                evt.target.select();
+                this.openConnectionEvidence(evt.target.data());
+            });
         });
     
         this.cy.on('dragfree', 'node', (evt) => {
@@ -2615,6 +4107,7 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Mic
             return { nodes, links, tickBatches: 0, ticksPerYield: 0 };
         }
         if (!links || links.length === 0) {
+            this.layoutUsedNoLinkGrid = true;
             this.assignNoLinkGridPositions(nodes, initial || nodes.some(node => !this.hasFinitePosition(node)));
 
             if (!nodes.some(node => node?.isCollapsedAggregate === true)) {
@@ -2676,6 +4169,7 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Mic
         } 
         const ticksPerYield = this.getD3TicksPerYield(nodes, links);
         const tickBatches = await this.runStoppedD3Ticks(simulation, ticks, ticksPerYield);
+        if (initial) this.applySparseDisconnectedComponentLayout(nodes, links);
         return { nodes, links, tickBatches, ticksPerYield };
       }
 
@@ -2702,7 +4196,10 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Mic
     updateNodePos(node: cytoscape.NodeSingular): void {
         const nodeId = node.id();
         // This is for REAL user events. It reads the now-updated position from Cytoscape.
-        const newPosition = node.position(); 
+        const newPosition = node.position();
+        if (this.thresholdSensitivityActive) {
+            this.thresholdSensitivityFrozenPositions.set(nodeId, { ...newPosition });
+        }
         if (node.data('isCollapsedAggregate')) {
             this.nodePositions.set(nodeId, newPosition);
             return;
@@ -2729,6 +4226,8 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Mic
                 this.commonService.GlobalSettingsModel.SelectedLinkThresholdVariable;
         }
         this.ensureNodeCollapseWidgetDefaults();
+        this.ensureNetworkLayoutWidgetDefault();
+        this.connectionEvidenceConfig = this.connectionEvidenceService.ensureSessionConfig(this.commonService.session);
 
         // Subscribe to style file applied event
         this.styleFileSub = this.store.styleFileApplied$.subscribe(() => {
@@ -2802,6 +4301,24 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Mic
                 }
             });
 
+            this.EvidenceLinkFieldList = [{ label: 'None', value: 'None' }].concat(
+                this.commonService.session.data.linkFields
+                    .filter((field: string) => (
+                        String(field).trim().length > 0
+                        && !String(field).startsWith('evidence_')
+                        && !['index', 'source', 'target', 'visible', 'cluster', 'origin', 'nn', 'directed'].includes(field)
+                    ))
+                    .map((field: string) => ({ label: this.commonService.titleize(field), value: field }))
+            );
+            this.EvidenceNodeFieldList = [{ label: 'None', value: 'None' }].concat(
+                this.commonService.session.data.nodeFields
+                    .filter((field: string) => (
+                        String(field).trim().length > 0
+                        && !['index', 'selected', 'cluster', 'visible', 'degree', 'origin'].includes(field)
+                    ))
+                    .map((field: string) => ({ label: this.commonService.titleize(field), value: field }))
+            );
+
 
             this.halfWidth = $('#network').parent().width() / 2;
             this.halfHeight = $('#network').parent().parent().parent().height() / 2;
@@ -2820,7 +4337,7 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Mic
             // this._rerender();
 
             // Used for timeline mode, TODO: update to use an RxJS Observable
-            $(document).on("node-visibility", function () {
+            $(document).off("node-visibility.twoD").on("node-visibility.twoD", function () {
                 console.log('node-visibility called');
                 that._rerender(true);
             });
@@ -2833,19 +4350,23 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Mic
 
             // });
 
-            $(document).on("node-selected", function () {
-                if (!that.cy) return;
-              
+            $(document).off("node-selected.twoD").on("node-selected.twoD", function () {
                 const mtSelectedNodes = that.commonService.getVisibleNodes().filter(n => n.selected);
                 const mtSelectedNodeIds = mtSelectedNodes.map(n => n._id || n.id);
-              
-                // Clear cytoscape selection
-                that.cy.elements().unselect();
-              
-                // Apply multi-selection
+
+                if (that.sigmaActive) {
+                  that.sigmaRenderer?.selectNodes(mtSelectedNodeIds);
+                } else if (that.cy) {
+                  // Clear Cytoscape selection and apply the renderer-neutral
+                  // selection stored by search, tables, maps, and other views.
+                  that.cy.elements().unselect();
+                  if (mtSelectedNodeIds.length > 0) {
+                    const selector = mtSelectedNodeIds.map(id => `#${id}`).join(', ');
+                    that.cy.nodes(selector).select();
+                  }
+                }
+
                 if (mtSelectedNodeIds.length > 0) {
-                  const selector = mtSelectedNodeIds.map(id => `#${id}`).join(', ');
-                  that.cy.nodes(selector).select();
                   that.selectedNodeId = mtSelectedNodeIds[mtSelectedNodeIds.length - 1]; // keep last-selected for UI logic only
                 } else {
                   that.selectedNodeId = undefined;
@@ -2890,8 +4411,14 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Mic
      * @returns an array [X, Y] of the position of mouse relative to twodcomponent. Global position (i.e. d3.event.pageX) doesn't work for a dashboard
      */
     getRelativeMousePosition(event) {
-        // Get position based on container
-        let rect =  document.getElementById('cy').getBoundingClientRect();
+        // Get position based on the active renderer container. Sigma does not
+        // create the legacy #cy element, so tooltip placement must not depend
+        // on that element being present.
+        const rendererContainer = (this.sigmaActive
+            ? this.sigmaContainer?.nativeElement
+            : this.cyContainer?.nativeElement) as HTMLElement | undefined;
+        const rect = rendererContainer?.getBoundingClientRect();
+        if (!rect) return [0, 0];
         const X = event['clientX'] - rect.left;
         const Y = event['clientY'] - rect.top;
         return [X, Y];
@@ -2903,8 +4430,10 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Mic
      * @param event Event from scale input
      */
     updateCalculatedResolution(): void {
-        let height = Math.floor(this.cyContainer.nativeElement.offsetHeight * this.SelectedNetworkExportScaleVariable);
-        let width  = Math.floor(this.cyContainer.nativeElement.offsetWidth  * this.SelectedNetworkExportScaleVariable);
+        const rendererContainer = this.sigmaActive ? this.sigmaContainer : this.cyContainer;
+        if (!rendererContainer?.nativeElement) return;
+        let height = Math.floor(rendererContainer.nativeElement.offsetHeight * this.SelectedNetworkExportScaleVariable);
+        let width  = Math.floor(rendererContainer.nativeElement.offsetWidth  * this.SelectedNetworkExportScaleVariable);
 
         this.CalculatedResolution = `${width} x ${height}`;
     }
@@ -3326,7 +4855,7 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Mic
     /**
      * Hides export pane, sets isExporting variable to true and calls exportWork2 to export the twoD network image
      */
-    exportVisualization(event) {
+    async exportVisualization(event): Promise<void> {
 
         // Prepare export options
         const exportOptions: ExportOptions = {
@@ -3336,51 +4865,90 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Mic
             quality: this.SelectedNetworkExportQualityVariable,
         };
     
-        // Set export options in the service
+        // Set export options in the service and allow the global progress
+        // overlay to paint before any canvas readback work begins.
         this.exportService.setExportOptions(exportOptions);
+        this.Show2DExportPane = false;
+        this.exportService.beginExport('Preparing network image', 5);
+        await this.exportService.waitForUiPaint();
         const polygonColorTableElement = this.getPolygonColorTableElementForExport();
         const shouldExportPolygonColorTable = this.shouldDisplayPolygonColorTable();
 
-        if (this.SelectedNetworkExportFileTypeListVariable == 'svg') {
-
-            let options = { scale: 1, full: true, bg: this.commonService.session.style.widgets['background-color'] || '#ffffff'};
-            let content = (this.cy as any).svg(options);
-
-            // Add 10px of padding around network
-            const parser = new DOMParser();
-            const doc = parser.parseFromString(content, 'image/svg+xml');
-            this.addCollapsedPieSvgExportImages(doc);
-            this.replaceExportedCustomNodeImagesWithVectorShapes(doc);
-            this.addCollapsedPieSvgExportOutlines(doc);
-            const svg1 = doc.documentElement;          
-            svg1.setAttribute('height', (parseFloat(svg1.getAttribute('height'))+20).toString());
-            svg1.setAttribute('width', (parseFloat(svg1.getAttribute('width'))+20).toString());
-            let svgString = new XMLSerializer().serializeToString(svg1);
-            content = svgString.replace('<g>', `<g transform="translate(10, 10)">`)
-
-            let elementsToExport: HTMLTableElement[] = [];
-            if (shouldExportPolygonColorTable && polygonColorTableElement) {
-                elementsToExport.push(polygonColorTableElement);
+        try {
+            if (this.sigmaActive) {
+                this.exportService.updateExportProgress('Capturing visible network layers', 15);
+                const composite = await this.exportRendererComposite(
+                    this.SelectedNetworkExportScaleVariable,
+                    this.SelectedNetworkExportFileTypeListVariable === 'svg'
+                );
+                const elementsToExport: HTMLTableElement[] = [];
+                if (shouldExportPolygonColorTable && polygonColorTableElement) {
+                    elementsToExport.push(polygonColorTableElement);
+                }
+                if (window.getComputedStyle(this.networkStatisticsTable.nativeElement.parentElement).display === 'block') {
+                    elementsToExport.push(this.networkStatisticsTable.nativeElement);
+                }
+                this.exportService.updateExportProgress('Composing network and key tables', 45);
+                if (this.SelectedNetworkExportFileTypeListVariable === 'svg') {
+                    this.exportService.requestSVGExport(elementsToExport, composite.svg, true, true, true);
+                } else {
+                    // Raster exports compose the captured renderer canvas directly.
+                    // This avoids both a full DOM clone and a nested SVG/PNG decode.
+                    this.exportService.requestRendererRasterExport(
+                        composite.canvas,
+                        composite.width,
+                        composite.height,
+                        elementsToExport,
+                        true,
+                        true,
+                        true
+                    );
+                }
+                return;
             }
-            if (window.getComputedStyle(this.networkStatisticsTable.nativeElement.parentElement).display == 'block') {
-                elementsToExport.push(this.networkStatisticsTable.nativeElement)
-            }
-            this.exportService.requestSVGExport(elementsToExport, content, true, true, true); 
 
-        } else {
-            // Request export
-            let elementsToExport: HTMLElement[] = [this.exportContainer.nativeElement];
-            if (shouldExportPolygonColorTable && polygonColorTableElement) {
-                elementsToExport.push(polygonColorTableElement);
+            if (this.SelectedNetworkExportFileTypeListVariable == 'svg') {
+
+                this.exportService.updateExportProgress('Building network SVG', 20);
+                let options = { scale: 1, full: true, bg: this.commonService.session.style.widgets['background-color'] || '#ffffff'};
+                let content = (this.cy as any).svg(options);
+
+                // Add 10px of padding around network
+                const parser = new DOMParser();
+                const doc = parser.parseFromString(content, 'image/svg+xml');
+                this.addCollapsedPieSvgExportImages(doc);
+                this.replaceExportedCustomNodeImagesWithVectorShapes(doc);
+                this.addCollapsedPieSvgExportOutlines(doc);
+                const svg1 = doc.documentElement;
+                svg1.setAttribute('height', (parseFloat(svg1.getAttribute('height'))+20).toString());
+                svg1.setAttribute('width', (parseFloat(svg1.getAttribute('width'))+20).toString());
+                let svgString = new XMLSerializer().serializeToString(svg1);
+                content = svgString.replace('<g>', `<g transform="translate(10, 10)">`)
+
+                let elementsToExport: HTMLTableElement[] = [];
+                if (shouldExportPolygonColorTable && polygonColorTableElement) {
+                    elementsToExport.push(polygonColorTableElement);
+                }
+                if (window.getComputedStyle(this.networkStatisticsTable.nativeElement.parentElement).display == 'block') {
+                    elementsToExport.push(this.networkStatisticsTable.nativeElement)
+                }
+                this.exportService.requestSVGExport(elementsToExport, content, true, true, true);
+
+            } else {
+                // Request export
+                let elementsToExport: HTMLElement[] = [this.exportContainer.nativeElement];
+                if (shouldExportPolygonColorTable && polygonColorTableElement) {
+                    elementsToExport.push(polygonColorTableElement);
+                }
+                if (window.getComputedStyle(this.networkStatisticsTable.nativeElement.parentElement).display == 'block') {
+                    elementsToExport.push(this.networkStatisticsTable.nativeElement);
+                }
+                this.exportService.requestExport(elementsToExport, true, true, true);
             }
-            if (window.getComputedStyle(this.networkStatisticsTable.nativeElement.parentElement).display == 'block') {
-                elementsToExport.push(this.networkStatisticsTable.nativeElement);
-            }
-            this.exportService.requestExport(elementsToExport, true, true, true);
+        } catch (error) {
+            this.exportService.failExport('Export could not be completed');
+            console.error('Error preparing network export:', error);
         }
-    
-        // Optionally, close the export modal after initiating the export
-        this.Show2DExportPane = false;
     }
 
     /**
@@ -3811,6 +5379,7 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Mic
         }
 
         this.syncPolygonColorTableVisibility();
+        this.refreshSigmaForStyleChange(true);
     }
 
     /**
@@ -3938,6 +5507,10 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Mic
     }
 
     private updateGroupNodeColors(): void {
+        if (this.sigmaActive) {
+            this.refreshSigmaForStyleChange();
+            return;
+        }
         const cy = this.cy;
         if (!cy) {
             return;
@@ -3995,6 +5568,7 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Mic
                 if (this.commonService.session.style.widgets['polygons-show']) this.updateNodeGrouping(true);
             }, 200);
         }
+        this.refreshSigmaForStyleChange();
     }
 
     /**
@@ -4007,6 +5581,7 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Mic
      */
     onPolygonColorChanged(e) {
         this.widgets["polygon-color"] = e;
+        if (this.refreshSigmaForStyleChange()) return;
         this.updateGroupNodeColors();
     }
 
@@ -4317,6 +5892,10 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Mic
      * @param d a node
      */
     showNodeTooltip(d, event) {
+        const tooltipElement = this.tooltipElement?.nativeElement;
+        if (!tooltipElement) {
+            return;
+        }
 
         // Only show tooltip for nodes, not parent/group nodes
         if(d.isParent) {
@@ -4359,7 +5938,7 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Mic
         }
 
         let [X, Y] = this.getRelativeMousePosition(event);
-        d3.select('#tooltip')
+        d3.select(tooltipElement)
             .html(tooltipHtml)
             .style('position', 'absolute')
             .style('left', (X+ 10) + 'px')
@@ -4373,7 +5952,83 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Mic
      * Gets data from current link needed for tooltip and displays it in the tooltip
      * @param d link
      */
+    openConnectionEvidence(link: any): void {
+        if (!link) return;
+        this.hideTooltip();
+        this.commonService.refreshConnectionEvidence();
+        this.connectionEvidenceConfig = this.connectionEvidenceService.ensureSessionConfig(this.commonService.session);
+        const canonicalLink = this.findCanonicalConnectionLink(link) || link;
+        this.selectedConnectionLink = canonicalLink;
+        this.selectedConnectionEvidence = this.connectionEvidenceService.assessLink(
+            canonicalLink,
+            this.commonService.session.data.nodes,
+            this.widgets,
+            this.connectionEvidenceConfig
+        );
+        if (this.sigmaActive && canonicalLink?.id !== undefined) {
+            this.sigmaRenderer?.setSelectedEdge(String(canonicalLink.id));
+        }
+        this.cdref.markForCheck();
+    }
+
+    closeConnectionEvidence(): void {
+        this.selectedConnectionEvidence = null;
+        this.selectedConnectionLink = null;
+        this.sigmaRenderer?.setSelectedEdge(null);
+        this.cy?.edges().unselect();
+        this.cdref.markForCheck();
+        setTimeout(() => {
+            const canvas = this.sigmaActive ? this.sigmaContainer?.nativeElement : this.cyContainer?.nativeElement;
+            canvas?.focus?.();
+        }, 0);
+    }
+
+    onEvidenceConfigurationChange(): void {
+        this.connectionEvidenceConfig = this.connectionEvidenceService.ensureSessionConfig(this.commonService.session);
+        this.commonService.refreshConnectionEvidence();
+        this.refreshSelectedConnectionEvidence();
+        if (
+            this.commonService.session.data.nodes.length > 0
+            && String(this.widgets?.['link-color-variable'] || '').startsWith('evidence_')
+        ) {
+            this._rerender(false);
+        }
+        this.cdref.markForCheck();
+    }
+
+    private refreshSelectedConnectionEvidence(): void {
+        if (!this.selectedConnectionLink) return;
+        const canonicalLink = this.findCanonicalConnectionLink(this.selectedConnectionLink) || this.selectedConnectionLink;
+        this.selectedConnectionLink = canonicalLink;
+        this.selectedConnectionEvidence = this.connectionEvidenceService.assessLink(
+            canonicalLink,
+            this.commonService.session.data.nodes,
+            this.widgets,
+            this.connectionEvidenceService.ensureSessionConfig(this.commonService.session)
+        );
+        this.cdref.markForCheck();
+    }
+
+    private findCanonicalConnectionLink(link: any): any {
+        const source = this.getLinkEndpointId(link?.source);
+        const target = this.getLinkEndpointId(link?.target);
+        const requestedId = link?.id === undefined || link?.id === null ? null : String(link.id);
+        const links = this.commonService.session.data.links || [];
+        return links.find(candidate => requestedId !== null && String(candidate?.id) === requestedId)
+            || links.find(candidate => {
+                const candidateSource = this.getLinkEndpointId(candidate?.source);
+                const candidateTarget = this.getLinkEndpointId(candidate?.target);
+                return (candidateSource === source && candidateTarget === target)
+                    || (candidateSource === target && candidateTarget === source);
+            });
+    }
+
     showLinkTooltip(d, event) {
+        const tooltipElement = this.tooltipElement?.nativeElement;
+        if (!tooltipElement) {
+            return;
+        }
+
         let v: any = this.SelectedLinkTooltipVariable;
 
         if (v == 'None') return;
@@ -4423,8 +6078,19 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Mic
             tooltipHtml = getData(d, tooltipVariables[0])
         }
 
+        const canonicalLink = this.findCanonicalConnectionLink(d) || d;
+        const evidence = this.connectionEvidenceService.assessLink(
+            canonicalLink,
+            this.commonService.session.data.nodes,
+            this.widgets,
+            this.connectionEvidenceService.ensureSessionConfig(this.commonService.session)
+        );
+        const classificationLabel = evidence.classification.charAt(0).toUpperCase() + evidence.classification.slice(1);
+        const confidenceLabel = evidence.confidence.charAt(0).toUpperCase() + evidence.confidence.slice(1);
+        tooltipHtml += `<div class="connection-evidence-tooltip-summary"><strong>${classificationLabel}</strong> · ${confidenceLabel} confidence<br><span>Click for full evidence</span></div>`;
+
         let [X, Y] = this.getRelativeMousePosition(event);
-        d3.select('#tooltip')
+        d3.select(tooltipElement)
             .html(tooltipHtml)
             .style('position', 'absolute')
             .style('left', (X + 10) + 'px')
@@ -4441,7 +6107,11 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Mic
         if (this.widgets['node-highlight']) {
             this.selectedNodeId = undefined;
         }
-        let tooltip = d3.select('#tooltip');
+        const tooltipElement = this.tooltipElement?.nativeElement;
+        if (!tooltipElement) {
+            return;
+        }
+        let tooltip = d3.select(tooltipElement);
         tooltip
             .transition().duration(100)
             .style('opacity', 0)
@@ -4464,6 +6134,10 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Mic
     async centerPolygons(e, updateLayout: boolean = true, refreshCollapse: boolean = true) {
 
         this.widgets['polygons-foci'] = e;
+        if (this.sigmaActive) {
+            this.refreshSigmaForStyleChange(updateLayout);
+            return;
+        }
         if (refreshCollapse && this.isNodeCollapseEnabled()) {
             this.refreshNodeCollapseRender();
             return;
@@ -4491,11 +6165,223 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Mic
         if (updateLayout) await this.updateLayout();
     }
 
+    private applyOrderByClusterSizeLayout(): void {
+        if (this.commonService.session.network.allPinned) return;
+        if (this.sigmaActive) {
+            void this.renderSigma().then(() => this.fit());
+            return;
+        }
+        if (!this.cy) return;
+
+        const layoutStart = this.getPerformanceNow();
+        const renderedNodes = this.cy.nodes()
+            .filter((node: any) => this.isRenderedLayoutNode(node as cytoscape.NodeSingular))
+            .toArray() as cytoscape.NodeSingular[];
+        if (!renderedNodes.length) return;
+        const links = this.getRenderedLayoutLinks();
+        const result = layoutClustersBySize(renderedNodes.map(node => {
+            const position = node.position();
+            const bounds = node.boundingBox({ includeLabels: false, includeOverlays: false });
+            return {
+                id: node.id(), ...position,
+                minX: bounds.x1, minY: bounds.y1, maxX: bounds.x2, maxY: bounds.y2,
+                count: this.getRepresentedLayoutNodeCount(node.data()),
+            };
+        }), links, this.getNodeLayoutSpacing(), this.cyContainer.nativeElement.getBoundingClientRect().width);
+        this.cy.batch(() => renderedNodes.forEach(node => node.position(result.positions.get(node.id())!)));
+        renderedNodes.forEach(node => this.nodePositions.set(node.id(), { ...node.position() }));
+        this.syncVisibleNodePositionsFromCy();
+        this.cacheCollapsedAggregatePositions();
+        this.fit();
+        this.recordClusterSizeLayout(layoutStart, renderedNodes.length, links.length, result);
+    }
+
+    private getRepresentedLayoutNodeCount(node: any): number {
+        const count = Number(node.totalCount);
+        return node.isCollapsedAggregate === true && Number.isFinite(count) && count > 0 ? count : 1;
+    }
+
+    private recordClusterSizeLayout(start: number, nodes: number, edges: number, result: ReturnType<typeof layoutClustersBySize>): void {
+        const { positions, ...details } = result;
+        this.recordTwoDRenderTiming('twoDOrderClustersBySizeLayout', start, { nodes, edges, ...details });
+    }
+
+    private layoutSigmaClusters(nodes: any[], links: any[]): void {
+        const layoutStart = this.getPerformanceNow();
+        // Sigma's graph Y axis points up. Pack in screen order, then convert back.
+        const result = layoutClustersBySize(nodes.map(node => {
+            const radius = this.getSigmaNodeRadius(node) + this.getNodeBorderWidth(node);
+            const x = Number(node.x);
+            const y = -Number(node.y);
+            return {
+                id: this.getNodeId(node), x, y,
+                minX: x - radius, minY: y - radius, maxX: x + radius, maxY: y + radius,
+                count: this.getRepresentedLayoutNodeCount(node),
+            };
+        }), links.map(link => ({
+            source: this.getLinkEndpointId(link.source), target: this.getLinkEndpointId(link.target),
+        })), this.getNodeLayoutSpacing(), this.sigmaContainer.nativeElement.getBoundingClientRect().width);
+        const positions = new Map(Array.from(result.positions, ([id, position]) => [id, { x: position.x, y: -position.y }]));
+        nodes.forEach(node => Object.assign(node, positions.get(this.getNodeId(node))));
+        this.setSigmaNodePositions(positions);
+        this.recordClusterSizeLayout(layoutStart, nodes.length, links.length, result);
+    }
+
+    private setSigmaNodePositions(positions: Map<string, { x: number; y: number }>): void {
+        positions.forEach((position, id) => this.nodePositions.set(id, { ...position }));
+        const data = this.commonService.session.data;
+        const collections = new Set([
+            data.nodes, data.nodeFilteredValues, this.commonService.session.network.nodes,
+        ]);
+        collections.forEach(nodes => (nodes || []).forEach(node => {
+            const position = positions.get(this.getNodeId(node));
+            if (position) Object.assign(node, position, { vx: 0, vy: 0 });
+        }));
+    }
+
+    private captureSigmaNodePositions(): void {
+        const positions = new Map<string, { x: number; y: number }>();
+        this.sigmaRenderer?.getGraph().forEachNode((id, attributes) => {
+            positions.set(id, { x: Number(attributes.x), y: Number(attributes.y) });
+        });
+        this.setSigmaNodePositions(positions);
+    }
+
+    private captureForceDirectedLayout(): void {
+        const cy = this.cy;
+        this.forceDirectedLayoutSnapshot.clear();
+        if (this.sigmaActive) {
+            this.sigmaRenderer?.getGraph().forEachNode((id, attributes) => {
+                this.forceDirectedLayoutSnapshot.set(id, { x: attributes.x, y: attributes.y });
+            });
+            return;
+        }
+        if (!this.isCytoscapeUsable(cy)) return;
+
+        cy.nodes()
+            .filter((node: any) => this.isRenderedLayoutNode(node as cytoscape.NodeSingular))
+            .forEach((node: any) => {
+                this.forceDirectedLayoutSnapshot.set(node.id(), { ...node.position() });
+            });
+    }
+
+    private restoreForceDirectedLayout(): boolean {
+        if (this.sigmaActive) {
+            const ids = this.sigmaRenderer?.getGraph().nodes() || [];
+            if (!ids.length || ids.some(id => !this.forceDirectedLayoutSnapshot.has(id))) {
+                this.forceDirectedLayoutSnapshot.clear();
+                return false;
+            }
+            this.setSigmaNodePositions(this.forceDirectedLayoutSnapshot);
+            this.forceDirectedLayoutSnapshot.clear();
+            return true;
+        }
+        const cy = this.cy;
+        if (!this.isCytoscapeUsable(cy) || this.forceDirectedLayoutSnapshot.size === 0) {
+            return false;
+        }
+
+        const renderedNodes = cy.nodes()
+            .filter((node: any) => this.isRenderedLayoutNode(node as cytoscape.NodeSingular))
+            .toArray() as cytoscape.NodeSingular[];
+        if (
+            renderedNodes.length === 0
+            || renderedNodes.some(node => !this.forceDirectedLayoutSnapshot.has(node.id()))
+        ) {
+            this.forceDirectedLayoutSnapshot.clear();
+            return false;
+        }
+
+        cy.batch(() => {
+            renderedNodes.forEach(node => {
+                const position = this.forceDirectedLayoutSnapshot.get(node.id());
+                if (position) node.position(position);
+            });
+        });
+        renderedNodes.forEach(node => this.nodePositions.set(node.id(), { ...node.position() }));
+        this.syncVisibleNodePositionsFromCy();
+        this.cacheCollapsedAggregatePositions();
+        this.forceDirectedLayoutSnapshot.clear();
+        this.fit();
+        return true;
+    }
+
+    async onNetworkLayoutChange(layout: TwoDNetworkLayout): Promise<void> {
+        this.ensureNetworkLayoutWidgetDefault();
+        const previousLayout = this.getNetworkLayout();
+        const selectedLayout: TwoDNetworkLayout = layout === 'order-by-size'
+            ? 'order-by-size'
+            : 'force-directed';
+
+        if (previousLayout === 'force-directed' && selectedLayout === 'order-by-size') {
+            this.captureForceDirectedLayout();
+        }
+
+        this.widgets['network-layout'] = selectedLayout;
+        this.SelectedNetworkLayoutVariable = selectedLayout;
+
+        if ((this.cy || this.sigmaActive) && !this.commonService.session.network.allPinned) {
+            if (
+                previousLayout === 'order-by-size'
+                && selectedLayout === 'force-directed'
+                && this.restoreForceDirectedLayout()
+            ) {
+                if (this.sigmaActive) {
+                    await this.renderSigma();
+                    this.fit();
+                }
+                return;
+            }
+            if (this.sigmaActive && selectedLayout === 'order-by-size') {
+                await this.renderSigma();
+                this.fit();
+            } else {
+                await this.updateLayout();
+            }
+        }
+    }
+
     pinNodes() {
         this.commonService.session.network.allPinned = !this.commonService.session.network.allPinned;
+        if (this.sigmaActive) {
+            this.sigmaRenderer?.setNodeDraggingEnabled(!this.commonService.session.network.allPinned);
+        }
     }
 
     async updateLayout(): Promise<void> {
+        if (this.commonService.session.network.allPinned) return;
+
+        if (this.sigmaActive) {
+            const fitGeneration = ++this.sigmaViewFitGeneration;
+            this.sigmaViewFitting = true;
+            this.cancelRendererViewStatePersistence();
+            this.cdref.markForCheck();
+            this.captureSigmaNodePositions();
+            this.sigmaLayoutRequested = true;
+            this.sigmaLayoutGroupByNodeId.clear();
+            try {
+                await this.renderSigma(false);
+                // Recalculation changes the graph bounds, so wait for the fitted
+                // camera to finish before treating the renderer as ready or saved.
+                const renderer = this.sigmaRenderer;
+                await renderer?.fit();
+                if (!this.isDestroyed && renderer === this.sigmaRenderer
+                    && fitGeneration === this.sigmaViewFitGeneration) {
+                    this.persistRendererViewState();
+                }
+            } finally {
+                if (fitGeneration === this.sigmaViewFitGeneration) {
+                    this.sigmaViewFitting = false;
+                    this.cdref.markForCheck();
+                }
+            }
+            return;
+        }
+        if (this.getNetworkLayout() === 'order-by-size') {
+            await this._partialUpdate();
+            return;
+        }
+
         if (this.commonService.session.style.widgets['polygons-show'] == false || this.commonService.session.style.widgets['polygons-foci'] == 'None') {
             await this._partialUpdate();
         } else if (this.getRenderedLayoutLinks().length === 0) {
@@ -4503,6 +6389,33 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Mic
         } else {
             await this.gatherGroups();
         }
+    }
+
+    private async settleMergedComponentsAfterThresholdIncrease(
+        timelineTick: boolean,
+        hadCytoscapeAtStart: boolean
+    ): Promise<void> {
+        if (!this.pendingThresholdIncreaseRelayout) return;
+
+        // Consume the request only after the networkUpdated$ render has applied
+        // the new link visibility and component membership.
+        this.pendingThresholdIncreaseRelayout = false;
+
+        if (
+            !hadCytoscapeAtStart
+            || timelineTick
+            || this.isTimelineFilteringActive()
+            || this.commonService.session.network.allPinned
+            || !this.isCytoscapeUsable(this.cy)
+        ) {
+            return;
+        }
+
+        // A threshold increase can join components that were laid out far apart.
+        // Repeat the same settle used by the Recalculate Layout button now that
+        // the merged graph is complete. Threshold decreases intentionally keep
+        // the normal single update because split components already look correct.
+        await this.updateLayout();
     }
 
     /**
@@ -4891,6 +6804,7 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Mic
      */
     onPolygonLabelSizeChange(e) {
         this.widgets['polygons-label-size'] = parseFloat(e);
+        if (this.refreshSigmaForStyleChange()) return;
         this.applyPolygonLabelStyle();
     }
 
@@ -4902,6 +6816,7 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Mic
         else if (e == 'middle') e = 'Middle'
         else if (e == 'bottom') e = 'Bottom'
         this.widgets['polygon-label-orientation'] = e;
+        if (this.refreshSigmaForStyleChange()) return;
         this.applyPolygonLabelStyle();
     }
 
@@ -4917,6 +6832,7 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Mic
         }
         this.SelectedPolygonLabelShowVariable = this.widgets['polygons-label-show'] ? 'Show' : 'Hide';
 
+        if (this.refreshSigmaForStyleChange()) return;
         this.applyPolygonLabelStyle();
         
     }
@@ -4945,13 +6861,7 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Mic
     onNodeLabelVaribleChange(e) {
 
         this.widgets['node-label-variable'] = e;
-        if (e == 'None') {
-            $('.node-label-row').slideUp();
-        } else {
-            $('.node-label-row').css('display', 'flex');
-        }
-
-        this.updateNodeLabels();
+        if (!this.refreshSigmaForStyleChange()) this.updateNodeLabels();
         
     }
 
@@ -5010,7 +6920,7 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Mic
                 return [this.commonService.temp.style.polygonColorMap(node.label), this.commonService.temp.style.polygonAlphaMap(node.label)];
             }
         }
-      
+
         const nodeStyle = this.commonService.getNodeFillStyle(node);
         return [nodeStyle.color, nodeStyle.alpha];
       }
@@ -5043,7 +6953,7 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Mic
         let finalColor;
         let alphaValue;
         const linkColorValue = (() => {
-            const value = link[variable];
+            const value = this.commonService.getLinkColorValue(link, variable);
             if (String(variable).toLowerCase() === 'origin' && Array.isArray(value)) {
                 return value.length > 1 ? 'Duo-Link' : this.commonService.normalizeStyleCategoryValue(value[0]);
             }
@@ -5058,8 +6968,10 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Mic
         alphaValue = this.commonService.temp.style.linkAlphaMap(linkColorValue)
         //}
 
-        if (this.overideTransparency) {
-            alphaValue = this.widgets['link-opacity'];
+        if (this.overideTransparency || this.widgets['link-opacity-override-enabled'] === true) {
+            // Keep the established Cytoscape contract: despite the historical
+            // "Transparency" label, this slider value is the rendered alpha.
+            alphaValue = Number(this.widgets['link-opacity']);
         }
 
         return {
@@ -5099,7 +7011,7 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Mic
 
         // If no label variable then should be none
         if (node?.isCollapsedAggregate) {
-            return (this.widgets['node-label-variable'] == 'None') ? '' : (node.label || `${node.totalCount || 0} nodes`);
+            return '';
         }
         return (this.widgets['node-label-variable'] == 'None') ? '' : (String(node[this.widgets['node-label-variable']]) || '');
 
@@ -5107,30 +7019,19 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Mic
 
     private formatLinkDistanceForDisplay(value: any, decimalLength?: number): string {
         const numericValue = Number(value);
-
         if (!Number.isFinite(numericValue)) {
             return `${value ?? ''}`;
         }
 
-        if (String(this.widgets['default-distance-metric'] || '').toLowerCase() === 'snps') {
-            return `${Math.round(numericValue)}`;
-        }
-
-        const usePercentageDisplay =
-            String(this.widgets['default-distance-metric'] || '').toLowerCase() === 'tn93'
-            && String(this.widgets['tn93-distance-display-format'] || 'decimal').toLowerCase() === 'percentage';
-
-        const displayedValue = usePercentageDisplay ? numericValue * 100 : numericValue;
-
         if (decimalLength === undefined || decimalLength === null || Number.isNaN(Number(decimalLength))) {
-            const formattedValue = displayedValue.toFixed(3).replace(/\.?0+$/, '');
-            return usePercentageDisplay ? `${formattedValue}%` : formattedValue;
+            return this.commonService.formatDisplayedDistanceValue(numericValue, 'distance');
         }
 
         const decimals = Math.max(0, Math.floor(Number(decimalLength)));
-        const formattedValue = displayedValue.toFixed(decimals);
-
-        return usePercentageDisplay ? `${formattedValue}%` : formattedValue;
+        return this.commonService.formatDisplayedDistanceValue(numericValue, 'distance', {
+            decimals,
+            trimTrailingZeros: false
+        });
     }
 
     private formatNodeCollapseDistanceForDisplay(value: any, metric: string): string {
@@ -5174,26 +7075,17 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Mic
             if (this.debugMode) {
                 console.log('cluster link: ', link);
             }
-            const labelValue = link[labelVariable];
-            // check if link has a distance origin and if the distance origin is included in the link.origin array, if not then the label should be 0
-            if (link.distanceOrigin && !link.origin.includes(link.distanceOrigin)) {
+            if (!hasVisibleNetworkLinkDistance(link)) {
                 return { text: '' };
-            } else if (!link.hasDistance) {
-                return { text: '' }
             }
-
-            if (typeof labelValue === 'number' || !isNaN(parseFloat(labelValue))) {
-                if (String(this.widgets['default-distance-metric'] || '').toLowerCase() === 'snps') {
-                    return { text: this.formatLinkDistanceForDisplay(labelValue) };
-                } else {
-                    return (labelValue != 0)
-                        ? { text: this.formatLinkDistanceForDisplay(labelValue, this.widgets['link-label-decimal-length']) }
-                        : { text: '' };
-                }
-            } else {
-
-                return { text: labelValue };
+            const value = link.distance;
+            if (typeof value !== 'number' && Number.isNaN(parseFloat(value))) {
+                return { text: String(value ?? '') };
             }
+            if (String(this.widgets['default-distance-metric'] || '').toLowerCase() === 'snps') {
+                return { text: this.formatLinkDistanceForDisplay(value) };
+            }
+            return { text: Number(value) === 0 ? '' : this.formatLinkDistanceForDisplay(value, this.widgets['link-label-decimal-length']) };
 
         }
     }
@@ -5215,6 +7107,7 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Mic
      */
     setNodeLabelSize(size) {
         this.widgets['node-label-size'] = parseFloat(size);
+        if (this.refreshSigmaForStyleChange()) return;
         this.updateNodeLabelSizes(); // Update label sizes without rerendering the entire network
         // document.documentElement.style.setProperty('--vis-graph-node-label-font-size', `${this.SelectedNodeLabelSizeVariable}pt`);
     }
@@ -5231,6 +7124,7 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Mic
      */
     setLinkLabelSize(size) {
         this.widgets['link-label-size'] = parseFloat(size);
+        if (this.refreshSigmaForStyleChange()) return;
         this.updateLinkLabelSizes(); // Update label sizes without rerendering the entire network
         // document.documentElement.style.setProperty('--vis-graph-node-label-font-size', `${this.SelectedNodeLabelSizeVariable}pt`);
     }
@@ -5242,6 +7136,7 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Mic
      */
     onNodeLabelOrientationChange(e) {
         this.widgets['node-label-orientation'] = e;
+        if (this.refreshSigmaForStyleChange()) return;
         if (this.cy) {
             type TextAlignment = 'left' | 'center' | 'right';
             type VerticalAlignment = 'top' | 'bottom' | 'center';
@@ -5317,7 +7212,7 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Mic
             $('#node-radius-row').slideUp();
         }
 
-        this.updateNodeSizes();
+        if (!this.refreshSigmaForStyleChange()) this.updateNodeSizes();
         
 
     }
@@ -5332,7 +7227,7 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Mic
     public onNodeRadiusMaxChange(e) {
         //this.widgets['node-radius-max'] = e;
         this.updateMinMaxNode();
-        this.updateNodeSizes();
+        if (!this.refreshSigmaForStyleChange()) this.updateNodeSizes();
         
     }
 
@@ -5342,7 +7237,7 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Mic
     public onNodeRadiusMinChange(e) {
         //this.widgets['node-radius-min'] = e;
         this.updateMinMaxNode();
-        this.updateNodeSizes();
+        if (!this.refreshSigmaForStyleChange()) this.updateNodeSizes();
         
     }
 
@@ -5352,6 +7247,7 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Mic
     public onNodeBorderWidthChange(e) {
         this.widgets['node-border-width'] = e;
         this.updateMinMaxNode()
+        if (this.refreshSigmaForStyleChange()) return;
         if (this.isNodeCollapseEnabled() && this.cy) {
             this.refreshNodeCollapseRender();
             return;
@@ -5365,6 +7261,7 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Mic
     public onNodeRadiusChange(e) {
 
         this.widgets['node-radius'] = this.SelectedNodeRadiusSizeVariable;
+        if (this.refreshSigmaForStyleChange()) return;
         if (this.isNodeCollapseEnabled() && this.cy) {
             this.refreshNodeCollapseRender();
             return;
@@ -5379,6 +7276,13 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Mic
     private async _rerender(timelineTick=false) {
 
         if (this.isDestroyed) return;
+
+        this.ensureNetworkLayoutWidgetDefault();
+
+        if (this.sigmaActive) {
+            await this.renderSigma(timelineTick);
+            return;
+        }
 
         console.log('--- TwoD DATA network rerender');
         const rerenderStart = this.getPerformanceNow();
@@ -5436,8 +7340,10 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Mic
         let networkData = this.getVisibleNetworkDataForRender(timelineTick || this.isTimelineFilteringActive());
         this.updateMinMaxNode(networkData.nodes);
         this.normalizeNetworkDataForCytoscape(networkData, false);
+        this.applyTemporalComparisonStatus(networkData);
         networkData = this.applyNodeCollapseToNetworkData(networkData);
         this.normalizeNetworkDataForCytoscape(networkData, false);
+        this.applyTemporalComparisonStatus(networkData);
         this.recordTwoDRenderTiming('twoDCollectVisibleGraphData', collectDataStart, {
             timelineTick,
             nodes: networkData.nodes.length,
@@ -5468,7 +7374,7 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Mic
         if (this.debugMode) {
             console.log('--- TwoD networkData after precompute0: ', _.cloneDeep(networkData.links));
         }
-        
+
         // Update networkData with the precomputed positions
         networkData.nodes = laidOutNodes;
         networkData.links = laidOutLinks;
@@ -5593,7 +7499,9 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Mic
             if (this.debugMode) {
                 console.log(this.cyContainer);
             }
-            this.cy = cytoscape({
+            const cytoscapeFactory = await this.loadCytoscapeRenderer();
+            if (this.isDestroyed || this.sigmaActive) return;
+            this.cy = cytoscapeFactory({
               container: this.cyContainer.nativeElement,
               elements: el,
               style: this.getCytoscapeStyles(),
@@ -5717,6 +7625,17 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Mic
                         }
                     });
                 },
+                connectionEvidence: (action: 'show' | 'hide', linkId: string) => {
+                    this.zone.run(() => {
+                        if (action === 'hide') {
+                            this.closeConnectionEvidence();
+                            return;
+                        }
+                        const link = (this.commonService.session.data.links || [])
+                            .find(candidate => String(candidate?.id) === String(linkId));
+                        if (link) this.openConnectionEvidence(link);
+                    });
+                },
     
                 // New settings helpers
                 setNodeSize: (size: number) => {
@@ -5822,6 +7741,7 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Mic
             }
             // Attach events
             this.attachCytoscapeEvents();
+            this.cy.on('pan zoom', () => this.scheduleRendererViewStatePersistence());
             
             const initialReadyStart = this.getPerformanceNow();
             let initialRenderFinished = false;
@@ -5882,6 +7802,8 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Mic
                 });
                }
 
+              this.restoreRendererViewState();
+
               // Mark as rendered
               this.store.setNetworkRendered(true);
               this.store.setNetworkUpdated(false);
@@ -5912,6 +7834,15 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Mic
             
 
          }
+            await this.settleMergedComponentsAfterThresholdIncrease(timelineTick, hadCytoscapeAtStart);
+            if (
+                this.cy
+                && this.getNetworkLayout() === 'order-by-size'
+                && !this.isTimelineFilteringActive()
+                && (!hadCytoscapeAtStart || timelineTick)
+            ) {
+                this.applyOrderByClusterSizeLayout();
+            }
             console.log('--- TwoD DATA network rerender complete');
     }
 
@@ -6024,6 +7955,7 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Mic
     onLinkLabelVariableChange(e) {
         let label: any = e;
         this.widgets['link-label-variable'] = label;
+        if (this.refreshSigmaForStyleChange()) return;
         this.updateLinkLabels();
     }
 
@@ -6057,6 +7989,7 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Mic
      */
     onLinkDecimalVariableChange(e) {
         this.widgets['link-label-decimal-length'] = e;
+        if (this.refreshSigmaForStyleChange()) return;
         this.updateLinkLabels();
         
     }
@@ -6064,9 +7997,16 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Mic
     /**
      * Updates link-opacity widget and the opacity for all links
      */
-    onLinkOpacityChange(e) {
+    onLinkOpacityChange(e, enableOverride: boolean = true) {
         this.widgets['link-opacity'] = e;
-        this.overideTransparency = true;
+        if (enableOverride) {
+            this.widgets['link-opacity-override-enabled'] = true;
+        }
+        this.overideTransparency = enableOverride;
+        if (this.refreshSigmaForStyleChange()) {
+            this.overideTransparency = false;
+            return;
+        }
         this.updateLinkColor();
         this.overideTransparency = false;
         
@@ -6097,6 +8037,8 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Mic
         this.updateLinkWidthRows(e);
         this.widgets['link-width-variable'] = e;
         this.updateMinMaxLink();
+
+        if (this.refreshSigmaForStyleChange()) return;
 
         if (e === 'None') {
             this.scaleLinkWidth();
@@ -6194,25 +8136,26 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Mic
         let variable = this.widgets['link-width-variable'];
 
         this.visLinks = this.getVLinks();
-        let n = this.visLinks.length;
         this.linkMax = -Infinity;
         this.linkMin = Infinity;
-        for (let i = 0; i < n; i++) {
-            const link = this.visLinks[i];
-          
-            // Check if the link has a distanceOrigin and if it's not included in origin array
-            let value = 0;
-            if (link.distanceOrigin && link.origin.includes(link.distanceOrigin)) {
-              value = link[variable];
+        for (const link of this.visLinks) {
+            if (
+                variable === 'distance' &&
+                link.distanceOrigin &&
+                Array.isArray(link.origin) &&
+                !link.origin.includes(link.distanceOrigin)
+            ) {
+                continue;
             }
-          
-            // Skip if value is not a number
-            if (!this.isNumber(value)) continue;
-          
-            // Update min and max
+            const value = Number(link[variable]);
+            if (!Number.isFinite(value)) continue;
             if (value > this.linkMax) this.linkMax = value;
             if (value < this.linkMin) this.linkMin = value;
-          }
+        }
+        if (!Number.isFinite(this.linkMin) || !Number.isFinite(this.linkMax)) {
+            this.linkMin = 0;
+            this.linkMax = 1;
+        }
         this.linkScale = d3.scaleLinear()
             .domain([this.linkMin, this.linkMax])
             .range([minWidth, maxWidth]);
@@ -6227,10 +8170,12 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Mic
         this.SelectedLinkReciprocalTypeVariable = e;
         if (e == "Reciprocal") {
             this.widgets['link-width-reciprocal'] = true;
+            if (this.refreshSigmaForStyleChange()) return;
             this.scaleLinkWidth();
         }
         else {
             this.widgets['link-width-reciprocal'] = false;
+            if (this.refreshSigmaForStyleChange()) return;
             this.scaleLinkWidth();
         }
     }
@@ -6240,6 +8185,7 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Mic
      */
     onLinkWidthChange(e) {
         this.widgets['link-width'] = e;
+        if (this.refreshSigmaForStyleChange()) return;
         this.scaleLinkWidth();        
     }
 
@@ -6249,6 +8195,7 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Mic
     onLinkWidthMaxChange(e) {
         this.widgets['link-width-max'] = e;
         this.updateMinMaxLink();
+        if (this.refreshSigmaForStyleChange()) return;
         this.scaleLinkWidth();
     }
 
@@ -6258,6 +8205,7 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Mic
     onLinkWidthMinChange(e) {
         this.widgets['link-width-min'] = e;
         this.updateMinMaxLink();
+        if (this.refreshSigmaForStyleChange()) return;
         this.scaleLinkWidth();
         
     }
@@ -6265,14 +8213,14 @@ export class TwoDComponent extends BaseComponentDirective implements OnInit, Mic
     /**
      * Updates link-length widget and link force distance
      */
-    onLinkLengthChange(e) {
+    async onLinkLengthChange(e): Promise<void> {
         if (this.commonService.session.network.allPinned) {
             // updating link length results in recaculcating node positions, if nodes are pinned prevent this
             this.SelectedLinkLengthVariable = this.widgets['link-length'];
             return;
         }
         this.widgets['link-length'] = this.SelectedLinkLengthVariable;
-        this.updateLayout();
+        await this.updateLayout();
     }
 
    /**
@@ -6336,7 +8284,7 @@ private updateArrowStyles(): void {
           this.widgets['link-directed'] = false;
           $("#link-bidirectional-row").slideUp();
         }
-      
+        if (this.refreshSigmaForStyleChange()) return;
         this.updateArrowStyles();
       }
 
@@ -6344,6 +8292,7 @@ private updateArrowStyles(): void {
 
       onLinkBidirectionalChange(e: string) {
         this.widgets['link-bidirectional'] = (e === "Show");
+        if (this.refreshSigmaForStyleChange()) return;
         this.updateArrowStyles();
       }
 
@@ -6356,6 +8305,11 @@ private updateArrowStyles(): void {
         }
         else {
             this.widgets['node-highlight'] = true;
+        }
+        if (this.sigmaActive) {
+            this.sigmaRenderer?.setNeighborHighlighting(Boolean(this.widgets['node-highlight']));
+        } else if (!this.widgets['node-highlight']) {
+            setNetworkNeighborHover(this.cy, null, false, false);
         }
     }
 
@@ -6378,8 +8332,8 @@ private updateArrowStyles(): void {
                 return false;
             }
             return this.isNumber(value) || (!this.isNumber(value) && !isNaN(Number(value)));
-        });        
-        
+        });
+
         if (vlinks.length === 0) {
             console.warn('No valid link-width data available for scaling.');
             return null;
@@ -6403,15 +8357,7 @@ private updateArrowStyles(): void {
      * @returns The scaled width.
      */
     linearScale(value: number, dataMin: number, dataMax: number, minWidth: number, maxWidth: number, reciprocal: boolean): number {
-        if (dataMax === dataMin) {
-            // Avoid division by zero; return average width
-            return (minWidth + maxWidth) / 2;
-        }
-        let scaledValue = (value - dataMin) / (dataMax - dataMin);
-        if (reciprocal) {
-            scaledValue = 1 - scaledValue;
-        }
-        return scaledValue * (maxWidth - minWidth) + minWidth;
+        return scaleNetworkValue(value, dataMin, dataMax, minWidth, maxWidth, reciprocal);
     }
 
     /**
@@ -6477,6 +8423,10 @@ private updateArrowStyles(): void {
      */
     updateNodeColors() {
 
+        if (this.sigmaActive) {
+            this.refreshSigmaForStyleChange();
+            return;
+        }
         if(!this.cy) return;
 
         if (this.isNodeCollapseEnabled()) {
@@ -6585,7 +8535,19 @@ scaleLinkWidth() {
     /**
      * centers the view
      */
+    private resizeActiveRenderer(): void {
+        if (this.sigmaActive) {
+            this.sigmaRenderer?.resize();
+            return;
+        }
+        this.fit();
+    }
+
     fit() {
+        if (this.sigmaActive) {
+            this.sigmaRenderer?.fit();
+            return;
+        }
         if (this.cy) {
             this.cy.resize();
             if (this.isTimelineFilteringActive() && this.timelineCompleteFitBoundingBox) {
@@ -6685,6 +8647,12 @@ scaleLinkWidth() {
     }
 
     private async _partialUpdate() {
+        if (this.sigmaActive) {
+            await this.renderSigma(false);
+            return;
+        }
+
+        const updateGeneration = ++this.partialUpdateGeneration;
         const partialUpdateStart = this.getPerformanceNow();
         console.log('--- TwoD _partialUpdate called');
         const cy = this.cy;
@@ -6731,10 +8699,32 @@ scaleLinkWidth() {
     this.normalizeNetworkDataForCytoscape(networkData);
 
     const precomputeStart = this.getPerformanceNow();
-    const partialLayout = await this.precomputePositionsWithD3(networkData.nodes, networkData.links, 30, false);
+    const preserveCommittedThresholdLayout = this.preserveLayoutForNextThresholdUpdate;
+    const partialLayout = preserveCommittedThresholdLayout
+        ? {
+            nodes: networkData.nodes.map(node => {
+                const id = this.getNodeId(node);
+                const position = this.nodePositions.get(id) || this.getNodeRenderPosition(node);
+                return { ...node, x: position.x, y: position.y };
+            }),
+            links: networkData.links,
+            tickBatches: 0,
+            ticksPerYield: 0
+        }
+        : await this.precomputePositionsWithD3(networkData.nodes, networkData.links, 30, false);
     const { nodes: laidOutNodes, links: laidOutLinks } = partialLayout;
 
-    if (this.isDestroyed || this.cy !== cy || !this.isCytoscapeUsable(cy)) {
+    if (
+        this.isDestroyed
+        || this.cy !== cy
+        || !this.isCytoscapeUsable(cy)
+        || updateGeneration !== this.partialUpdateGeneration
+    ) {
+        if (updateGeneration !== this.partialUpdateGeneration) {
+            this.recordTwoDRenderTiming('twoDPartialUpdateSkipped', partialUpdateStart, {
+                reason: 'superseded'
+            });
+        }
         return;
     }
 
@@ -6857,7 +8847,17 @@ scaleLinkWidth() {
         //     }
         // });
 
-        this.fit();
+        if (preserveCommittedThresholdLayout) {
+            this.resizeActiveRenderer();
+            this.preserveLayoutForNextThresholdUpdate = false;
+        } else if (
+            this.getNetworkLayout() === 'order-by-size'
+            && !this.isTimelineFilteringActive()
+        ) {
+            this.applyOrderByClusterSizeLayout();
+        } else {
+            this.fit();
+        }
 
            // Set rendered to true now that network has rendered
            this.store.setNetworkRendered(true); 
@@ -6874,6 +8874,7 @@ scaleLinkWidth() {
     async applyStyleFileSettings(): Promise<void> {
         this.widgets = this.commonService.session.style.widgets;
         this.ensureNodeCollapseWidgetDefaults();
+        this.ensureNetworkLayoutWidgetDefault();
         this.loadSettings();
         await this._partialUpdate();
 
@@ -6904,14 +8905,35 @@ scaleLinkWidth() {
 
         console.log("calling destroy");
         this.isDestroyed = true;
+        this.container.off('resize', this.handleContainerResize);
+        this.container.off('hide', this.handleContainerHide);
+        this.container.off('show', this.handleContainerShow);
+        this.cancelRendererViewStatePersistence();
+        if (this.containerResizeTimer) clearTimeout(this.containerResizeTimer);
+        this.containerResizeTimer = null;
+        if (this.containerShowTimer) clearTimeout(this.containerShowTimer);
+        this.containerShowTimer = null;
+        if (this.rerenderTimeout) clearTimeout(this.rerenderTimeout);
+        this.rerenderTimeout = null;
+        if (this.sigmaRenderTimer !== null) clearTimeout(this.sigmaRenderTimer);
+        this.sigmaRenderTimer = null;
+        this.sigmaMemberLayouts.clear();
+        if (this.thresholdSensitivityFrame !== null) cancelAnimationFrame(this.thresholdSensitivityFrame);
+        this.thresholdSensitivityFrame = null;
         this.pendingPartialUpdate = false;
         this.destroy$.next();
         this.destroy$.complete();
         this.setNetworkRendering(false);
 
-        this.styleFileSub.unsubscribe();
+        this.styleFileSub?.unsubscribe();
 
-        this.settingsLoadedSubscription.unsubscribe();
+        this.settingsLoadedSubscription?.unsubscribe();
+
+        $(document).off('node-visibility.twoD');
+        $(document).off('node-selected.twoD');
+
+        this.sigmaRenderer?.destroy();
+        this.sigmaRenderer = null;
 
         if (this.cy){
             this.cy.removeAllListeners();
@@ -6925,7 +8947,19 @@ scaleLinkWidth() {
             (this.commonService.visuals as any).twoD = null;
         }
         $('#cy').off('contextmenu.twod');
+        this.nodePositions.clear();
+        this.sigmaManuallyPositionedNodeIds.clear();
+        this.nodeDataById.clear();
+        this.sigmaLayoutGroupByNodeId.clear();
+        this.collapsedAggregatePositionAnchors = [];
+        this.timelineFinalCollapsedAggregatePositionAnchors = [];
+        this.rendererAccessibleFeatureItems = [];
+        this.ContextSelectedNodeAttributes = [];
+        this.selectedConnectionEvidence = null;
+        this.selectedConnectionLink = null;
+        this.graphData = { nodes: [], links: [] };
         this.cyContainer = null;
+        this.sigmaContainer = null;
 
 
     }
@@ -6943,9 +8977,19 @@ scaleLinkWidth() {
         console.log('onLoadNewData');
         this.widgets = this.commonService.session.style.widgets;
         this.ensureNodeCollapseWidgetDefaults();
+        this.ensureNetworkLayoutWidgetDefault();
         this.IsDataAvailable = (this.commonService.session.data.nodes.length > 0);
 
         if (!this.IsDataAvailable) {
+            return;
+        }
+
+        if (this.sigmaActive
+            && this.sigmaViewSettingsGeneration !== this.commonService.getDataLoadGeneration()) {
+            this.loadSettings();
+        }
+
+        if (this.suppressUnsafeCanvasFallbackIfNeeded()) {
             return;
         }
 
@@ -6953,7 +8997,8 @@ scaleLinkWidth() {
             return;
         }
 
-        if (!this.cyContainer?.nativeElement) {
+        const activeContainer = this.sigmaActive ? this.sigmaContainer : this.cyContainer;
+        if (!activeContainer?.nativeElement) {
             setTimeout(() => this.onLoadNewData(), 0);
             return;
         }
@@ -6967,7 +9012,7 @@ scaleLinkWidth() {
             return;
         }
 
-        if (this.cy) {
+        if (this.sigmaActive ? this.sigmaRenderer : this.cy) {
             this.debouncedRerender();
             return;
         }
@@ -6995,7 +9040,18 @@ scaleLinkWidth() {
      * (ie. onPolygonLabelVariableChange, onPolygonLabelVariableChange, onPolygonLabelOrientationChange all call redrawPolygonLabels) XXXXX
      */
     loadSettings() {
+        this.sigmaSettingsReady = false;
+        try {
+            this.applyViewSettings();
+            this.sigmaViewSettingsGeneration = this.commonService.getDataLoadGeneration();
+        } finally {
+            this.scheduleSigmaRenderAfterSettings();
+        }
+    }
+
+    private applyViewSettings(): void {
         this.ensureNodeCollapseWidgetDefaults();
+        this.ensureNetworkLayoutWidgetDefault();
 
         //Polygons|Label Size
         this.SelectedPolygonLabelSizeVariable = this.widgets['polygons-label-size'];
@@ -7065,7 +9121,10 @@ scaleLinkWidth() {
 
         //Links|Transparency
         this.SelectedLinkTransparencyVariable = this.widgets['link-opacity'];
-        this.onLinkOpacityChange(this.SelectedLinkTransparencyVariable);
+        // Restoring settings must not turn the global transparency slider into
+        // an override unless that override was actually persisted. Otherwise
+        // category-specific link alpha values are lost on every view load.
+        this.onLinkOpacityChange(this.SelectedLinkTransparencyVariable, false);
 
         //Links|Width By
         this.SelectedLinkWidthByVariable = this.widgets['link-width-variable'];
@@ -7111,6 +9170,9 @@ scaleLinkWidth() {
         this.SelectedNetworkGridLineTypeVariable = this.widgets['network-gridlines-show'] ? "Show" : "Hide";
         this.onNetworkGridlinesShowHideChange(this.SelectedNetworkGridLineTypeVariable);
 
+        // Network|Layout
+        this.SelectedNetworkLayoutVariable = this.getNetworkLayout();
+
         //Network|Link Strength
         this.SelecetedNetworkLinkStrengthVariable = this.widgets['network-link-strength'];
         this.onNetworkFrictionChange(this.SelecetedNetworkLinkStrengthVariable);
@@ -7143,6 +9205,10 @@ scaleLinkWidth() {
      */
     updateLinkColor() {
         console.log('----TWOD updateLinkColor called');
+        if (this.sigmaActive) {
+            this.refreshSigmaForStyleChange();
+            return;
+        }
         if (!this.cy) return;
         this.widgets = this.commonService.session.style.widgets;
 
@@ -7195,6 +9261,8 @@ scaleLinkWidth() {
 	            const fullNode = this.getFullNodeDataForCyNode(node);
 	            const newBorderWidth = this.getNodeBorderWidth(fullNode);
 	            node.data('borderWidth', newBorderWidth);
+            const shapeKey = node.data('shapeKey') || this.getNodeShape(fullNode);
+            this.setMixedColorNodeImageData(node, fullNode, shapeKey, node.data('nodeColor'), Number(node.data('bgOpacity')), this.mapNodeSize(Number(node.data('nodeSize'))));
 	        });
         this.cy.style().update(); // Refresh Cytoscape styles to apply changes
     }
@@ -7255,6 +9323,10 @@ scaleLinkWidth() {
     }
 
 	    updateNodeShapes() {
+	        if (this.sigmaActive) {
+	            this.refreshSigmaForStyleChange();
+	            return;
+	        }
 	        if (!this.cy) return;
 	        this.cy.nodes().forEach(node => {
             if (this.isGroupNode(node)) {
@@ -7341,6 +9413,7 @@ scaleLinkWidth() {
     }
 
 
+@ViewChild('tooltipElement', { static: false }) tooltipElement: ElementRef<HTMLElement>;
 }
 
 export namespace TwoDComponent {

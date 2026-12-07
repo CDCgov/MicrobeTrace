@@ -37,6 +37,7 @@ const profile = getProfile('nn-angulartesting-tn93-edgelist');
 
 const setDisplayedThreshold = (displayedThreshold: number, expectedRawThreshold: number): void => {
   cy.get('#link-threshold')
+    .scrollIntoView()
     .should('be.visible')
     .then(($input) => {
       const input = $input.get(0) as HTMLInputElement;
@@ -192,9 +193,26 @@ describe('Journey Flow - TN93 distance display format', () => {
     cy.get('#tn93-distance-display-format')
       .scrollIntoView()
       .should('be.visible');
+    cy.get('#link-threshold')
+      .should('have.attr', 'step', 'any')
+      .and(($input) => {
+        expect(($input.get(0) as HTMLInputElement).validity.valid, 'initial TN93 threshold validity').to.equal(true);
+      });
     assertThresholdInputValue(0.015);
 
+    setDisplayedThreshold(0.000711, 0.000711);
+    cy.get('#link-threshold')
+      .should('have.value', '0.000711')
+      .and(($input) => {
+        expect(($input.get(0) as HTMLInputElement).validity.valid, 'high-precision TN93 threshold validity').to.equal(true);
+      });
+    cy.window()
+      .its('commonService.session.style.widgets.link-threshold')
+      .should('equal', 0.000711);
+    setDisplayedThreshold(0.015, 0.015);
+
     setTN93DistanceDisplayFormat('percentage');
+    cy.get('#link-threshold').should('have.attr', 'step', 'any');
     assertThresholdInputValue(1.5);
     cy.get('#filtering-threshold')
       .scrollIntoView()

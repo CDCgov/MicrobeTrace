@@ -1,38 +1,223 @@
 
 
-<span id="tooltip" style="background-color: white;"></span>
+<span #tooltipElement id="tooltip" style="background-color: white;"></span>
 
 <div id="tool-btn-container" class="m-portlet">
   <span style="overflow: visible; position: relative; width: 110px;">
     <a title="Settings" data-testid="twod-settings-button" class="btn btn-sm btn-clean btn-icon btn-icon-md" style="float:left" (click)="openSettings()"><i class="flaticon-settings primary"></i></a>
   </span>
-  <span style="overflow: visible; position: relative; width: 110px;">
-    <a title="Export Screen" class="btn btn-sm btn-clean btn-icon btn-icon-md" style="float:left" (click)="openExport()"><i class="flaticon-download primary"></i></a>
-  </span>
-  <span style="overflow: visible; position: relative; width: 110px;">
-    <a title="Center Screen" class="btn btn-sm btn-clean btn-icon btn-icon-md" style="float:left" (click)="openCenter()"><i class="flaticon-eye primary"></i></a>
-  </span>
-  <span style="overflow: visible; position: relative; width: 110px;">
-    <a title="Pin All Nodes" data-testid="twod-pin-all-button" class="btn btn-sm btn-clean btn-icon btn-icon-md" style="float:left" (click)="pinNodes()"
-      [style.background]="commonService.session.network.allPinned ? 'lightblue': null"
-      ><i class="flaticon-pin primary"></i></a>
+  @if (!canvasFallbackSuppressed) {
+    <span style="overflow: visible; position: relative; width: 110px;">
+      <a title="Export Screen" data-testid="twod-export-button" class="btn btn-sm btn-clean btn-icon btn-icon-md" style="float:left" (click)="openExport()"><i class="flaticon-download primary"></i></a>
     </span>
     <span style="overflow: visible; position: relative; width: 110px;">
-      <a  title="Recalculate Layout. Disabled when nodes are pinned." data-testid="twod-recalculate-layout-button" class="btn btn-sm btn-clean btn-icon btn-icon-md" style="float:left" (click)="updateLayout()"
+      <a title="Center Screen" class="btn btn-sm btn-clean btn-icon btn-icon-md" style="float:left" (click)="openCenter()"><i class="flaticon-eye primary"></i></a>
+    </span>
+    <span style="overflow: visible; position: relative; width: 110px;">
+      <a title="Pin All Nodes" data-testid="twod-pin-all-button" class="btn btn-sm btn-clean btn-icon btn-icon-md" style="float:left" (click)="pinNodes()"
+        [style.background]="commonService.session.network.allPinned ? 'lightblue': null"
+        ><i class="flaticon-pin primary"></i></a>
+    </span>
+    <span style="overflow: visible; position: relative; width: 110px;">
+      <a title="Recalculate Layout. Disabled when nodes are pinned." data-testid="twod-recalculate-layout-button" class="btn btn-sm btn-clean btn-icon btn-icon-md" style="float:left" (click)="updateLayout()"
         [ngClass]="commonService.session.network.allPinned ? 'disabled' : ''">
         <i class="flaticon-refresh primary"></i></a>
-      </span>
+    </span>
+    <span style="overflow: visible; position: relative; width: 110px;">
+      <button type="button" title="Explore threshold sensitivity" data-testid="threshold-sensitivity-open"
+        class="btn btn-sm btn-clean btn-icon btn-icon-md" style="float:left"
+        [attr.aria-pressed]="thresholdSensitivityActive"
+        [class.threshold-sensitivity-toolbar-active]="thresholdSensitivityActive"
+        (click)="openThresholdSensitivity()">
+        <i class="pi pi-sliders-h primary" aria-hidden="true"></i>
+      </button>
+    </span>
+  }
+</div>
+
+@if (sigmaRequested && sigmaActive && !thresholdSensitivityActive) {
+  <div class="network-detail-control" data-testid="network-detail-control">
+    <div class="network-detail-control__header">
+      <div class="network-detail-control__title">
+        <span class="network-detail-control__label">Link detail</span>
+        <button type="button" class="network-detail-control__info"
+          data-testid="network-detail-info"
+          aria-label="About link detail options"
+          aria-describedby="network-detail-tooltip">
+          <i class="pi pi-info-circle" aria-hidden="true"></i>
+        </button>
+        <div id="network-detail-tooltip" class="network-detail-control__tooltip" role="tooltip"
+          data-testid="network-detail-tooltip">
+          <p class="network-detail-control__tooltip-intro">
+            These options change what is drawn, not your data, filters, or link totals.
+          </p>
+          <p><strong>Overview</strong> uses a link allowance based on network size and zoom. When links need to be reduced, it keeps a stable shortest-link backbone, then favors short links that connect nodes and groups in the current view, nearby links per node, and links just outside the view. Zoom in to reveal more; zoom out to show fewer.</p>
+          <p><strong>Detailed</strong> uses the same selection rules with a higher link allowance and more nearby connections per node. Zoom still adjusts what is shown.</p>
+          <p><strong>All links</strong> draws every link remaining after your filters and Link Threshold. Zoom and camera position do not hide links. Above the recommended 100,000-link display limit, MicrobeTrace shows the expected link count and asks before drawing the complete network.</p>
+          <p class="network-detail-control__tooltip-note">
+            In Overview or Detailed, selecting nodes shows all links connected to any selected node. Hovering also shows that node's links when <strong>Highlight neighbors</strong> is enabled.
+          </p>
+        </div>
+      </div>
+      @if (sigmaLoading) {
+        <span class="network-detail-control__status" data-testid="network-display-status" role="status">
+          <span class="network-detail-control__spinner" aria-hidden="true"></span>
+          {{ sigmaLoadingMessage }}
+        </span>
+      } @else if (sigmaRecoveryMessage) {
+        <span class="network-detail-control__status" data-testid="network-display-status" role="status">
+          {{ sigmaRecoveryMessage }}
+        </span>
+      }
     </div>
+    <div class="network-detail-control__segments" role="group" aria-label="Link detail level">
+      <button type="button" data-testid="network-detail-overview"
+        [class.active]="sigmaSummary.edgeDetailMode === 'overview'"
+        [attr.aria-pressed]="sigmaSummary.edgeDetailMode === 'overview'"
+        title="Use a zoom-aware selection of the most useful links."
+        (click)="setSigmaEdgeDetailMode('overview')">Overview</button>
+      <button type="button" data-testid="network-detail-detailed"
+        [class.active]="sigmaSummary.edgeDetailMode === 'detail'"
+        [attr.aria-pressed]="sigmaSummary.edgeDetailMode === 'detail'"
+        title="Use the same selection rules with a higher link allowance."
+        (click)="setSigmaEdgeDetailMode('detail')">Detailed</button>
+      <button type="button" data-testid="network-detail-all"
+        [class.active]="sigmaSummary.edgeDetailMode === 'all'"
+        [class.network-detail-control__segment--warning]="sigmaAllLinksExceedsRecommendedLimit && sigmaSummary.edgeDetailMode !== 'all'"
+        [attr.aria-pressed]="sigmaSummary.edgeDetailMode === 'all'"
+        [attr.aria-label]="sigmaAllLinksExceedsRecommendedLimit ? sigmaAllLinksLabel + ', large network warning' : sigmaAllLinksLabel"
+        title="Draw every link remaining after filters and Link Threshold."
+        (click)="setSigmaEdgeDetailMode('all')">
+        {{ sigmaAllLinksLabel }}
+        @if (sigmaAllLinksExceedsRecommendedLimit) {
+          <span class="network-detail-control__warning-mark" aria-hidden="true">!</span>
+        }
+      </button>
+    </div>
+    @if (!sigmaLoading && sigmaAllLinksExceedsRecommendedLimit) {
+      <div class="network-detail-control__guidance" data-testid="network-all-links-guidance" role="status">
+        {{ sigmaAllLinksLabel }} {{ sigmaSummary.edgeDetailMode === 'all' ? 'is drawing' : 'would draw' }}
+        <strong>{{ sigmaSummary.residentLinkCount.toLocaleString() }}</strong> links.
+        Networks above the recommended
+        <strong>{{ sigmaRecommendedAllLinksLimit.toLocaleString() }}</strong>-link display limit may respond more slowly.
+      </div>
+    }
+    @if (!sigmaLoading) {
+      <div class="network-detail-control__metrics" data-testid="network-render-summary"
+        aria-live="polite" aria-atomic="true">
+        <span><strong>{{ sigmaSummary.residentNodeCount.toLocaleString() }}</strong> nodes</span>
+        <span class="network-detail-control__metrics-separator" aria-hidden="true">&bull;</span>
+        <span>
+          <strong>{{ sigmaSummary.drawnLinkCount.toLocaleString() }}</strong>
+          @if (sigmaSummary.drawnLinkCount < sigmaSummary.residentLinkCount) {
+            of <strong>{{ sigmaSummary.residentLinkCount.toLocaleString() }}</strong>
+          }
+          links shown
+        </span>
+      </div>
+    }
+  </div>
+}
+
+<p-dialog
+  data-testid="network-all-links-confirmation"
+  [header]="'Draw ' + sigmaAllLinksLabel.toLowerCase() + '?'"
+  [(visible)]="showAllLinksConfirmation"
+  [modal]="true"
+  [closable]="true"
+  [style]="{ width: '440px', maxWidth: '92vw' }"
+  appendTo="body"
+  (onHide)="cancelSigmaAllLinks()">
+  <div class="network-all-links-dialog__content">
+    <p>
+      {{ sigmaAllLinksLabel }} would draw
+      <strong>{{ sigmaSummary.residentLinkCount.toLocaleString() }}</strong> links.
+    </p>
+    <p>
+      This exceeds the recommended
+      {{ sigmaRecommendedAllLinksLimit.toLocaleString() }}-link display limit and may make the network slower to navigate.
+      Your data, filters, and Link Threshold will not change.
+    </p>
+  </div>
+  <ng-template #footer>
+    <button type="button" class="btn btn-sm btn-outline-secondary"
+      data-testid="network-all-links-cancel"
+      (click)="cancelSigmaAllLinks()">Keep {{ sigmaPriorDetailModeLabel }}</button>
+    <button type="button" class="btn btn-sm btn-primary"
+      data-testid="network-all-links-confirm"
+      (click)="confirmSigmaAllLinks()">Draw {{ sigmaAllLinksLabel.toLowerCase() }}</button>
+  </ng-template>
+</p-dialog>
 
     <!-- <div #cy id="cy" style="width: 100%; height: 100%;"></div> -->
 
     <div #exportContainer class="cytoscape-container" style="position: relative;">
-      <div #cy id="cy" style="width: 100%; height: 100%; position: relative;"></div>
+      @if (sigmaActive) {
+        <div #sigmaNetwork id="sigma-network" data-testid="sigma-network" tabindex="0"
+          role="application" aria-label="Network visualization"
+          aria-describedby="network-renderer-keyboard-instructions network-renderer-live-status"
+          [style.background-color]="widgets['background-color'] || '#ffffff'"
+          (pointerdown)="onRendererPointerInteraction()" (click)="onRendererPointerInteraction()"
+          (focus)="onRendererKeyboardFocus($event)" (keydown)="onRendererKeydown($event)"></div>
+      } @else if (!canvasFallbackSuppressed) {
+        <div #cy id="cy" tabindex="0" role="application" aria-label="Network visualization"
+          aria-describedby="network-renderer-keyboard-instructions network-renderer-live-status"
+          style="width: 100%; height: 100%; position: relative;"
+          (pointerdown)="onRendererPointerInteraction()" (click)="onRendererPointerInteraction()"
+          (focus)="onRendererKeyboardFocus($event)" (keydown)="onRendererKeydown($event)"></div>
+      } @else {
+        <section class="network-canvas-safety-message" data-testid="network-canvas-safety-message"
+          aria-label="Interactive network display unavailable">
+          <h3>Interactive network display unavailable</h3>
+          <p>{{ sigmaFallbackReason }}</p>
+        </section>
+      }
+      @if (thresholdSensitivityActive) {
+        <app-threshold-sensitivity-panel
+          [thresholdOptions]="thresholdSensitivityOptions"
+          [baselineThreshold]="thresholdSensitivityBaseline"
+          [previewIndex]="thresholdSensitivityPreviewIndex"
+          [rangeStartIndex]="thresholdSensitivityRangeStartIndex"
+          [rangeEndIndex]="thresholdSensitivityRangeEndIndex"
+          [comparison]="thresholdSensitivityComparison"
+          [report]="thresholdSensitivityReport"
+          [metric]="thresholdSensitivityMetric"
+          [distanceMetric]="thresholdSensitivityDistanceMetric"
+          [cohortSize]="thresholdSensitivityCohortSize"
+          [applying]="thresholdSensitivityApplying"
+          [overlayTruncated]="thresholdSensitivityOverlayTruncated"
+          (previewIndexChange)="onThresholdSensitivityPreviewIndexChange($event)"
+          (rangeStartIndexChange)="onThresholdSensitivityRangeStartIndexChange($event)"
+          (rangeEndIndexChange)="onThresholdSensitivityRangeEndIndexChange($event)"
+          (applyThreshold)="applyThresholdSensitivityThreshold()"
+          (closePanel)="closeThresholdSensitivity()">
+        </app-threshold-sensitivity-panel>
+      }
       <div class="grid-overlay" [class.hidden]="!widgets['network-gridlines-show']"></div>
 
       <!-- Static Watermark (Optional) -->
       <div id="watermark" class="watermark"></div>
     </div>
+    <app-connection-evidence-panel
+      [explanation]="selectedConnectionEvidence"
+      (closePanel)="closeConnectionEvidence()">
+    </app-connection-evidence-panel>
+    <div id="network-renderer-keyboard-instructions" class="sr-only">
+      Use arrow keys, Home, or End to move through nodes. Press Enter or Space to toggle selection. Press Escape to clear selection.
+    </div>
+    <p id="network-renderer-live-status" class="sr-only" aria-live="polite" aria-atomic="true"
+      data-testid="network-renderer-live-status">{{ rendererKeyboardLiveStatus }}</p>
+    <section class="sr-only" data-testid="renderer-accessible-feature-summary"
+      aria-label="Network feature summary">
+      <p aria-live="polite">{{ rendererAccessibleFeatureSummary }}</p>
+      <ul>
+        @for (item of rendererAccessibleFeatureItems; track item.id) {
+          <li [attr.data-node-id]="item.id">
+            {{ item.id }}: {{ item.description }}{{ item.selected ? '; selected' : '' }}
+          </li>
+        }
+      </ul>
+    </section>
     <div id="network-statistics-wrapper">
       <div id="network-statistics-draghandle"><span class="oi oi-move"></span></div>
       <table #networkStats id="network-statistics-table">
@@ -79,7 +264,7 @@
         @if (viewActive) {
           <p-dialog id="network-settings-pane" data-testid="twod-settings-dialog"
             [(visible)]="Node2DNetworkExportDialogSettings.isVisible"
-            header="2D Network Settings" appendTo="body"
+            header="2D Network Settings" appendTo="body" styleClass="network-settings-dialog"
             >
             <tabset class="tab-container tabbable-line">
               <tab heading="{{'Nodes' | localize}}" [active]="true" customClass="m-tabs__item">
@@ -94,11 +279,11 @@
                             <p-select id="node-label-variable" [options]="FieldList" appendTo="body" class="width-percent-100" [(ngModel)]="SelectedNodeLabelVariable" (ngModelChange)="onNodeLabelVaribleChange($event)"></p-select>
                           </div>
                         </div>
-                        <div class="form-group row node-label-row" title="How big should node labels be?">
+                        <div class="form-group row node-label-row" [style.display]="widgets['node-label-variable'] === 'None' ? 'none' : 'flex'" title="How big should node labels be?">
                           <div class="col-4"><label for="node-label-size">Label Size</label></div>
                           <div class="col-8"><input type="range" class="custom-range" id="node-label-size" min="6" value="16" max="72" [(ngModel)]="SelectedNodeLabelSizeVariable" (change)="onNodeLabelSizeChange($event)"></div>
                         </div>
-                        <div class="form-group row node-label-row" title="Where should the label appear relative to the node?">
+                        <div class="form-group row node-label-row" [style.display]="widgets['node-label-variable'] === 'None' ? 'none' : 'flex'" title="Where should the label appear relative to the node?">
                           <div class="col-4"><label for="node-label-orientation">Orientation</label></div>
                           <div class="col-8">
                             <p-select id="node-label-orientation" [options]="OrientationOptions" appendTo="body" class="width-percent-100" [(ngModel)]="SelectedNodeLabelOrientationVariable" (ngModelChange)="onNodeLabelOrientationChange($event)"></p-select>
@@ -127,10 +312,10 @@
                             pButton
                             type="button"
                             id="open-global-shape-settings"
-                            label="Show Shapes"
                             class="ui-button-raised width-percent-100"
                             (click)="showGlobalSettings($event)"
                             [style]="{'background-color': '#2196f3', 'border': '1px solid #2196f3'}">
+                            <span class="p-button-label">Show Shapes</span>
                           </button>
                         </div>
                       </div>
@@ -227,12 +412,70 @@
               </div>
             </p-accordion-content>
           </p-accordion-panel>
+          <p-accordion-panel value="link-evidence" style="color:#495057">
+            <p-accordion-header>Evidence</p-accordion-header>
+            <p-accordion-content>
+              <div class="connection-evidence-settings" data-testid="connection-evidence-settings">
+                <p class="connection-evidence-settings__intro">
+                  MicrobeTrace compares genetic distance with the active Link Threshold. Map additional fields to evaluate independent evidence. Missing values remain unknown and are never treated as contradictions.
+                </p>
+                <div class="form-group row" title="A non-empty mapped value is treated as documented contact. Explicit No, False, or 0 values conflict.">
+                  <div class="col-4"><label for="connection-evidence-contact-field">Contact field</label></div>
+                  <div class="col-8">
+                    <p-select id="connection-evidence-contact-field" data-testid="connection-evidence-contact-field"
+                      [options]="EvidenceLinkFieldList" appendTo="body" class="width-percent-100"
+                      [(ngModel)]="connectionEvidenceConfig.contactField"
+                      (ngModelChange)="onEvidenceConfigurationChange()"></p-select>
+                  </div>
+                </div>
+                <div class="form-group row" title="Matching endpoint values support geographic overlap; different values conflict.">
+                  <div class="col-4"><label for="connection-evidence-geography-field">Geography field</label></div>
+                  <div class="col-8">
+                    <p-select id="connection-evidence-geography-field" data-testid="connection-evidence-geography-field"
+                      [options]="EvidenceNodeFieldList" appendTo="body" class="width-percent-100"
+                      [(ngModel)]="connectionEvidenceConfig.geographyField"
+                      (ngModelChange)="onEvidenceConfigurationChange()"></p-select>
+                  </div>
+                </div>
+                <div class="form-group row" title="When no geography field is selected, configured Map latitude and longitude fields are compared using this distance.">
+                  <div class="col-4"><label for="connection-evidence-geography-distance">Maximum distance (km)</label></div>
+                  <div class="col-8">
+                    <input id="connection-evidence-geography-distance" data-testid="connection-evidence-geography-distance"
+                      type="number" min="0" step="1" class="form-control form-control-sm"
+                      [(ngModel)]="connectionEvidenceConfig.maxGeographicDistanceKm"
+                      (change)="onEvidenceConfigurationChange()">
+                  </div>
+                </div>
+                <div class="form-group row" title="Dates on the two endpoint nodes are compared for temporal compatibility.">
+                  <div class="col-4"><label for="connection-evidence-temporal-field">Date field</label></div>
+                  <div class="col-8">
+                    <p-select id="connection-evidence-temporal-field" data-testid="connection-evidence-temporal-field"
+                      [options]="EvidenceNodeFieldList" appendTo="body" class="width-percent-100"
+                      [(ngModel)]="connectionEvidenceConfig.temporalField"
+                      (ngModelChange)="onEvidenceConfigurationChange()"></p-select>
+                  </div>
+                </div>
+                <div class="form-group row" title="Endpoint dates farther apart than this value conflict.">
+                  <div class="col-4"><label for="connection-evidence-temporal-gap">Maximum date gap (days)</label></div>
+                  <div class="col-8">
+                    <input id="connection-evidence-temporal-gap" data-testid="connection-evidence-temporal-gap"
+                      type="number" min="0" step="1" class="form-control form-control-sm"
+                      [(ngModel)]="connectionEvidenceConfig.maxTemporalGapDays"
+                      (change)="onEvidenceConfigurationChange()">
+                  </div>
+                </div>
+                <p class="connection-evidence-settings__note">
+                  Confidence describes completeness of this assessment, not the probability of transmission.
+                </p>
+              </div>
+            </p-accordion-content>
+          </p-accordion-panel>
           <p-accordion-panel value="link-shapes" style="color:#495057">
             <p-accordion-header>Shapes and Sizes</p-accordion-header>
             <p-accordion-content><div #linkcontrolsshapes>
               <div id="link-transparency-row" class="form-group row" title="How transparent should the links be?">
                 <div class="col-4"><label for="link-opacity">Transparency</label></div>
-                <div class="col-8"><input type="range" class="custom-range" id="link-opacity" min="0" max="1" value="0" step="0.01" [(ngModel)]="SelectedLinkTransparencyVariable" (ngModelChange)="onLinkOpacityChange($event)"></div>
+                <div class="col-8"><input type="range" class="custom-range" id="link-opacity" min="0" max="1" value="1" step="0.01" [(ngModel)]="SelectedLinkTransparencyVariable" (ngModelChange)="onLinkOpacityChange($event)"></div>
               </div>
               <div class="form-group row" title="Which variable should determine the width of a link?">
                 <div class="col-4"><label for="link-width-variable">Width By</label></div>
@@ -299,6 +542,12 @@
             <div class="col-3">Gridlines</div>
             <div class="col-9">
               <p-select-button id="network-gridlines-show-hide" [options]="hideShowOptionsString" [allowEmpty]="false" fluid [(ngModel)]="SelectedNetworkGridLineTypeVariable" (ngModelChange)="onNetworkGridlinesShowHideChange($event)"></p-select-button>
+            </div>
+          </div>
+          <div class="form-group row" title="Choose how the visible network is arranged. Order clusters by size keeps connected clusters intact, fills each row from left to right, and continues onto the next row only when needed.">
+            <div class="col-3"><label for="network-layout">Layout</label></div>
+            <div class="col-9">
+              <p-select id="network-layout" data-testid="twod-network-layout" [options]="NetworkLayoutOptions" appendTo="body" class="width-percent-100" [disabled]="commonService.session.network.allPinned" [(ngModel)]="SelectedNetworkLayoutVariable" (ngModelChange)="onNetworkLayoutChange($event)"></p-select>
             </div>
           </div>
         </div>
@@ -394,7 +643,7 @@
             <div id="polygon-color-value-row" class="form-group row" title="What color should the groups be?">
               <div class="col-5"><label for="polygon-color">Group Color</label></div>
               <div class="col-7">
-                <input type="color" id="polygon-color" class="form-control form-control-sm" value="#1f77b4" [(ngModel)]="commonService.session.style.widgets['polygon-color']" (ngModelChange)="onPolygonColorChanged($event)">
+                <input type="color" id="polygon-color" class="form-control form-control-sm" value="#1f77b4" [ngModel]="commonService.session.style.widgets['polygon-color']" (change)="onPolygonColorChanged($any($event.target).value)">
               </div>
             </div>
           }

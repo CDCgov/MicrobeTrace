@@ -54,7 +54,7 @@ const assertRejectedStylePreservesCurrentState = (
 
   uploadRawStyle(fileName, contents);
 
-  cy.get('#apply-style-status[role="alert"]', { timeout: 15000 })
+  cy.get('#style-file-status[role="alert"]', { timeout: 15000 })
     .scrollIntoView()
     .should('be.visible')
     .and('contain.text', expectedMessage);
@@ -85,7 +85,7 @@ describe('Journey Flow - Apply Style validation and compatibility', () => {
     assertRejectedStylePreservesCurrentState(
       'cypress-invalid-structure.style',
       JSON.stringify({ widgets: [] }),
-      'must include a "widgets" object',
+      'widgets must be object',
     );
   });
 
@@ -121,10 +121,10 @@ describe('Journey Flow - Apply Style validation and compatibility', () => {
       }),
     );
 
-    cy.get('#apply-style-status[role="status"]', { timeout: 15000 })
+    cy.get('#style-file-status[role="status"]', { timeout: 15000 })
       .scrollIntoView()
       .should('be.visible')
-      .and('contain.text', 'Applied style from "cypress-partial-legacy.style"');
+      .and('contain.text', 'Applied "cypress-partial-legacy.style"');
 
     cy.window().should((rawWin: unknown) => {
       const win = rawWin as WinWithMT;

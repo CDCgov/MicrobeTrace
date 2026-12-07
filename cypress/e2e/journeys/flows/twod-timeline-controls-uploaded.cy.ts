@@ -10,6 +10,7 @@ import {
   launchProfileToTwoD,
   openGlobalStylingTab,
   setTimelineField,
+  setTimelineRange,
 } from '../../../support/journey-helpers';
 import type { OracleStep } from '../../../oracle/types';
 
@@ -48,14 +49,21 @@ const clickVisiblePrimeOption = (label: string): void => {
   cy.get('.p-select-overlay:visible', { timeout: 15000 })
     .last()
     .should('be.visible')
-    .contains('.p-select-option', new RegExp(`^${escapeRegExp(label)}$`))
-    .scrollIntoView()
-    .click({ force: true });
-  cy.get('.p-select-overlay:visible').should('not.exist');
+    .within(() => {
+      cy.contains(
+        'li[role="option"], .p-select-option',
+        new RegExp(`^\\s*${escapeRegExp(label)}\\s*$`),
+        { timeout: 15000 },
+      ).click({ force: true });
+    });
+  cy.get('body').find('.p-select-overlay:visible').should('have.length', 0);
 };
 
 const selectPrimeOption = (selector: string, label: string): void => {
-  cy.get(selector).should('be.visible').click({ force: true });
+  cy.get(selector, { timeout: 15000 })
+    .scrollIntoView()
+    .should('be.visible')
+    .click({ force: true });
   clickVisiblePrimeOption(label);
 };
 
@@ -292,6 +300,168 @@ describe('Journey Flow - 2D uploaded timeline controls', () => {
     });
   });
 
+  it('keeps the first timeline date and explains why no comparison is available yet', () => {
+    launchProfileToTwoD(profile);
+    assertAfterLaunchCounts(profile);
+    setTimelineField(timeline.field);
+    waitForTwoDRenderIdle();
+
+    cy.window().should((win: unknown) => {
+      const state = (win as WinWithCy).commonService.session.state;
+      expect(new Date(state.timeEnd).getTime(), 'initial checkpoint is window start')
+        .to.equal(new Date(state.timeStart).getTime());
+      expect(new Date(state.timeTarget).getTime(), 'timeline window has later dates')
+        .to.be.greaterThan(new Date(state.timeStart).getTime());
+    });
+
+    cy.openGlobalSettings();
+    cy.contains('.nav-link:visible', 'Timeline').click({ force: true });
+    cy.get('[data-testid="timeline-change-highlight"]').check({ force: true });
+    cy.closeGlobalSettings();
+    waitForTwoDRenderIdle();
+
+    cy.get('[data-testid="timeline-comparison-drawer"]', { timeout: 15000 }).should('be.visible');
+    cy.window().should((win: unknown) => {
+      const typedWindow = win as WinWithCy;
+      const state = typedWindow.commonService.session.state;
+      const widgets = typedWindow.commonService.session.style.widgets;
+      const comparison = typedWindow.commonService.getTemporalComparisonResult();
+
+      expect(widgets['timeline-change-baseline-mode'], 'intuitive step-by-step baseline')
+        .to.equal('previous');
+      expect(new Date(state.timeEnd).getTime(), 'current date stays at window start')
+        .to.equal(new Date(state.timeStart).getTime());
+      expect(new Date(state.timeEnd).getTime(), 'current date remains before window end')
+        .to.be.lessThan(new Date(state.timeTarget).getTime());
+      expect(comparison.baselineDate.getTime(), 'no earlier comparison at first date')
+        .to.equal(comparison.currentDate.getTime());
+      expect(typedWindow.cytoscapeInstance.nodes('[temporalChangeStatus]').length, 'no misleading first-date highlights')
+        .to.equal(0);
+    });
+
+    cy.get('[data-testid="timeline-comparison-first-date"]')
+      .should('be.visible')
+      .and('contain.text', 'There is no earlier date to compare yet');
+    cy.get('[data-testid="timeline-comparison-baseline"]')
+      .should('be.visible')
+      .and('contain.text', 'Previous observed date');
+    cy.get('[data-testid="timeline-change-summary"]').should('not.exist');
+  });
+
+  it('immediately explains changes when highlighting is enabled after setting a date range', () => {
+    let nodeIdsBeforeComparison: string[] = [];
+    let linkIdsBeforeComparison: string[] = [];
+
+    launchProfileToTwoD(profile);
+    assertAfterLaunchCounts(profile);
+    setTimelineField(timeline.field);
+    waitForTwoDRenderIdle();
+    setTimelineRange(startCheckpoint.date, midCheckpoint.date);
+    waitForTwoDRenderIdle();
+
+    cy.window().then((win: unknown) => {
+      const typedWindow = win as WinWithCy;
+      nodeIdsBeforeComparison = getRenderedVisibleNodeIds(typedWindow);
+      linkIdsBeforeComparison = getRenderedVisibleLinkIds(typedWindow);
+    });
+
+    cy.openGlobalSettings();
+    cy.contains('.nav-link:visible', 'Timeline').click({ force: true });
+    cy.get('[data-testid="timeline-change-highlight"]')
+      .should('be.enabled')
+      .check({ force: true });
+    cy.window()
+      .its('commonService.session.style.widgets.timeline-change-highlight')
+      .should('equal', true);
+    cy.closeGlobalSettings();
+    waitForTwoDRenderIdle();
+
+    cy.get('[data-testid="timeline-comparison-drawer"]', { timeout: 15000 }).should('be.visible');
+    cy.get('[data-testid="timeline-change-summary"]').should('be.visible');
+    cy.get('.timeline-change-legend').should('contain.text', 'Merge-forming link');
+    cy.get('.timeline-cluster-change-icon')
+      .should(($icons) => {
+        expect($icons.length, 'structural change badges').to.be.greaterThan(0);
+      })
+      .each(($icon) => {
+        const style = getComputedStyle($icon.get(0));
+        // An inline-flex child is blockified to "flex" inside its flex parent.
+        expect(style.display, 'badge uses flex centering').to.be.oneOf(['flex', 'inline-flex']);
+        expect(style.alignItems, 'badge vertically centers its icon').to.equal('center');
+        expect(style.justifyContent, 'badge horizontally centers its icon').to.equal('center');
+      });
+
+    cy.window().should((win: unknown) => {
+      const typedWindow = win as WinWithCy;
+      const comparison = typedWindow.commonService.getTemporalComparisonResult();
+      expect(comparison, 'temporal comparison result').to.exist;
+      expect(comparison.summary.newCases, 'new cases').to.be.greaterThan(0);
+      expect(comparison.summary.newLinks, 'new links').to.be.greaterThan(0);
+
+      expect(getRenderedVisibleNodeIds(typedWindow), 'comparison preserves current node membership')
+        .to.deep.equal(nodeIdsBeforeComparison);
+      expect(getRenderedVisibleLinkIds(typedWindow), 'comparison preserves current link membership')
+        .to.deep.equal(linkIdsBeforeComparison);
+
+      const renderedNewNodes = typedWindow.cytoscapeInstance
+        .nodes('[temporalChangeStatus = "new"]')
+        .filter((node: any) => node.children().length === 0);
+      const renderedNewLinks = typedWindow.cytoscapeInstance
+        .edges('[temporalChangeStatus = "new"], [temporalChangeStatus = "bridge"]');
+      const renderedOrdinaryNewLinks = typedWindow.cytoscapeInstance
+        .edges('[temporalChangeStatus = "new"]');
+      const renderedNewLogicalLinkIds = Array.from(new Set(
+        renderedNewLinks.map((edge: any) => normalizeLogicalLinkId(String(edge.id()))),
+      ));
+
+      expect(renderedNewNodes.length, 'rendered new cases').to.equal(comparison.summary.newCases);
+      expect(renderedNewLogicalLinkIds.length, 'rendered logical new links').to.equal(comparison.summary.newLinks);
+      renderedNewNodes.forEach((node: any) => {
+        expect(normalizeColor(node.style('border-color')), `new-case ring for ${node.id()}`)
+          .to.equal('rgb(249,115,22)');
+      });
+      expect(renderedOrdinaryNewLinks.length, 'ordinary new links').to.be.greaterThan(0);
+      renderedOrdinaryNewLinks.forEach((edge: any) => {
+        expect(normalizeColor(edge.style('underlay-color')), `new-link highlight for ${edge.id()}`)
+          .to.equal('rgb(14,165,233)');
+      });
+    });
+
+    selectPrimeOption('[data-testid="timeline-comparison-baseline"]', 'Start of timeline window');
+    waitForTwoDRenderIdle();
+    cy.get('[data-testid="timeline-comparison-scope"]')
+      .should('contain.text', 'start of the timeline window');
+    cy.window().should((win: unknown) => {
+      const typedWindow = win as WinWithCy;
+      const comparison = typedWindow.commonService.getTemporalComparisonResult();
+      expect(typedWindow.commonService.session.style.widgets['timeline-change-baseline-mode'])
+        .to.equal('range-start');
+      expect(comparison.baselineDate.getTime())
+        .to.equal(new Date(typedWindow.commonService.session.state.timeStart).getTime());
+    });
+
+    selectPrimeOption('[data-testid="timeline-comparison-baseline"]', 'Specific date…');
+    cy.get('[data-testid="timeline-comparison-custom-date"]')
+      .should('be.visible')
+      .and('have.attr', 'min', moment(startCheckpoint.date).format('YYYY-MM-DD'))
+      .and('have.attr', 'max', moment(midCheckpoint.date).format('YYYY-MM-DD'));
+    cy.get('[data-testid="timeline-comparison-custom-date"]').then(($input) => {
+      const input = $input.get(0) as HTMLInputElement;
+      input.value = moment(midCheckpoint.date).add(1, 'day').format('YYYY-MM-DD');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    cy.get('[data-testid="timeline-comparison-custom-date"]')
+      .should('have.attr', 'aria-invalid', 'true');
+    cy.get('[role="alert"]')
+      .should('contain.text', 'Choose a date on or before the current date');
+
+    cy.get('[data-testid="timeline-comparison-close"]').click();
+    cy.get('[data-testid="timeline-comparison-drawer"]').should('not.exist');
+    cy.get('[data-testid="timeline-comparison-reopen"]').should('be.visible').click();
+    cy.get('[data-testid="timeline-comparison-drawer"]').should('be.visible');
+  });
+
   it('keeps edited 2D node colors after timeline mode is turned off', () => {
     const updatedNodeColor = '#123456';
     const expectedNodeColor = normalizeColor(hexToRgbString(updatedNodeColor));
@@ -314,6 +484,7 @@ describe('Journey Flow - 2D uploaded timeline controls', () => {
     openGlobalStylingTab();
     selectPrimeOption('#node-color-variable', 'Cluster');
     cy.window().its('commonService.session.style.widgets.node-color-variable').should('equal', 'cluster');
+    selectPrimeOption('#node-color-scale-mode', 'Categorical');
 
     cy.window().then((win: unknown) => {
       const cyInstance = (win as WinWithCy).cytoscapeInstance;
@@ -365,11 +536,7 @@ describe('Journey Flow - 2D uploaded timeline controls', () => {
       expect(targetNodeId, 'captured recolored 2D node id').not.to.equal('');
     });
 
-    cy.contains('#global-settings-modal .nav-link', 'Timeline').click({ force: true });
-    cy.get('#global-settings-modal #timeline-config').should('exist');
-    cy.get('#node-timeline-variable').click({ force: true });
-    clickVisiblePrimeOption('None');
-    cy.closeGlobalSettings();
+    setTimelineField('None');
 
     cy.window()
       .its('commonService.session.style.widgets')
@@ -410,6 +577,7 @@ describe('Journey Flow - 2D uploaded timeline controls', () => {
     openGlobalStylingTab();
     selectPrimeOption('#link-tooltip-variable', 'Cluster');
     cy.window().its('commonService.session.style.widgets.link-color-variable').should('equal', 'cluster');
+    selectPrimeOption('#link-color-scale-mode', 'Categorical');
 
     cy.get('#key-tables-link-table tr', { timeout: 15000 })
       .then(($rows) => {
@@ -458,11 +626,7 @@ describe('Journey Flow - 2D uploaded timeline controls', () => {
       expect(targetLinkId, 'captured recolored 2D link id').not.to.equal('');
     });
 
-    cy.contains('#global-settings-modal .nav-link', 'Timeline').click({ force: true });
-    cy.get('#global-settings-modal #timeline-config').should('exist');
-    cy.get('#node-timeline-variable').click({ force: true });
-    clickVisiblePrimeOption('None');
-    cy.closeGlobalSettings();
+    setTimelineField('None');
 
     cy.window()
       .its('commonService.session.style.widgets')

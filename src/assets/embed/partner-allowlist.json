@@ -12,7 +12,19 @@
         "http://localhost:4200",
         "http://127.0.0.1:4200",
         "http://localhost:4300",
-        "http://127.0.0.1:4300"
+        "http://127.0.0.1:4300",
+        "http://localhost:5173",
+        "http://127.0.0.1:5173"
+      ]
+    },
+    "syrup": {
+      "origins": [
+        "https://syrup.cpg.org.au"
+      ]
+    },
+    "maage": {
+      "origins": [
+        "https://www.maage-brc.org"
       ]
     }
   }

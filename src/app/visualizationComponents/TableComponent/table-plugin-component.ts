@@ -26,6 +26,7 @@
   import { Subject, takeUntil } from 'rxjs';
 import { CommonStoreService } from '@app/contactTraceCommonServices/common-store.services';
 import { sanitizeExportCell } from '@app/contactTraceCommonServices/export-sanitization';
+import { evidenceStateColumnField } from '@app/contactTraceCommonServices/uncertainty-missingness.model';
   
   /**
    * @title Complex Example
@@ -532,11 +533,38 @@ import { sanitizeExportCell } from '@app/contactTraceCommonServices/export-sanit
           }
         }
       );
+
+      const evidenceMappings = type === 'node' || type === 'link'
+        ? this.visuals.tableComp.commonService.session.data.uncertainty?.[type]?.mappings ?? []
+        : [];
+      evidenceMappings.forEach(mapping => {
+        const field = evidenceStateColumnField(mapping.baseField);
+        const column = {
+          field,
+          header: `${mapping.baseField} value state`,
+          filterValue: '',
+          filterType: 'contains',
+          evidenceBaseField: mapping.baseField
+        };
+
+        if (!tableData.availableColumns.some(option => option.value.field === field)) {
+          tableData.availableColumns.push({
+            label: column.header,
+            value: column,
+            disabled: false
+          });
+        }
+      });
   
       if (!tableData.tableColumns.length) {
         tableData.tableColumns = tableData.availableColumns
           .filter((curVal, index) => index <= 5)
           .map((x) => x.value);
+
+        const firstEvidenceColumn = tableData.availableColumns.find(option => option.value.evidenceBaseField);
+        if (firstEvidenceColumn) {
+          tableData.tableColumns.push(firstEvidenceColumn.value);
+        }
       }
   
       tableData.tableColumns.forEach((x) => {
@@ -554,8 +582,10 @@ import { sanitizeExportCell } from '@app/contactTraceCommonServices/export-sanit
         let nrow: any = {};
         tableData.availableColumns.map((e, n) => {
           const field = e.value.field;
-  
-          let stringVal: String = d[field];
+          const evidenceBaseField = e.value.evidenceBaseField;
+          let stringVal: String = evidenceBaseField
+            ? this.commonService.getEvidenceValueStateLabel(type, d, evidenceBaseField)
+            : d[field];
   
           if (stringVal === undefined || stringVal === null) {
             nrow[field] = '';
@@ -564,8 +594,8 @@ import { sanitizeExportCell } from '@app/contactTraceCommonServices/export-sanit
               stringVal.toString().indexOf(',') > -1
                 ? stringVal.toString().split(',', 100).length > 1
                   ? stringVal.toString().split(',', 100).join('\n')
-                  : d[field]
-                : d[field];
+                  : stringVal
+                : stringVal;
           }
         });
   
