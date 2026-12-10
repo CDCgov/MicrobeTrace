@@ -28,7 +28,7 @@
         <a data-testid="map-nodes-without-location-button" title="Nodes without Location Data" aria-label="Nodes without Map Location Data" class="btn btn-sm btn-clean btn-icon btn-icon-md" style="float:left" [ngStyle]="{ color: nodesWithoutLoc.length === 0 ? '#005DAA': 'red' }" (click)="showPopup()">{{ nodesWithoutLoc.length }}</a>
     </span>
 </div>
-<div #mapContainer class="map-container" tabindex="-1">
+<div #mapContainer class="map-container" tabindex="-1" (contextmenu)="onFloorplanBoundaryContextMenu($event)">
   <!-- <div #gmap style="width:100%;height:600px"></div> -->
   @if (leafletInitialOptions) {
     <div class="mapStyle" leaflet [leafletOptions]="leafletInitialOptions" (leafletMapReady)="onMapReady($event)"
@@ -36,6 +36,18 @@
       (leafletMarkerClusterReady)="onMarkerClusterReady($event)">
     </div>
   }
+  <span class="map-boundary-menu-anchor" [style.left.px]="floorplanBoundaryMenuPosition.x"
+    [style.top.px]="floorplanBoundaryMenuPosition.y"
+    [matMenuTriggerFor]="floorplanBoundaryMenu" [matMenuTriggerRestoreFocus]="false"
+    #floorplanBoundaryMenuTrigger="matMenuTrigger"></span>
+  <mat-menu #floorplanBoundaryMenu="matMenu">
+    @if (floorplanBoundaryMenuTarget; as boundary) {
+      <button mat-menu-item (click)="toggleFloorplanBoundaryPin(boundary)">
+        {{ isFloorplanBoundaryPinned(boundary) ? 'Enable dragging' : 'Pin boundary' }}
+      </button>
+      <button mat-menu-item (click)="beginEditFloorplanBoundary(boundary)">Edit size and shape</button>
+    }
+  </mat-menu>
   @if (floorplanBoundaryEditorMode !== 'idle' && floorplanBoundaryEditorMode !== 'renaming') {
     <div class="map-boundary-editor-toolbar" role="region" aria-label="Boundary editor">
       <div class="map-boundary-editor-title">
@@ -75,10 +87,12 @@
             (click)="cancelFloorplanBoundaryDrawing()">Cancel</button>
         </div>
       } @else {
-        <label for="map-floorplan-boundary-label" class="map-boundary-editor-label">Label</label>
-        <input type="text" id="map-floorplan-boundary-label" class="form-control form-control-sm mb-2"
-          maxlength="120" [(ngModel)]="floorplanBoundaryDraftLabel"
-          placeholder="Value from the selected node field">
+        @if (!isEditingFloorplanRoom()) {
+          <label for="map-floorplan-boundary-label" class="map-boundary-editor-label">Label</label>
+          <input type="text" id="map-floorplan-boundary-label" class="form-control form-control-sm mb-2"
+            maxlength="120" [(ngModel)]="floorplanBoundaryDraftLabel"
+            placeholder="Value from the selected node field">
+        }
         <div class="map-boundary-editor-actions">
           @if (floorplanBoundaryEditorMode === 'editing') {
             <button type="button" id="map-boundary-remove-vertex" class="btn btn-sm btn-secondary"
@@ -420,7 +434,7 @@
     </div>
     @if (commonService.session.data.floorplanImage) {
       <div class="form-group row">
-        <div class="col-12 map-manual-position-heading">Boundary Labels</div>
+        <div class="col-12 map-manual-position-heading">Floorplan Boundaries</div>
       </div>
       <div class="form-group row" title="Choose the node field whose values should match boundary labels.">
       <div class="col-4"><label for="map-floorplan-boundary-field">Node Field</label></div>
@@ -432,7 +446,7 @@
         </p-select>
       </div>
     </div>
-    <div class="form-group row" title="Show or hide saved boundary outlines and labels.">
+    <div class="form-group row" title="Show or hide boundary outlines.">
       <div class="col-4">Boundaries</div>
       <div class="col-8">
         <p-select-button [options]="FloorplanBoundaryVisibilityTypes" [allowEmpty]="false"
@@ -440,6 +454,16 @@
           [disabled]="!commonService.session.data.floorplanImage || floorplanBoundaryEditorMode !== 'idle'"
           [(ngModel)]="SelectedFloorplanBoundaryVisibility"
           (ngModelChange)="onFloorplanBoundaryVisibilityChange($event)"></p-select-button>
+      </div>
+    </div>
+    <div class="form-group row" title="Show or hide boundary labels.">
+      <div class="col-4">Boundary Labels</div>
+      <div class="col-8">
+        <p-select-button [options]="FloorplanBoundaryVisibilityTypes" [allowEmpty]="false"
+          id="map-floorplan-boundary-labels-show-hide" fluid
+          [disabled]="floorplanBoundaryEditorMode !== 'idle'"
+          [(ngModel)]="SelectedFloorplanBoundaryLabelVisibility"
+          (ngModelChange)="onFloorplanBoundaryLabelVisibilityChange($event)"></p-select-button>
       </div>
     </div>
     <div class="form-group row">
@@ -481,7 +505,7 @@
             <div class="map-boundary-list-label" [title]="boundary.label">{{ boundary.label }}</div>
             <div class="map-boundary-list-actions">
               <button type="button" class="btn btn-sm btn-outline-secondary"
-                [disabled]="floorplanBoundaryEditorMode !== 'idle'"
+                [disabled]="floorplanBoundaryEditorMode !== 'idle' || !!boundary.roomField"
                 (click)="beginRenameFloorplanBoundary(boundary)">Rename</button>
               <button type="button" class="btn btn-sm btn-outline-secondary"
                 [disabled]="floorplanBoundaryEditorMode !== 'idle' || !commonService.session.style.widgets['map-floorplan-image-show']"
@@ -497,7 +521,9 @@
     <div class="form-group row">
       <div class="col-4">Status</div>
       <div class="col-8 map-manual-position-summary">
-        {{ floorplanBoundaryMatchedNodeCount }} matched / {{ floorplanBoundaryUnmatchedNodeCount }} unmatched
+        {{ floorplanBoundaryMatchedNodeCount }} assigned /
+        {{ floorplanStagedNodeCount }} staged /
+        {{ floorplanBoundaryUnmatchedNodeCount - floorplanStagedNodeCount }} unmatched
       </div>
     </div>
     <div class="form-group row">

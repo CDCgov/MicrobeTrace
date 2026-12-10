@@ -1,5 +1,6 @@
 ﻿import { Injector, Component, Output, OnChanges, SimpleChange, EventEmitter, OnInit, NgZone, InjectionToken, ElementRef, ViewChild, ViewContainerRef, ViewChildren, QueryList, ChangeDetectorRef, Renderer2, Inject, OnDestroy, ChangeDetectionStrategy } from '@angular/core';
 import { EventManager } from '@angular/platform-browser';
+import { MatMenuTrigger } from '@angular/material/menu';
 import { AppComponentBase } from '@shared/common/app-component-base';
 import { CommonService } from '../../contactTraceCommonServices/common.service';
 import { saveAs } from 'file-saver';
@@ -33,8 +34,10 @@ import {
     FloorplanBoundary,
     FloorplanBoundaryPoint,
     cleanFloorplanPolygonVertices,
+    createFloorplanRoomStaging,
     floorplanAppendedSegmentHasIntersection,
     floorplanClosingSegmentHasIntersection,
+    floorplanPointInPolygon,
     normalizeFloorplanBoundaryLabel,
     randomPointInFloorplanPolygon,
     validateFloorplanPolygon
@@ -101,6 +104,7 @@ export class MapComponent extends BaseComponentDirective implements OnInit, Mico
 
     @Output() DisplayGlobalSettingsDialogEvent = new EventEmitter<GlobalSettingsDialogRequest>();
     @ViewChild('mapContainer') exportContainer: ElementRef;
+    @ViewChild('floorplanBoundaryMenuTrigger') floorplanBoundaryMenuTrigger: MatMenuTrigger;
 
     viewActive: boolean = true;
     svgStyle: {} = {
@@ -257,8 +261,11 @@ export class MapComponent extends BaseComponentDirective implements OnInit, Mico
         { label: 'Hide', value: 'Hide' }
     ];
     SelectedFloorplanBoundaryVisibility: string = "Show";
+    SelectedFloorplanBoundaryLabelVisibility: string = "Show";
     SelectedFloorplanBoundaryField: string = "None";
     floorplanBoundaries: FloorplanBoundary[] = [];
+    floorplanBoundaryMenuTarget: FloorplanBoundary | null = null;
+    floorplanBoundaryMenuPosition = { x: 0, y: 0 };
     floorplanBoundaryEditorMode: FloorplanBoundaryEditorMode = 'idle';
     floorplanBoundaryDraftLabel: string = "";
     floorplanBoundaryMessage: string = "";
@@ -335,6 +342,12 @@ export class MapComponent extends BaseComponentDirective implements OnInit, Mico
     private readonly manualMapClickHandler = (event: L.LeafletMouseEvent) => this.onManualPositionMapClick(event);
     private readonly floorplanBoundaryMapClickHandler = (event: L.LeafletMouseEvent) => this.onFloorplanBoundaryMapClick(event);
     private readonly floorplanBoundaryMapDoubleClickHandler = (event: L.LeafletMouseEvent) => this.onFloorplanBoundaryMapDoubleClick(event);
+    private readonly floorplanBoundaryEditClickHandler = (event: L.LeafletMouseEvent) => {
+        if (!floorplanPointInPolygon(this.latLngToFloorplanPoint(event.latlng), this.floorplanBoundaryDraftVertices)) {
+            this.saveFloorplanBoundary();
+            this.cdref.detectChanges();
+        }
+    };
     private readonly floorplanBoundaryFreehandPointerDownHandler = (event: PointerEvent) => this.onFloorplanBoundaryFreehandPointerDown(event);
     private readonly floorplanBoundaryFreehandPointerMoveHandler = (event: PointerEvent) => this.onFloorplanBoundaryFreehandPointerMove(event);
     private readonly floorplanBoundaryFreehandPointerUpHandler = (event: PointerEvent) => this.onFloorplanBoundaryFreehandPointerUp(event);
@@ -360,12 +373,43 @@ export class MapComponent extends BaseComponentDirective implements OnInit, Mico
     private autoExpandedClusterOriginalOpacities = new globalThis.Map<any, number>();
     private floorplanBoundaryDraftVertices: FloorplanBoundaryPoint[] = [];
     private floorplanBoundaryEditingId: string | null = null;
+    private floorplanBoundaryReturnToSettings = false;
+    private readonly floorplanBoundaryMoveHandles = featureGroup();
+    private readonly floorplanBoundaryMoveHandlesById = new globalThis.Map<string, L.Marker>();
+    private hoveredFloorplanBoundaryId: string | null = null;
+    private pressedFloorplanBoundaryId: string | null = null;
+    private draggedFloorplanBoundaryId: string | null = null;
+    private readonly floorplanBoundaryPointerMove = (event: PointerEvent) => {
+        if (!this.lmap?.hasLayer(this.floorplanBoundaryMoveHandles)
+            || this.pressedFloorplanBoundaryId
+            || this.draggedFloorplanBoundaryId
+            || (event.target instanceof Element && event.target.closest('.map-boundary-move-handle'))) {
+            return;
+        }
+        this.setHoveredFloorplanBoundary(this.findFloorplanBoundaryAt(this.lmap.mouseEventToContainerPoint(event))?.id ?? null);
+    };
+    private readonly floorplanBoundaryPointerLeave = () => this.setHoveredFloorplanBoundary(null);
+    private readonly floorplanBoundaryPointerUp = () => {
+        if (this.pressedFloorplanBoundaryId) {
+            this.pressedFloorplanBoundaryId = null;
+            this.refreshFloorplanBoundaryMoveHandle();
+        }
+    };
+    private readonly unlockedStagedFloorplanRooms = new Set<string>();
     private floorplanBoundaryPreviewLayer: L.Polyline<any> | null = null;
     private floorplanBoundaryClosingGuideLayer: L.Polyline<any> | null = null;
     private floorplanBoundaryRejectedEdgeLayer: L.Polyline<any> | null = null;
     private floorplanBoundaryDrawingVertexHandles: FeatureGroup = featureGroup();
     private floorplanBoundaryVertexHandles: FeatureGroup = featureGroup();
+    private floorplanBoundaryRenderer: L.SVG | undefined;
     private floorplanBoundaryLayersById: Record<string, L.Polygon> = Object.create(null);
+    private floorplanBoundaryByLabel = new globalThis.Map<string, FloorplanBoundary>();
+    private floorplanStagedRooms: FloorplanBoundary[] = [];
+    private floorplanStagedNodePositions = new globalThis.Map<string, FloorplanBoundaryPoint>();
+
+    get floorplanStagedNodeCount(): number {
+        return this.floorplanStagedNodePositions.size;
+    }
     private floorplanBoundaryFreehandPointerId: number | null = null;
     private floorplanBoundaryFreehandLastPoint: L.Point | null = null;
     private floorplanBoundaryMapDraggingWasEnabled: boolean = false;
@@ -399,7 +443,8 @@ export class MapComponent extends BaseComponentDirective implements OnInit, Mico
         elRef: ElementRef,
         private cdref: ChangeDetectorRef,
         private exportService: ExportService,
-        private connectionEvidenceService: ConnectionEvidenceService) {
+        private connectionEvidenceService: ConnectionEvidenceService,
+        private zone: NgZone) {
 
             super(elRef.nativeElement);
 
@@ -500,9 +545,8 @@ export class MapComponent extends BaseComponentDirective implements OnInit, Mico
                 }
         });
 
-        this.container.on('resize', () => { 
-            this.lmap.invalidateSize();
-            this.centerMap();
+        this.container.on('resize', () => {
+            this.lmap?.invalidateSize({ debounceMoveend: true });
         })
         this.container.on('hide', () => { 
             this.viewActive = false; 
@@ -523,11 +567,6 @@ export class MapComponent extends BaseComponentDirective implements OnInit, Mico
             this.applyStyleFileSettings();
         });
     }
-
-    ngAfterViewInit() {
-        setTimeout(() => this.centerMap(), 1000)
-    }
-
 
     initializeMap(address: string) {
 
@@ -587,6 +626,13 @@ export class MapComponent extends BaseComponentDirective implements OnInit, Mico
         this.ensureAdminLabelPane();
         this.lmap.off('click', this.manualMapClickHandler);
         this.lmap.on('click', this.manualMapClickHandler);
+        this.zone.runOutsideAngular(() => {
+            const container = map.getContainer();
+            container.addEventListener('pointermove', this.floorplanBoundaryPointerMove);
+            container.addEventListener('pointerleave', this.floorplanBoundaryPointerLeave);
+            container.ownerDocument.addEventListener('pointerup', this.floorplanBoundaryPointerUp);
+            container.ownerDocument.addEventListener('pointercancel', this.floorplanBoundaryPointerUp);
+        });
         this.ensureFloorplanBoundaryPane();
         this.tryLoadInitialSettings();
     }
@@ -1006,6 +1052,10 @@ export class MapComponent extends BaseComponentDirective implements OnInit, Mico
 
         if (this.isFloorplanImageLayerVisible() && this.layers.floorplanImage) {
             extendBounds(this.layers.floorplanImage.getBounds());
+            if (this.commonService.session.style.widgets['map-floorplan-boundaries-show']
+                || this.commonService.session.style.widgets['map-floorplan-boundary-labels-show']) {
+                extendBounds(this.layers.floorplanBoundaries.getBounds());
+            }
         }
 
         return bounds;
@@ -1183,7 +1233,8 @@ export class MapComponent extends BaseComponentDirective implements OnInit, Mico
     }
 
     private getFloorplanBoundaryById(id: any): FloorplanBoundary | undefined {
-        return this.getFloorplanBoundaries().find(boundary => String(boundary.id) === String(id));
+        return this.floorplanBoundaries.find(boundary => boundary.id === id)
+            ?? this.floorplanStagedRooms.find(boundary => boundary.id === id);
     }
 
     private getFloorplanBoundaryForNode(node: any): FloorplanBoundary | undefined {
@@ -1191,11 +1242,7 @@ export class MapComponent extends BaseComponentDirective implements OnInit, Mico
         if (!node || !field || field === 'None') {
             return undefined;
         }
-        const normalizedValue = normalizeFloorplanBoundaryLabel(node[field]);
-        if (!normalizedValue) {
-            return undefined;
-        }
-        return this.getFloorplanBoundaries().find(boundary => normalizeFloorplanBoundaryLabel(boundary.label) === normalizedValue);
+        return this.floorplanBoundaryByLabel.get(normalizeFloorplanBoundaryLabel(node[field]));
     }
 
     private hasStoredFloorplanBoundaryPosition(node: any): boolean {
@@ -1218,11 +1265,16 @@ export class MapComponent extends BaseComponentDirective implements OnInit, Mico
             return;
         }
         this.nodes.forEach(node => {
-            if (!this.hasActiveFloorplanBoundaryPosition(node)) {
-                return;
+            if (this.hasActiveFloorplanBoundaryPosition(node)) {
+                node._lon = Number(node[this.floorplanBoundaryXField]);
+                node._lat = Number(node[this.floorplanBoundaryYField]);
+            } else {
+                const stagedPosition = this.floorplanStagedNodePositions.get(String(node._id));
+                if (stagedPosition) {
+                    node._lon = stagedPosition.x;
+                    node._lat = stagedPosition.y;
+                }
             }
-            node._lon = Number(node[this.floorplanBoundaryXField]);
-            node._lat = Number(node[this.floorplanBoundaryYField]);
         });
     }
 
@@ -1294,7 +1346,9 @@ export class MapComponent extends BaseComponentDirective implements OnInit, Mico
     }
 
     private shouldDisableJitterForNode(node: any): boolean {
-        return this.hasManualPosition(node) || this.hasActiveFloorplanBoundaryPosition(node);
+        return this.hasManualPosition(node)
+            || this.hasActiveFloorplanBoundaryPosition(node)
+            || (this.isFloorplanImageLayerVisible() && this.floorplanStagedNodePositions.has(String(node._id)));
     }
 
     private useExactRenderedNodePosition(node: any): void {
@@ -1354,8 +1408,11 @@ export class MapComponent extends BaseComponentDirective implements OnInit, Mico
         });
     }
 
-    private setFloorplanBoundaryPosition(node: any, boundary: FloorplanBoundary): void {
-        const point = randomPointInFloorplanPolygon(boundary.vertices, () => this.commonService.r01());
+    private setFloorplanBoundaryPosition(
+        node: any,
+        boundary: FloorplanBoundary,
+        point = randomPointInFloorplanPolygon(boundary.vertices, () => this.commonService.r01())
+    ): void {
         this.ensureFloorplanBoundaryPositionFields();
         this.updateMatchingNodeRecords(node, candidate => {
             candidate[this.floorplanBoundaryIdField] = boundary.id;
@@ -1372,6 +1429,7 @@ export class MapComponent extends BaseComponentDirective implements OnInit, Mico
         const nodes = Array.isArray(this.commonService.session.data.nodes)
             ? this.commonService.session.data.nodes.slice()
             : [];
+        this.syncFloorplanRoomStaging(nodes);
         const field = this.commonService.session.data.floorplanBoundaryField;
         const boundariesAvailable = !!this.commonService.session.data.floorplanImage
             && !!field
@@ -1400,6 +1458,30 @@ export class MapComponent extends BaseComponentDirective implements OnInit, Mico
         this.refreshFloorplanBoundaryCounts();
         if (refresh) {
             this.refreshRenderedCoordinates(false);
+        }
+    }
+
+    private syncFloorplanRoomStaging(nodes: any[]): void {
+        const { floorplanBoundaryField: field, floorplanImage } = this.commonService.session.data;
+        const saved = this.getFloorplanBoundaries();
+        const manualLabels = new Set(saved.filter(boundary => !boundary.roomField)
+            .map(boundary => normalizeFloorplanBoundaryLabel(boundary.label)));
+        const active = saved.filter(boundary => !boundary.roomField
+            || (boundary.roomField === field && !manualLabels.has(normalizeFloorplanBoundaryLabel(boundary.label))));
+        const byLabel = new globalThis.Map(active.map(boundary =>
+            [normalizeFloorplanBoundaryLabel(boundary.label), boundary] as const));
+        const staged = floorplanImage && field && field !== 'None'
+            ? createFloorplanRoomStaging(nodes, field, this.getFloorplanImageCoordinateBounds(), new Set(byLabel.keys()))
+            : { boundaries: [], positions: new globalThis.Map<string, FloorplanBoundaryPoint>() };
+        const layersChanged = !_.isEqual(this.floorplanBoundaries, active)
+            || !_.isEqual(this.floorplanStagedRooms, staged.boundaries);
+        this.floorplanBoundaries = active;
+        this.floorplanBoundaryByLabel = byLabel;
+        this.floorplanStagedRooms = staged.boundaries;
+        this.floorplanStagedNodePositions = staged.positions;
+        if (layersChanged && this.floorplanBoundaryEditorMode === 'idle') {
+            this.rebuildFloorplanBoundaryLayers();
+            this.addFloorplanBoundaryLayersToMap();
         }
     }
 
@@ -2479,6 +2561,7 @@ export class MapComponent extends BaseComponentDirective implements OnInit, Mico
             || session.style.widgets['map-floorplan-boundaries-show'] === null) {
             session.style.widgets['map-floorplan-boundaries-show'] = true;
         }
+        session.style.widgets['map-floorplan-boundary-labels-show'] ??= session.style.widgets['map-floorplan-boundaries-show'];
         if (typeof session.data.floorplanBoundaryField !== 'string') {
             session.data.floorplanBoundaryField = 'None';
         }
@@ -2495,23 +2578,26 @@ export class MapComponent extends BaseComponentDirective implements OnInit, Mico
             .map((boundary: any, index: number) => ({
                 id: String(boundary?.id || `floorplan-boundary-restored-${index}`),
                 label: String(boundary?.label || '').trim(),
+                roomField: typeof boundary?.roomField === 'string' ? boundary.roomField : undefined,
+                pinned: typeof boundary?.pinned === 'boolean' ? boundary.pinned : undefined,
                 vertices: cleanFloorplanPolygonVertices(Array.isArray(boundary?.vertices) ? boundary.vertices : [])
             }))
             .filter((boundary: FloorplanBoundary) => {
                 const normalizedLabel = normalizeFloorplanBoundaryLabel(boundary.label);
+                const scopedLabel = JSON.stringify([boundary.roomField, normalizedLabel]);
                 if (!imageBounds
                     || !normalizedLabel
-                    || seenLabels.has(normalizedLabel)
+                    || seenLabels.has(scopedLabel)
                     || seenIds.has(boundary.id)
                     || boundary.vertices.length < 3) {
                     return false;
                 }
                 try {
-                    boundary.vertices = validateFloorplanPolygon(boundary.vertices, imageBounds);
+                    boundary.vertices = validateFloorplanPolygon(boundary.vertices, boundary.roomField ? undefined : imageBounds);
                 } catch {
                     return false;
                 }
-                seenLabels.add(normalizedLabel);
+                seenLabels.add(scopedLabel);
                 seenIds.add(boundary.id);
                 return true;
             });
@@ -2524,8 +2610,7 @@ export class MapComponent extends BaseComponentDirective implements OnInit, Mico
 
         this.SelectedFloorplanBoundaryField = session.data.floorplanBoundaryField;
         this.SelectedFloorplanBoundaryVisibility = session.style.widgets['map-floorplan-boundaries-show'] ? 'Show' : 'Hide';
-        this.floorplanBoundaries = session.data.floorplanBoundaries;
-        this.refreshFloorplanBoundaryCounts();
+        this.SelectedFloorplanBoundaryLabelVisibility = session.style.widgets['map-floorplan-boundary-labels-show'] ? 'Show' : 'Hide';
     }
 
     private getFloorplanImageCoordinateBounds() {
@@ -2558,6 +2643,7 @@ export class MapComponent extends BaseComponentDirective implements OnInit, Mico
             pane = this.lmap.createPane(this.floorplanBoundaryPaneName);
         }
         pane.style.zIndex = '450';
+        this.floorplanBoundaryRenderer ??= L.svg({ pane: this.floorplanBoundaryPaneName }) || undefined;
     }
 
     private ensureMapLayerPanes(): void {
@@ -2581,62 +2667,104 @@ export class MapComponent extends BaseComponentDirective implements OnInit, Mico
 
     private rebuildFloorplanBoundaryLayers(): void {
         this.layers.floorplanBoundaries.clearLayers();
+        this.layers.floorplanBoundaryLabels.clearLayers();
+        this.floorplanBoundaryMoveHandles.clearLayers();
+        this.floorplanBoundaryMoveHandlesById.clear();
         this.floorplanBoundaryLayersById = Object.create(null);
-        this.floorplanBoundaries = this.getFloorplanBoundaries();
         if (!this.lmap || !this.commonService.session.data.floorplanImage) {
             return;
         }
 
         this.ensureFloorplanBoundaryPane();
-        this.floorplanBoundaries.forEach(boundary => {
+        [...this.floorplanBoundaries, ...this.floorplanStagedRooms].forEach(boundary => {
             const layer = polygon(boundary.vertices.map(vertex => this.floorplanPointToLatLng(vertex)), {
                 pane: this.floorplanBoundaryPaneName,
+                renderer: this.floorplanBoundaryRenderer,
+                className: 'map-floorplan-boundary',
                 color: '#1f6f8b',
                 weight: 2,
                 opacity: 0.95,
                 fillColor: '#7fc8a9',
                 fillOpacity: 0.2,
-                interactive: false
-            });
-            layer.bindTooltip(this.escapeMapLabelHtml(boundary.label), {
-                pane: this.floorplanBoundaryPaneName,
+                interactive: false,
+                dashArray: boundary.roomField && boundary.vertices.every(vertex => !this.isFloorplanPointInsideImage(vertex))
+                    ? '5 4' : undefined
+            } as L.PolylineOptions);
+            const bounds = layer.getBounds();
+            const center = bounds.getCenter();
+            const label = L.tooltip({
                 permanent: true,
-                direction: 'center',
+                direction: boundary.roomField ? 'top' : 'center',
                 className: 'map-floorplan-boundary-label'
+            }).setLatLng(boundary.roomField ? L.latLng(bounds.getNorth(), center.lng) : center)
+                .setContent(this.escapeMapLabelHtml(boundary.label));
+            this.layers.floorplanBoundaryLabels.addLayer(label);
+            this.floorplanBoundaryMoveHandlesById.set(boundary.id, this.createFloorplanBoundaryMoveHandle(boundary, layer, label));
+            layer.on('add', () => {
+                const element = layer.getElement();
+                if (!element) {
+                    return;
+                }
+                element.setAttribute('tabindex', '0');
+                element.setAttribute('role', 'button');
+                element.setAttribute('aria-label', `Boundary: ${boundary.label}`);
+                element.setAttribute('aria-haspopup', 'menu');
+                element.addEventListener('keydown', (event: KeyboardEvent) => {
+                    if (event.key === 'Enter' || event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
+                        L.DomEvent.stop(event);
+                        this.openFloorplanBoundaryMenu(boundary, this.lmap.latLngToContainerPoint(layer.getBounds().getCenter()));
+                    }
+                });
             });
             this.floorplanBoundaryLayersById[String(boundary.id)] = layer;
             this.layers.floorplanBoundaries.addLayer(layer);
         });
+        this.refreshFloorplanBoundaryMoveHandle();
     }
 
     private addFloorplanBoundaryLayersToMap(): void {
-        if (!this.lmap
-            || !this.isFloorplanImageLayerVisible()
-            || !this.commonService.session.style.widgets['map-floorplan-boundaries-show']) {
+        if (!this.lmap || !this.isFloorplanImageLayerVisible()) {
             this.removeFloorplanBoundaryLayersFromMap();
             return;
         }
-        if (!this.lmap.hasLayer(this.layers.floorplanBoundaries)) {
+        const widgets = this.commonService.session.style.widgets;
+        if (widgets['map-floorplan-boundaries-show']) {
             this.layers.floorplanBoundaries.addTo(this.lmap);
+            this.layers.floorplanBoundaries.bringToFront();
+            if (this.floorplanBoundaryEditorMode === 'idle') {
+                this.floorplanBoundaryMoveHandles.addTo(this.lmap);
+            }
+        } else {
+            this.layers.floorplanBoundaries.remove();
+            this.floorplanBoundaryMoveHandles.remove();
+            this.setHoveredFloorplanBoundary(null);
         }
-        this.layers.floorplanBoundaries.bringToFront();
+        if (widgets['map-floorplan-boundary-labels-show']) {
+            this.layers.floorplanBoundaryLabels.addTo(this.lmap);
+        } else {
+            this.layers.floorplanBoundaryLabels.remove();
+        }
     }
 
     private removeFloorplanBoundaryLayersFromMap(): void {
-        if (this.layers.floorplanBoundaries) {
-            this.layers.floorplanBoundaries.remove();
-        }
+        this.layers.floorplanBoundaries.remove();
+        this.layers.floorplanBoundaryLabels.remove();
+        this.floorplanBoundaryMoveHandles.remove();
+        this.setHoveredFloorplanBoundary(null);
+        this.floorplanBoundaryMenuTrigger?.closeMenu();
     }
 
     onFloorplanBoundaryVisibilityChange(selection: string): void {
         this.SelectedFloorplanBoundaryVisibility = selection === 'Hide' ? 'Hide' : 'Show';
         this.commonService.session.style.widgets['map-floorplan-boundaries-show'] = this.SelectedFloorplanBoundaryVisibility === 'Show';
-        if (this.SelectedFloorplanBoundaryVisibility === 'Show') {
-            this.rebuildFloorplanBoundaryLayers();
-            this.addFloorplanBoundaryLayersToMap();
-        } else {
-            this.removeFloorplanBoundaryLayersFromMap();
-        }
+        this.addFloorplanBoundaryLayersToMap();
+    }
+
+    onFloorplanBoundaryLabelVisibilityChange(selection: string): void {
+        this.SelectedFloorplanBoundaryLabelVisibility = selection === 'Hide' ? 'Hide' : 'Show';
+        this.commonService.session.style.widgets['map-floorplan-boundary-labels-show'] =
+            this.SelectedFloorplanBoundaryLabelVisibility === 'Show';
+        this.addFloorplanBoundaryLayersToMap();
     }
 
     onFloorplanBoundaryFieldChange(field: string): void {
@@ -2649,7 +2777,7 @@ export class MapComponent extends BaseComponentDirective implements OnInit, Mico
         this.reconcileFloorplanBoundaryPlacements(new Set<string>(), true, true);
         this.floorplanBoundaryMessage = nextField === 'None'
             ? 'Boundary placement is off until a node field is selected.'
-            : `Boundary labels now match values in ${nextField}.`;
+            : 'Use Center to see staged rooms. Hover over a boundary for its Drag control.';
     }
 
     repositionAllFloorplanBoundaryNodes(): void {
@@ -2664,10 +2792,12 @@ export class MapComponent extends BaseComponentDirective implements OnInit, Mico
         this.cancelFloorplanBoundaryDrawing(false, false);
         this.commonService.session.data.floorplanBoundaryField = 'None';
         this.commonService.session.data.floorplanBoundaries = [];
+        this.unlockedStagedFloorplanRooms.clear();
         this.SelectedFloorplanBoundaryField = 'None';
-        this.floorplanBoundaries = [];
+        this.syncFloorplanRoomStaging([]);
         this.clearAllFloorplanBoundaryPositions();
         this.layers.floorplanBoundaries.clearLayers();
+        this.layers.floorplanBoundaryLabels.clearLayers();
         this.removeFloorplanBoundaryLayersFromMap();
         this.floorplanBoundaryLayersById = Object.create(null);
         this.floorplanBoundaryMessage = '';
@@ -2729,6 +2859,8 @@ export class MapComponent extends BaseComponentDirective implements OnInit, Mico
 
         this.onManualPositioningChange('Off');
         this.floorplanBoundaryEditorMode = mode;
+        this.floorplanBoundaryMoveHandles.remove();
+        this.setHoveredFloorplanBoundary(null);
         this.floorplanBoundaryError = '';
         this.floorplanBoundaryWarning = '';
         this.floorplanBoundaryDraftLabel = '';
@@ -2739,6 +2871,7 @@ export class MapComponent extends BaseComponentDirective implements OnInit, Mico
         this.floorplanBoundaryDoubleClickZoomWasEnabled = this.lmap.doubleClickZoom.enabled();
         this.lmap.dragging.disable();
         this.lmap.doubleClickZoom.disable();
+        this.floorplanBoundaryReturnToSettings = this.NodeMapSettingsExportDialogSettings.isVisible;
         this.NodeMapSettingsExportDialogSettings.setVisibility(false);
         return true;
     }
@@ -3047,6 +3180,73 @@ export class MapComponent extends BaseComponentDirective implements OnInit, Mico
         this.floorplanBoundaryRejectedEdgeLayer.addTo(this.lmap);
     }
 
+    onFloorplanBoundaryContextMenu(event: MouseEvent): void {
+        if (!this.lmap?.hasLayer(this.layers.floorplanBoundaries) || this.floorplanBoundaryEditorMode !== 'idle') {
+            return;
+        }
+        const position = this.lmap.mouseEventToContainerPoint(event);
+        const boundary = this.findFloorplanBoundaryAt(position);
+        if (boundary) {
+            event.preventDefault();
+            this.openFloorplanBoundaryMenu(boundary, position);
+        }
+    }
+
+    private findFloorplanBoundaryAt(position: L.Point): FloorplanBoundary | undefined {
+        const point = this.latLngToFloorplanPoint(this.lmap.containerPointToLatLng(position));
+        return [...this.floorplanBoundaries, ...this.floorplanStagedRooms].reverse()
+            .find(candidate => floorplanPointInPolygon(point, candidate.vertices));
+    }
+
+    private setHoveredFloorplanBoundary(id: string | null): void {
+        if (this.hoveredFloorplanBoundaryId !== id) {
+            this.hoveredFloorplanBoundaryId = id;
+            this.refreshFloorplanBoundaryMoveHandle();
+        }
+    }
+
+    private refreshFloorplanBoundaryMoveHandle(): void {
+        const id = this.draggedFloorplanBoundaryId ?? this.pressedFloorplanBoundaryId ?? this.hoveredFloorplanBoundaryId;
+        const handle = id ? this.floorplanBoundaryMoveHandlesById.get(id) : undefined;
+        if (handle && this.floorplanBoundaryMoveHandles.hasLayer(handle)) {
+            return;
+        }
+        this.floorplanBoundaryMoveHandles.clearLayers();
+        if (handle) {
+            this.floorplanBoundaryMoveHandles.addLayer(handle);
+        }
+    }
+
+    private openFloorplanBoundaryMenu(boundary: FloorplanBoundary, point: L.Point): void {
+        if (this.floorplanBoundaryEditorMode !== 'idle' || !this.floorplanBoundaryMenuTrigger) {
+            return;
+        }
+        this.floorplanBoundaryMenuTarget = boundary;
+        this.floorplanBoundaryMenuPosition = { x: point.x, y: point.y };
+        this.cdref.detectChanges();
+        this.floorplanBoundaryMenuTrigger.openMenu();
+    }
+
+    isFloorplanBoundaryPinned(boundary: FloorplanBoundary): boolean {
+        return boundary.pinned !== false && !this.unlockedStagedFloorplanRooms.has(boundary.id);
+    }
+
+    toggleFloorplanBoundaryPin(boundary: FloorplanBoundary): void {
+        const pinned = !this.isFloorplanBoundaryPinned(boundary);
+        if (this.floorplanStagedRooms.some(room => room.id === boundary.id)) {
+            if (pinned) {
+                this.unlockedStagedFloorplanRooms.delete(boundary.id);
+            } else {
+                this.unlockedStagedFloorplanRooms.add(boundary.id);
+            }
+            this.rebuildFloorplanBoundaryLayers();
+            this.addFloorplanBoundaryLayersToMap();
+        } else {
+            this.storeFloorplanBoundary({ ...boundary, pinned });
+            this.reconcileFloorplanBoundaryPlacements(new Set<string>(), false, false);
+        }
+    }
+
     beginEditFloorplanBoundary(boundary: FloorplanBoundary): void {
         if (!boundary || !this.beginFloorplanBoundaryInteraction('editing')) {
             return;
@@ -3058,16 +3258,144 @@ export class MapComponent extends BaseComponentDirective implements OnInit, Mico
         this.floorplanBoundaryEditingId = String(boundary.id);
         this.floorplanBoundaryDraftLabel = boundary.label;
         this.floorplanBoundaryDraftVertices = boundary.vertices.map(vertex => ({ ...vertex }));
-        this.floorplanBoundaryMessage = 'Drag vertex handles or click a midpoint to reshape the boundary, then save.';
+        this.floorplanBoundaryMessage = 'Drag a corner or add a point. Click outside the boundary to save.';
         this.renderFloorplanBoundaryEditHandles();
+        this.lmap.on('click', this.floorplanBoundaryEditClickHandler);
+    }
+
+    private createFloorplanBoundaryMoveHandle(boundary: FloorplanBoundary, layer: L.Polygon, label: L.Tooltip): L.Marker {
+        const map = this.lmap;
+        const fullWidth = 56;
+        const height = 24;
+        const corner = layer.getBounds().getNorthEast();
+        const origin = this.latLngToFloorplanPoint(corner);
+        const labelOrigin = this.latLngToFloorplanPoint(label.getLatLng());
+        const enabled = !this.isFloorplanBoundaryPinned(boundary);
+        const tooltip = enabled
+            ? 'Drag this handle to move the boundary. Click to pin it.'
+            : 'Boundary pinned. Click to enable dragging.';
+        const handle = marker(corner, {
+            draggable: enabled,
+            keyboard: true,
+            autoPanOnFocus: false,
+            zIndexOffset: 1000,
+            title: tooltip,
+            icon: L.divIcon({
+                className: 'map-boundary-move-handle',
+                html: '<i class="pi pi-arrows-alt" aria-hidden="true"></i><span>Drag</span>',
+                iconSize: [fullWidth, height],
+                iconAnchor: [fullWidth, 0]
+            })
+        });
+        const updateHandleSize = () => {
+            const element = handle.getElement();
+            const text = element?.querySelector('span');
+            if (!element || !text) {
+                return;
+            }
+            const bounds = layer.getBounds();
+            const boundaryWidth = map.latLngToLayerPoint(bounds.getNorthEast()).x
+                - map.latLngToLayerPoint(bounds.getNorthWest()).x;
+            const compact = boundaryWidth < fullWidth;
+            const width = compact ? height : fullWidth;
+            text.hidden = compact;
+            element.style.width = `${width}px`;
+            element.style.marginLeft = `-${width}px`;
+        };
+        const toggleDragging = () => this.zone.run(() => {
+            const hadFocus = document.activeElement === handle.getElement();
+            this.toggleFloorplanBoundaryPin(boundary);
+            if (hadFocus) {
+                this.floorplanBoundaryMoveHandlesById.get(boundary.id)?.getElement()?.focus({ preventScroll: true });
+            }
+        });
+        handle.on('add', () => {
+            updateHandleSize();
+            map.on('zoomend', updateHandleSize);
+            const element = handle.getElement();
+            element?.setAttribute('aria-label', `Drag boundary: ${boundary.label}`);
+            element?.setAttribute('aria-pressed', String(enabled));
+            if (element) {
+                element.onpointerdown = (event: PointerEvent) => {
+                    if (enabled && event.isPrimary && event.button === 0) {
+                        this.pressedFloorplanBoundaryId = boundary.id;
+                    }
+                };
+                element.onkeydown = (event: KeyboardEvent) => {
+                    if (event.key === ' ') {
+                        L.DomEvent.stop(event);
+                        toggleDragging();
+                    }
+                };
+            }
+        });
+        handle.on('remove', () => map.off('zoomend', updateHandleSize));
+        handle.on('click', toggleDragging);
+        handle.on('dragstart', () => {
+            this.draggedFloorplanBoundaryId = boundary.id;
+            handle.getElement()?.classList.add('map-boundary-move-handle-dragging');
+        });
+        const translateFromOrigin = (vertex: FloorplanBoundaryPoint): FloorplanBoundaryPoint => {
+            const point = this.latLngToFloorplanPoint(handle.getLatLng());
+            return { x: vertex.x + point.x - origin.x, y: vertex.y + point.y - origin.y };
+        };
+        handle.on('drag', () => {
+            layer.setLatLngs(boundary.vertices.map(vertex => this.floorplanPointToLatLng(translateFromOrigin(vertex))));
+            label.setLatLng(this.floorplanPointToLatLng(translateFromOrigin(labelOrigin)));
+        });
+        handle.on('dragend', () => {
+            this.pressedFloorplanBoundaryId = null;
+            this.draggedFloorplanBoundaryId = null;
+            handle.getElement()?.classList.remove('map-boundary-move-handle-dragging');
+            let vertices: FloorplanBoundaryPoint[];
+            try {
+                vertices = validateFloorplanPolygon(
+                    boundary.vertices.map(translateFromOrigin),
+                    boundary.roomField ? undefined : this.getFloorplanImageCoordinateBounds()
+                );
+            } catch {
+                handle.setLatLng(corner);
+                layer.setLatLngs(boundary.vertices.map(vertex => this.floorplanPointToLatLng(vertex)));
+                label.setLatLng(this.floorplanPointToLatLng(labelOrigin));
+                handle.bindTooltip('Keep the boundary inside the uploaded image.').openTooltip();
+                this.refreshFloorplanBoundaryMoveHandle();
+                return;
+            }
+
+            const moved = { ...boundary, pinned: false, vertices };
+            const field = this.SelectedFloorplanBoundaryField;
+            const roomLabel = normalizeFloorplanBoundaryLabel(boundary.label);
+            for (const node of this.commonService.session.data.nodes) {
+                if (field === 'None' || normalizeFloorplanBoundaryLabel(node[field]) !== roomLabel) {
+                    continue;
+                }
+                const previous = String(node[this.floorplanBoundaryIdField] ?? '') === boundary.id
+                    && this.hasStoredFloorplanBoundaryPosition(node)
+                    ? { x: Number(node[this.floorplanBoundaryXField]), y: Number(node[this.floorplanBoundaryYField]) }
+                    : this.floorplanStagedNodePositions.get(String(node._id));
+                if (previous) {
+                    this.setFloorplanBoundaryPosition(node, moved, translateFromOrigin(previous));
+                }
+            }
+            this.storeFloorplanBoundary(moved);
+            this.unlockedStagedFloorplanRooms.delete(boundary.id);
+            this.reconcileFloorplanBoundaryPlacements();
+            this.cdref.detectChanges();
+        });
+        return handle;
+    }
+
+    isEditingFloorplanRoom(): boolean {
+        return !!this.getFloorplanBoundaryById(this.floorplanBoundaryEditingId)?.roomField;
     }
 
     beginRenameFloorplanBoundary(boundary: FloorplanBoundary): void {
-        if (!boundary) {
+        if (!boundary || boundary.roomField) {
             return;
         }
         this.cancelFloorplanBoundaryDrawing(false, false);
         this.floorplanBoundaryEditorMode = 'renaming';
+        this.floorplanBoundaryReturnToSettings = this.NodeMapSettingsExportDialogSettings.isVisible;
         this.floorplanBoundaryEditingId = String(boundary.id);
         this.floorplanBoundaryDraftLabel = boundary.label;
         this.floorplanBoundaryDraftVertices = boundary.vertices.map(vertex => ({ ...vertex }));
@@ -3097,6 +3425,7 @@ export class MapComponent extends BaseComponentDirective implements OnInit, Mico
             const handle = marker(this.floorplanPointToLatLng(vertex), {
                 draggable: true,
                 keyboard: true,
+                autoPanOnFocus: false,
                 title: `Boundary vertex ${index + 1}`,
                 icon: this.getFloorplanBoundaryHandleIcon(
                     index === this.floorplanBoundarySelectedVertexIndex
@@ -3127,9 +3456,11 @@ export class MapComponent extends BaseComponentDirective implements OnInit, Mico
             };
             const midpointHandle = marker(this.floorplanPointToLatLng(midpoint), {
                 keyboard: true,
+                autoPanOnFocus: false,
                 title: `Add a vertex after point ${index + 1}`,
                 icon: this.getFloorplanBoundaryHandleIcon('map-boundary-midpoint-handle')
             });
+            midpointHandle.on('mousedown', (event: L.LeafletMouseEvent) => event.originalEvent.preventDefault());
             midpointHandle.on('click', () => {
                 this.floorplanBoundaryDraftVertices.splice(index + 1, 0, midpoint);
                 this.floorplanBoundarySelectedVertexIndex = index + 1;
@@ -3168,10 +3499,14 @@ export class MapComponent extends BaseComponentDirective implements OnInit, Mico
         if (!this.canSaveFloorplanBoundary()) {
             return;
         }
-        const sanitizedLabel = String(this.commonService.filterXSS(this.floorplanBoundaryDraftLabel)).trim();
+        const original = this.getFloorplanBoundaryById(this.floorplanBoundaryEditingId);
+        const sanitizedLabel = original?.roomField
+            ? original.label
+            : String(this.commonService.filterXSS(this.floorplanBoundaryDraftLabel)).trim();
         const normalizedLabel = normalizeFloorplanBoundaryLabel(sanitizedLabel);
         const duplicate = this.getFloorplanBoundaries().find(boundary =>
             String(boundary.id) !== String(this.floorplanBoundaryEditingId)
+            && boundary.roomField === original?.roomField
             && normalizeFloorplanBoundaryLabel(boundary.label) === normalizedLabel
         );
         if (!normalizedLabel) {
@@ -3185,33 +3520,30 @@ export class MapComponent extends BaseComponentDirective implements OnInit, Mico
 
         let vertices: FloorplanBoundaryPoint[];
         try {
-            vertices = validateFloorplanPolygon(this.floorplanBoundaryDraftVertices, this.getFloorplanImageCoordinateBounds());
+            vertices = validateFloorplanPolygon(
+                this.floorplanBoundaryDraftVertices,
+                original?.roomField ? undefined : this.getFloorplanImageCoordinateBounds()
+            );
         } catch (error) {
             this.floorplanBoundaryError = error instanceof Error ? error.message : 'Unable to save this boundary.';
             return;
         }
 
-        const boundaries = this.getFloorplanBoundaries().slice();
-        const existingIndex = boundaries.findIndex(boundary => String(boundary.id) === String(this.floorplanBoundaryEditingId));
-        const id = existingIndex >= 0
-            ? boundaries[existingIndex].id
-            : `floorplan-boundary-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
-        const savedBoundary: FloorplanBoundary = { id, label: sanitizedLabel, vertices };
-        if (existingIndex >= 0) {
-            boundaries[existingIndex] = savedBoundary;
-        } else {
-            boundaries.push(savedBoundary);
-        }
-
-        this.commonService.session.data.floorplanBoundaries = boundaries;
-        this.floorplanBoundaries = boundaries;
-        this.cancelFloorplanBoundaryDrawing(false, false);
-        this.rebuildFloorplanBoundaryLayers();
-        this.addFloorplanBoundaryLayersToMap();
-        this.reconcileFloorplanBoundaryPlacements(new Set<string>([String(id)]), false, true);
+        const id = original?.id ?? `floorplan-boundary-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+        const pinned = original ? this.isFloorplanBoundaryPinned(original) : true;
+        this.storeFloorplanBoundary({ ...original, id, label: sanitizedLabel, vertices, pinned });
+        this.unlockedStagedFloorplanRooms.delete(id);
+        this.cancelFloorplanBoundaryDrawing(false);
+        this.reconcileFloorplanBoundaryPlacements(new Set<string>([id]));
         this.floorplanBoundaryMessage = `Saved boundary “${sanitizedLabel}” and placed matching nodes.`;
         this.floorplanBoundaryError = '';
-        this.NodeMapSettingsExportDialogSettings.setVisibility(true);
+    }
+
+    private storeFloorplanBoundary(boundary: FloorplanBoundary): void {
+        const saved = this.getFloorplanBoundaries().slice();
+        const index = saved.findIndex(candidate => candidate.id === boundary.id);
+        saved[index < 0 ? saved.length : index] = boundary;
+        this.commonService.session.data.floorplanBoundaries = saved;
     }
 
     deleteFloorplanBoundary(boundary: FloorplanBoundary): void {
@@ -3221,15 +3553,14 @@ export class MapComponent extends BaseComponentDirective implements OnInit, Mico
         this.cancelFloorplanBoundaryDrawing(false, false);
         this.commonService.session.data.floorplanBoundaries = this.getFloorplanBoundaries()
             .filter(candidate => String(candidate.id) !== String(boundary.id));
-        this.floorplanBoundaries = this.commonService.session.data.floorplanBoundaries;
-        this.rebuildFloorplanBoundaryLayers();
-        this.addFloorplanBoundaryLayersToMap();
-        this.reconcileFloorplanBoundaryPlacements(new Set<string>(), false, true);
+        this.reconcileFloorplanBoundaryPlacements();
         this.floorplanBoundaryMessage = `Deleted boundary “${boundary.label}”.`;
     }
 
     cancelFloorplanBoundaryDrawing(showMessage: boolean = true, returnToSettings: boolean = true): void {
         const wasActive = this.floorplanBoundaryEditorMode !== 'idle';
+        const reopenSettings = wasActive && returnToSettings && this.floorplanBoundaryReturnToSettings;
+        this.floorplanBoundaryReturnToSettings = false;
         this.detachFloorplanBoundaryDrawingListeners();
         if (this.floorplanBoundaryPreviewLayer) {
             this.floorplanBoundaryPreviewLayer.remove();
@@ -3265,7 +3596,7 @@ export class MapComponent extends BaseComponentDirective implements OnInit, Mico
             this.rebuildFloorplanBoundaryLayers();
             this.addFloorplanBoundaryLayersToMap();
         }
-        if (wasActive && returnToSettings) {
+        if (reopenSettings) {
             this.NodeMapSettingsExportDialogSettings.setVisibility(true);
         }
     }
@@ -3275,6 +3606,7 @@ export class MapComponent extends BaseComponentDirective implements OnInit, Mico
             return;
         }
         this.lmap.off('click', this.floorplanBoundaryMapClickHandler);
+        this.lmap.off('click', this.floorplanBoundaryEditClickHandler);
         this.lmap.off('dblclick', this.floorplanBoundaryMapDoubleClickHandler);
         const container = this.lmap.getContainer();
         container.classList.remove('map-boundary-freehand-active');
@@ -3397,7 +3729,7 @@ export class MapComponent extends BaseComponentDirective implements OnInit, Mico
         });
     }
 
-    onDataChange(event) {
+    onDataChange(event, fitInitialView: boolean = false) {
         if (!this.initialSettingsLoaded && !this.applyingSettings) {
             return;
         }
@@ -3435,7 +3767,9 @@ export class MapComponent extends BaseComponentDirective implements OnInit, Mico
             that.drawLinks();
             that.resetStack();
             that.refreshManualPositionControls();
-            that.centerMap()
+            if (fitInitialView) {
+                that.centerMap();
+            }
             that.autoExpandSelectedNode();
             that.markMapRendered();
             }, false);
@@ -4618,7 +4952,7 @@ export class MapComponent extends BaseComponentDirective implements OnInit, Mico
 
         //User Layers:
         Object.keys(this.layers)
-            .filter(l => !this.commonService.includes(['countries', 'states', 'counties', 'countriesLabels', 'statesLabels', 'countiesLabels', 'satellite', 'basemap', 'userGeoJSON', 'floorplanImage', 'floorplanBoundaries', 'links', 'nodes'], l))
+            .filter(l => !this.commonService.includes(['countries', 'states', 'counties', 'countriesLabels', 'statesLabels', 'countiesLabels', 'satellite', 'basemap', 'userGeoJSON', 'floorplanImage', 'floorplanBoundaries', 'floorplanBoundaryLabels', 'links', 'nodes'], l))
             .forEach(l => this.layers[l].bringToFront());
 
 
@@ -4898,7 +5232,7 @@ export class MapComponent extends BaseComponentDirective implements OnInit, Mico
         //Data|Country
         //this.SelectedExposureAddress = this.commonService.session.style.widgets['map-field-exposure-address'];
 
-        this.onDataChange(undefined);
+        this.onDataChange(undefined, !this.initialSettingsLoaded);
 
 
         //Nodes|Collapsing
@@ -4939,6 +5273,11 @@ export class MapComponent extends BaseComponentDirective implements OnInit, Mico
         this.cancelFloorplanBoundaryDrawing(false, false);
         if (this.lmap) {
             this.lmap.off('click', this.manualMapClickHandler);
+            const container = this.lmap.getContainer();
+            container.removeEventListener('pointermove', this.floorplanBoundaryPointerMove);
+            container.removeEventListener('pointerleave', this.floorplanBoundaryPointerLeave);
+            container.ownerDocument.removeEventListener('pointerup', this.floorplanBoundaryPointerUp);
+            container.ownerDocument.removeEventListener('pointercancel', this.floorplanBoundaryPointerUp);
         }
         this.destroy$.next();
         this.destroy$.complete();
@@ -4958,6 +5297,7 @@ class MapLayers {
     userGeoJSON: L.GeoJSON<any> = geoJSON();
     floorplanImage: ImageOverlay | null = null;
     floorplanBoundaries: FeatureGroup = featureGroup();
+    floorplanBoundaryLabels: FeatureGroup = featureGroup();
     countriesLabels: FeatureGroup = featureGroup();
     statesLabels: FeatureGroup = featureGroup();
     countiesLabels: FeatureGroup = featureGroup();

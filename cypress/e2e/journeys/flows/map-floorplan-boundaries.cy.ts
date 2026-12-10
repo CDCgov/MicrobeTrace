@@ -183,6 +183,110 @@ const boundaryRow = (label: string): Cypress.Chainable<JQuery<HTMLElement>> =>
     .parents('.map-boundary-list-item');
 
 describe('Journey Flow - Image floorplan labeled boundaries', () => {
+  it('keeps the viewport stable, allows repeated drags until pinned, and saves edits on an outside click', () => {
+    setupImageBoundaryMap();
+    cy.window().then((win: unknown) => {
+      const map = (win as WinWithMap).commonService.visuals.gisMap;
+      cy.spy(map.lmap, 'fitBounds').as('fitMap');
+      map.container.emit('resize');
+      const toolbar = (win as Window).document.getElementById('top-toolbar');
+      const dashboard = toolbar?.closest('.m-content') as HTMLElement;
+      dashboard.scrollTop = 100;
+      expect(dashboard.scrollTop).to.equal(0);
+      expect(toolbar?.getBoundingClientRect().top).to.be.at.least(0);
+    });
+    selectBoundaryField('None');
+    selectBoundaryField('Profession');
+    cy.get('@fitMap').should('not.have.been.called');
+    cy.closeSettingsPane('Geospatial Settings');
+    cy.get('#centerMapButton').click();
+    cy.get('@fitMap').should('have.been.calledOnce');
+    cy.get('.map-floorplan-boundary').should(($boundaries) => {
+      expect([...$boundaries].map(boundary => boundary.getAttribute('aria-label')))
+        .to.deep.equal(['Boundary: Education', 'Boundary: Healthcare']);
+    });
+    cy.window().should((win: unknown) => {
+      const map = (win as WinWithMap).commonService.visuals.gisMap;
+      expect(map.nodes.filter((node: any) => node._lon > 80 && Number.isFinite(node._lat))).to.have.length(4);
+    });
+
+    const room = '[aria-label="Boundary: Education"]';
+    const dragHandle = '.map-boundary-move-handle';
+    const hoverRoom = () => cy.get(room).then(($room) => {
+      const view = $room[0].ownerDocument.defaultView as Window & typeof globalThis;
+      const bounds = $room[0].getBoundingClientRect();
+      view.document.querySelector('.mapStyle')!.dispatchEvent(new view.PointerEvent('pointermove', {
+        clientX: bounds.x + bounds.width / 2,
+        clientY: bounds.y + bounds.height / 2,
+      }));
+    });
+    const leaveRoom = () => cy.get('.mapStyle').trigger('pointerleave');
+    cy.get(dragHandle).should('not.exist');
+    hoverRoom();
+    cy.get(dragHandle).should('have.attr', 'aria-pressed', 'false');
+    cy.get(dragHandle).should('have.attr', 'title', 'Boundary pinned. Click to enable dragging.');
+    cy.get(dragHandle).should('contain.text', 'Drag').find('.pi-arrows-alt').should('exist');
+    cy.get(dragHandle).find('span').should('be.visible');
+    let initialZoom: number;
+    cy.window().then((win: unknown) => {
+      const map = (win as WinWithMap).commonService.visuals.gisMap.lmap;
+      initialZoom = map.getZoom();
+      map.setZoom(initialZoom - 2, { animate: false });
+    });
+    cy.get(dragHandle).find('span').should('not.be.visible');
+    cy.get(dragHandle).find('.pi-arrows-alt').should('be.visible');
+    cy.get(dragHandle).should('have.attr', 'title', 'Boundary pinned. Click to enable dragging.');
+    cy.window().then((win: unknown) => {
+      (win as WinWithMap).commonService.visuals.gisMap.lmap.setZoom(initialZoom, { animate: false });
+    });
+    cy.get(dragHandle).find('span').should('be.visible');
+    cy.get(dragHandle).click();
+    cy.get(dragHandle).should('have.attr', 'aria-pressed', 'true');
+    [48, 36].forEach((x) => {
+      cy.window().then((win: unknown) => {
+        const map = (win as WinWithMap).commonService.visuals.gisMap;
+        const handle = map.floorplanBoundaryMoveHandles.getLayers()[0];
+        handle.fire('dragstart');
+        handle.setLatLng(map.floorplanPointToLatLng({ x, y: 48 })).fire('drag');
+      });
+      leaveRoom();
+      cy.get(dragHandle).should('have.class', 'map-boundary-move-handle-dragging');
+      cy.window().then((win: unknown) => {
+        const map = (win as WinWithMap).commonService.visuals.gisMap;
+        map.floorplanBoundaryMoveHandles.getLayers()[0].fire('dragend');
+      });
+      cy.get(dragHandle).should('not.exist');
+      hoverRoom();
+      cy.get(dragHandle).should('have.attr', 'aria-pressed', 'true');
+    });
+    cy.get(dragHandle).click();
+    cy.get(dragHandle).should('have.attr', 'aria-pressed', 'false');
+    leaveRoom();
+    cy.get(dragHandle).should('not.exist');
+    cy.get(room).rightclick({ force: true });
+    cy.contains('[role="menuitem"]', 'Edit size and shape').click();
+    cy.get('.map-boundary-midpoint-handle').first().click({ force: true });
+    cy.get('.map-boundary-vertex-handle').should('have.length', 5);
+    fireBoundaryPoint({ x: 4, y: 4 });
+    cy.get('[aria-label="Boundary editor"]').should('not.exist');
+    cy.window().its('commonService.session.data.floorplanBoundaries').should((boundaries) => {
+      expect(boundaries).to.have.length(1);
+      expect(boundaries[0]).to.include({ label: 'Education', roomField: 'Profession', pinned: true });
+    });
+    cy.get('@fitMap').should('have.been.calledOnce');
+
+    openMapSettingsDialog();
+    openCustomMapTab();
+    cy.get('@mapSettings').find('#map-floorplan-boundary-show-hide').contains('Hide').click();
+    cy.get('.map-floorplan-boundary').should('not.exist');
+    cy.get('.map-floorplan-boundary-label').should('have.length', 2);
+    cy.get('@mapSettings').find('#map-floorplan-boundary-labels-show-hide').contains('Hide').click();
+    cy.get('.map-floorplan-boundary-label').should('not.exist');
+    cy.get('@mapSettings').find('#map-floorplan-boundary-show-hide').contains('Show').click();
+    cy.get('.map-floorplan-boundary').should('have.length', 2);
+    cy.get('.map-floorplan-boundary-label').should('not.exist');
+  });
+
   it('draws a polygon, keeps placements stable, honors manual precedence, and restores the saved session', () => {
     const sessionFileBase = `cypress_floorplan_boundaries_${Date.now()}`;
     const sessionFilePath = `${Cypress.config('downloadsFolder')}/${sessionFileBase}.microbetrace`;
@@ -191,7 +295,7 @@ describe('Journey Flow - Image floorplan labeled boundaries', () => {
     setupImageBoundaryMap();
     drawPolygon(' healthcare ');
 
-    cy.get('@mapSettings').should('contain.text', '2 matched / 2 unmatched');
+    cy.get('@mapSettings').should('contain.text', '2 assigned / 2 staged / 0 unmatched');
     boundaryRow('healthcare').should('exist');
     assertGeneratedInsideRectangle(healthcareNodeIds);
     assertNoGeneratedPosition(educationNodeIds);
@@ -287,7 +391,7 @@ describe('Journey Flow - Image floorplan labeled boundaries', () => {
 
     setupImageBoundaryMap();
     drawFreehand('Education');
-    cy.get('@mapSettings').should('contain.text', '2 matched / 2 unmatched');
+    cy.get('@mapSettings').should('contain.text', '2 assigned / 2 staged / 0 unmatched');
     assertGeneratedInsideRectangle(educationNodeIds);
 
     cy.window().then((win: unknown) => {

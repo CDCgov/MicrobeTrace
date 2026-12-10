@@ -7,6 +7,8 @@ export interface FloorplanBoundary {
     id: string;
     label: string;
     vertices: FloorplanBoundaryPoint[];
+    roomField?: string;
+    pinned?: boolean;
 }
 
 export interface FloorplanBoundaryBounds {
@@ -19,9 +21,69 @@ export interface FloorplanBoundaryBounds {
 export type FloorplanTriangle = [FloorplanBoundaryPoint, FloorplanBoundaryPoint, FloorplanBoundaryPoint];
 
 const EPSILON = 1e-8;
+const roomLabelOrder = new Intl.Collator('en', { numeric: true, sensitivity: 'base' });
 
 export function normalizeFloorplanBoundaryLabel(value: any): string {
     return String(value ?? '').trim().toLowerCase();
+}
+
+export function createFloorplanRoomStaging(
+    nodes: ReadonlyArray<Record<string, unknown>>,
+    field: string,
+    image: FloorplanBoundaryBounds,
+    savedLabels: ReadonlySet<string>
+): { boundaries: FloorplanBoundary[]; positions: Map<string, FloorplanBoundaryPoint> } {
+    const groups = new Map<string, { label: string; nodeIds: string[] }>();
+    for (const node of nodes) {
+        const label = String(node[field] ?? '').trim();
+        const key = normalizeFloorplanBoundaryLabel(label);
+        if (!key || node._id == null) {
+            continue;
+        }
+        const group = groups.get(key) ?? { label, nodeIds: [] };
+        group.nodeIds.push(String(node._id));
+        groups.set(key, group);
+    }
+
+    const rooms = [...groups.entries()].sort(([left], [right]) =>
+        roomLabelOrder.compare(left, right) || left.localeCompare(right, 'en')
+    );
+    const boundaries: FloorplanBoundary[] = [];
+    const positions = new Map<string, FloorplanBoundaryPoint>();
+    const height = image.maxY - image.minY;
+    const size = Math.max(image.maxX - image.minX, height) / 8;
+    const gap = size / 3;
+    const stride = size + gap;
+    const rows = Math.max(1, Math.floor((height + gap) / stride));
+    const columns = Math.ceil(rooms.length / rows);
+
+    rooms.forEach(([key, { label, nodeIds }], index) => {
+        if (savedLabels.has(key)) {
+            return;
+        }
+        const left = image.maxX + gap + (index % columns) * stride;
+        const top = image.maxY - Math.floor(index / columns) * stride;
+        boundaries.push({
+            id: `floorplan-room:${JSON.stringify([field, key])}`,
+            label,
+            roomField: field,
+            vertices: [
+                { x: left, y: top },
+                { x: left + size, y: top },
+                { x: left + size, y: top - size },
+                { x: left, y: top - size }
+            ]
+        });
+        const nodeColumns = Math.ceil(Math.sqrt(nodeIds.length));
+        const nodeRows = Math.ceil(nodeIds.length / nodeColumns);
+        nodeIds.forEach((id, nodeIndex) => {
+            positions.set(id, {
+                x: left + size * ((nodeIndex % nodeColumns + 1) / (nodeColumns + 1)),
+                y: top - size * ((Math.floor(nodeIndex / nodeColumns) + 1) / (nodeRows + 1))
+            });
+        });
+    });
+    return { boundaries, positions };
 }
 
 export function floorplanPointsEqual(a: FloorplanBoundaryPoint, b: FloorplanBoundaryPoint): boolean {
@@ -282,7 +344,7 @@ export function triangulateFloorplanPolygon(vertices: FloorplanBoundaryPoint[]):
 
 export function validateFloorplanPolygon(
     vertices: FloorplanBoundaryPoint[],
-    bounds: FloorplanBoundaryBounds
+    bounds?: FloorplanBoundaryBounds
 ): FloorplanBoundaryPoint[] {
     if (!Array.isArray(vertices) || vertices.some(vertex => !Number.isFinite(Number(vertex?.x)) || !Number.isFinite(Number(vertex?.y)))) {
         throw new Error('Boundary points must contain finite coordinates.');
@@ -292,7 +354,7 @@ export function validateFloorplanPolygon(
     if (cleaned.length < 3) {
         throw new Error('A boundary must contain at least three distinct points.');
     }
-    if (cleaned.some(vertex => vertex.x < bounds.minX - EPSILON
+    if (bounds && cleaned.some(vertex => vertex.x < bounds.minX - EPSILON
         || vertex.x > bounds.maxX + EPSILON
         || vertex.y < bounds.minY - EPSILON
         || vertex.y > bounds.maxY + EPSILON)) {
