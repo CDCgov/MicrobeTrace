@@ -1,4 +1,4 @@
-import{Hs as wp,Si as _t,So as nn,ft as Gn,wo as nt}from"./chunk-BeX4pwOM.js";_t.line={worldUnits:{value:1},linewidth:{value:1},resolution:{value:new nt},dashOffset:{value:0},dashScale:{value:1},dashSize:{value:1},gapSize:{value:1}};Gn.line={uniforms:wp.merge([_t.common,_t.fog,_t.line]),vertexShader:`
+import{Hs as wp,Si as _t,So as nn,ft as Gn,wo as nt}from"./chunk-GfJKYXFg.js";_t.line={worldUnits:{value:1},linewidth:{value:1},resolution:{value:new nt},dashOffset:{value:0},dashScale:{value:1},dashSize:{value:1},gapSize:{value:1}};Gn.line={uniforms:wp.merge([_t.common,_t.fog,_t.line]),vertexShader:`
 		#include <common>
 		#include <color_pars_vertex>
 		#include <fog_pars_vertex>
