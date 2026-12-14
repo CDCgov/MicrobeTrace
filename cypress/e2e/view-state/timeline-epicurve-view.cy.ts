@@ -4,7 +4,11 @@ import {
   selectEpiCurveDropdown,
   setEpiCurveSeriesCumulative,
 } from '../../support/epi-curve-helpers';
-import { visitAppAndAcceptEula } from '../../support/journey-helpers';
+import {
+  goToEpiCurveView,
+  setGlobalLinkThreshold,
+  visitAppAndAcceptEula,
+} from '../../support/journey-helpers';
 
 describe('Epi Curve / Timeline View', () => {
     const selectors = {
@@ -15,10 +19,8 @@ describe('Epi Curve / Timeline View', () => {
   
     beforeEach(() => {
       visitAppAndAcceptEula({ skipDemoSession: false, dismissWelcomeOverlay: true });
-  
-      cy.contains('button', 'View').click();
-      cy.contains('button[mat-menu-item]', 'Epi Curve').click();
-  
+      goToEpiCurveView();
+
       cy.get(selectors.container, { timeout: 15000 }).should('be.visible');
     });
   
@@ -150,24 +152,16 @@ describe('Epi Curve / Timeline View', () => {
 
         let expectedClusterCount = 2
         cy.contains('#global-settings-modal .nav-link', 'Filtering').click();
-        for (let i = 0; i < 6; i++) {
-          cy.get('#link-threshold').type('{uparrow}');
-        }
-
-        cy.wait(2000);
-        cy.window().then((win: any) => {
-          expect(win.commonService.session.style.widgets['link-threshold']).to.eq(22);
-          expect(win.commonService.session.data.clusters.length).to.eq(expectedClusterCount)
-        });
+        setGlobalLinkThreshold(22);
+        cy.window()
+          .its('commonService.session.data.clusters')
+          .should('have.length', expectedClusterCount);
 
         cy.get('#epiCurveSVG .epiCurve-epi-curve circle')
-          .its('length')
-          .then((count) => {
-            expect(count).to.be.eq(expectedClusterCount);
-          });
+          .should('have.length', expectedClusterCount);
 
         cy.get('#epiCurveSVG .epiCurve-epi-curve rect')
-          .then(($rects) => {
+          .should(($rects) => {
             const rectFills = [...$rects]
               .map((c) => c.getAttribute('fill') || '')
               .filter(Boolean)
@@ -176,25 +170,17 @@ describe('Epi Curve / Timeline View', () => {
             expect(rectFills.some((fill) => fill === '#b732cc' || fill === 'rgb(183,50,204)' || fill === 'rgb(183, 50, 204)')).to.equal(false);
           });
         
-        for (let i = 0; i < 8; i++) {
-          cy.get('#link-threshold').type('{downarrow}');
-        }
-
-        cy.wait(2000);
-        cy.window().then((win: any) => {
-          expectedClusterCount = 4
-          expect(win.commonService.session.style.widgets['link-threshold']).to.eq(14);
-          expect(win.commonService.session.data.clusters.length).to.eq(expectedClusterCount)
-        });
+        expectedClusterCount = 4
+        setGlobalLinkThreshold(14);
+        cy.window()
+          .its('commonService.session.data.clusters')
+          .should('have.length', expectedClusterCount);
 
         cy.get('#epiCurveSVG .epiCurve-epi-curve circle')
-          .its('length')
-          .then((count) => {
-            expect(count).to.be.eq(expectedClusterCount);
-          });
+          .should('have.length', expectedClusterCount);
 
         cy.get('#epiCurveSVG .epiCurve-epi-curve rect')
-          .then(($rects) => {
+          .should(($rects) => {
             const rectFills = [...$rects]
               .map((c) => c.getAttribute('fill') || '')
               .filter(Boolean)
@@ -227,31 +213,20 @@ describe('Epi Curve / Timeline View', () => {
 
         cy.contains('#global-settings-modal .nav-link', 'Filtering').click();
         const expectedClusterCount = 4;
-        let initialThreshold = 0;
         cy.window().then((win: any) => {
-          initialThreshold = Number(win.commonService.session.style.widgets['link-threshold']);
+          const initialThreshold = Number(win.commonService.session.style.widgets['link-threshold']);
           expect(initialThreshold).to.be.greaterThan(2);
+          setGlobalLinkThreshold(initialThreshold - 2);
         });
-        cy.get('#link-threshold').then(($input) => {
-          cy.wrap($input)
-            .invoke('val', String(initialThreshold - 2))
-            .trigger('input')
-            .trigger('change');
-        });
-
-        cy.window().should((win: any) => {
-          expect(win.commonService.session.style.widgets['link-threshold']).to.eq(initialThreshold - 2);
-          expect(win.commonService.session.data.clusters.length).to.eq(expectedClusterCount)
-        });
+        cy.window()
+          .its('commonService.session.data.clusters')
+          .should('have.length', expectedClusterCount);
 
         cy.get('#epiCurveSVG .epiCurve-epi-curve circle')
-          .its('length')
-          .then((count) => {
-            expect(count).to.be.eq(expectedClusterCount);
-          });
+          .should('have.length', expectedClusterCount);
 
         cy.get('#epiCurveSVG .epiCurve-epi-curve rect')
-          .then(($rects) => {
+          .should(($rects) => {
             const rectFills = [...$rects]
               .map((c) => c.getAttribute('fill') || '')
               .filter(Boolean)
@@ -267,7 +242,7 @@ describe('Epi Curve / Timeline View', () => {
           .trigger('input')
           .trigger('change');
         cy.get('#epiCurveSVG .epiCurve-epi-curve rect')
-          .then(($rects) => {
+          .should(($rects) => {
             const rectFills = [...$rects]
               .map((c) => c.getAttribute('fill') || '')
               .filter(Boolean)
@@ -553,7 +528,7 @@ describe('Epi Curve / Timeline View', () => {
         .should('contain.text', `Date (${binSizeLabel} Bins)`);
 
       cy.get('#epiCurveSVG .epiCurve-epi-curve rect')
-        .then(($rects) => {
+        .should(($rects) => {
           const nextRectCount = $rects.length;
           const nextFirstRectWidth = Number($rects.first().attr('width') || 0);
 
@@ -613,7 +588,7 @@ describe('Epi Curve / Timeline View', () => {
         }
       }
 
-      cy.get('#epiCurveSVG .epiCurve-epi-curve rect').then(($rects) => {
+      cy.get('#epiCurveSVG .epiCurve-epi-curve rect').should(($rects) => {
         const nextHeights = [...$rects].map((rect) => Number(rect.getAttribute('height') || 0));
         expect(nextHeights.length, 'rect count after cumulative toggle').to.be.greaterThan(1);
         expect(nextHeights.length, 'rect count should stay stable after cumulative toggle').to.equal(previousHeights.length);

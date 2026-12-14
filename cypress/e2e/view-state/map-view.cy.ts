@@ -618,16 +618,13 @@ describe('Map View', () => {
       });
       cy.wait(500);
 
-      cy.window().then((win: any) => {
+      cy.window().should((win: any) => {
         const lmap = win.commonService.visuals.gisMap.lmap;
         const c = lmap.getCenter();
         newCenter = { lat: c.lat, lng: c.lng };
-        const latDiff = Math.abs(newCenter.lat - initialCenter.lat);
-        const lngDiff = Math.abs(newCenter.lng - initialCenter.lng);
-        expect(
-          latDiff < 0.1 && lngDiff < 0.1,
-          `center restored from ${JSON.stringify(initialCenter)} to ${JSON.stringify(newCenter)}`,
-        ).to.equal(true);
+        const zoom = lmap.getZoom();
+        const pixelDiff = lmap.project(newCenter, zoom).distanceTo(lmap.project(initialCenter, zoom));
+        expect(pixelDiff, 'center difference in rendered map pixels').to.be.at.most(1.5);
       })
     });
 
