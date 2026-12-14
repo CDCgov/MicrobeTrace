@@ -33,6 +33,10 @@
   position: relative;
 }
 
+.map-boundary-menu-anchor {
+  position: absolute;
+}
+
 .map-boundary-editor-toolbar {
   background: rgba(255, 255, 255, .97);
   border: 1px solid #9aa7b2;
@@ -250,6 +254,40 @@
   font-weight: 600;
   padding: 2px 5px;
   pointer-events: none;
+}
+
+:host ::ng-deep .map-floorplan-boundary:focus-visible {
+  outline: 2px solid #1f6f8b;
+}
+
+:host ::ng-deep .map-boundary-move-handle {
+  align-items: center;
+  background: #fff;
+  border: 1px solid #748492;
+  border-radius: .25rem;
+  box-sizing: border-box;
+  color: #273746;
+  cursor: pointer;
+  display: inline-flex;
+  font: 600 11px/1 system-ui, sans-serif;
+  gap: .25rem;
+  justify-content: center;
+}
+
+:host ::ng-deep .map-boundary-move-handle[aria-pressed='true'] {
+  background: color-mix(in srgb, var(--mt-primary, #005daa) 12%, white);
+  border: 2px solid var(--mt-primary, #005daa);
+  cursor: grab;
+}
+
+:host ::ng-deep .map-boundary-move-handle.map-boundary-move-handle-dragging {
+  box-shadow: 0 0 0 2px var(--mt-primary, #005daa);
+  cursor: grabbing;
+}
+
+:host ::ng-deep .map-boundary-move-handle:focus-visible {
+  outline: 2px solid var(--mt-primary, #005daa);
+  outline-offset: 2px;
 }
 
 :host ::ng-deep .map-boundary-vertex-handle,

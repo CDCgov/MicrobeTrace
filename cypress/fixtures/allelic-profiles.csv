@@ -1,0 +1,7 @@
+sample_id,abcZ,adk,fumC,gdh,pdhC,pgm,region
+ISO-001,1,2,3,4,5,6,North
+ISO-002,1,2,3,4,5,6,South
+ISO-003,1,2,3,4,5,7,North
+ISO-004,1,2,3,4,8,7,East
+ISO-005,9,9,9,9,9,9,West
+ISO-006,9,9,9,9,9,-,West

@@ -1,0 +1,5 @@
+_id,contact_result,contact_result_status,exposure_date,exposure_date_lower,exposure_date_upper,location,location_status,location_precision,sequence,sequence_quality
+case-1,No contact identified,confirmed negative,2026-10-12,2026-10-12,2026-10-12,Atlanta,observed,city,ACGT,pass
+case-2,,not collected,,2026-10-12,2026-10-15,Georgia,observed,state,ACGN,warning
+case-3,,unknown,,,,,withheld,,,not assessed
+case-4,case-9,observed,2026-10-18,,,33.749/-84.388,observed,exact,ACGT,pass

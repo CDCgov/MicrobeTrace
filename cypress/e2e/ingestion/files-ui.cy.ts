@@ -101,7 +101,23 @@ describe('File Handling and Processing', () => {
       .should('have.text', unsafeFileName);
     cy.get('@unsafeFileRow').find('[autofocus]').should('not.exist');
     cy.get('@unsafeFileRow').find('[onfocus]').should('not.exist');
-    cy.get('@unsafeFileRow').find('input[type="radio"]').should('have.length', 8);
+    cy.get('@unsafeFileRow').find('input[type="radio"]').should(($radios) => {
+      expect(
+        [...$radios].map((radio) => radio.getAttribute('data-type')),
+        'available file types',
+      ).to.deep.equal([
+        'link',
+        'node',
+        'allele',
+        'matrix',
+        'fasta',
+        'maple',
+        'newick',
+        'auspice',
+        'geojson',
+        'network',
+      ]);
+    });
     cy.window().its('__mtInjected').should('equal', false);
 
     cy.get('@unsafeFileRow').find('input[data-type="node"]').should('be.checked');

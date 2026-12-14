@@ -1,0 +1,9 @@
+source,target,distance
+A1,A2,1
+A2,A3,1
+A3,A4,1
+A1,A4,1
+B1,B2,1
+B2,B3,1
+B3,B4,1
+B1,B4,1

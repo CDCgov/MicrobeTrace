@@ -20,7 +20,7 @@ const expectedEmbedAssets = [
   'assets/embed/vendor/localforage.min.js',
 ];
 const expectedBasemapAssets = [
-  'assets/maplibre/maplibre-gl-csp-worker.js',
+  'assets/maplibre/maplibre-gl-worker.js',
 ];
 
 if (fs.statSync(distRoot).isFile() && /\.war$/i.test(distRoot)) {

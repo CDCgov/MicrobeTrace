@@ -1,0 +1,73 @@
+sample_id,locus01,locus02,locus03,locus04,locus05,locus06,locus07,locus08,locus09,locus10,locus11,locus12,region,facility,ward,collection_date,specimen,resistance
+DEMO-001,1,1,1,1,1,1,1,1,1,1,1,1,North,North General,ICU,2026-01-05,Blood,Susceptible
+DEMO-002,1,1,1,1,1,1,1,1,1,1,1,1,South,South Medical,Ward A,2026-01-06,Sputum,Susceptible
+DEMO-003,1,1,1,1,1,1,1,1,1,1,1,2,South,South Medical,Ward A,2026-01-08,Sputum,Susceptible
+DEMO-004,1,1,1,1,1,1,1,1,1,1,1,2,South,South Medical,Ward B,2026-01-09,Urine,Susceptible
+DEMO-005,1,1,1,1,1,1,1,1,1,1,2,2,East,East Clinic,Ward B,2026-01-11,Urine,Susceptible
+DEMO-006,1,1,1,1,1,1,1,1,1,1,2,2,East,East Clinic,Ward C,2026-01-12,Blood,Susceptible
+DEMO-007,1,1,1,1,1,1,1,1,1,2,2,2,West,West Health,Ward C,2026-01-14,Blood,Susceptible
+DEMO-008,1,1,1,1,1,1,1,1,1,2,2,2,West,West Health,Outpatient,2026-01-15,Sputum,Susceptible
+DEMO-009,1,1,1,1,1,1,1,1,2,2,2,2,North,North General,Outpatient,2026-01-17,Sputum,Susceptible
+DEMO-010,1,1,1,1,1,1,1,1,2,2,2,2,South,North General,ICU,2026-01-18,Urine,Susceptible
+DEMO-011,1,1,1,1,1,1,1,2,2,2,2,2,South,South Medical,ICU,2026-01-20,Urine,Susceptible
+DEMO-012,1,1,1,1,1,1,1,2,2,2,2,2,South,East Clinic,Ward A,2026-01-21,Blood,Susceptible
+DEMO-013,1,1,1,1,1,1,2,2,2,2,2,2,East,East Clinic,Ward A,2026-01-23,Blood,Susceptible
+DEMO-014,1,1,1,1,1,1,2,2,2,2,2,2,East,East Clinic,Ward B,2026-01-24,Sputum,Susceptible
+DEMO-015,1,1,1,1,1,2,2,2,2,2,2,2,West,West Health,Ward B,2026-01-26,Sputum,Susceptible
+DEMO-016,1,1,1,1,1,2,2,2,2,2,2,2,West,West Health,Ward C,2026-01-27,Urine,Susceptible
+DEMO-017,1,1,1,1,2,2,2,2,2,2,2,2,North,North General,Ward C,2026-01-29,Urine,Susceptible
+DEMO-018,1,1,1,1,2,2,2,2,2,2,2,2,South,North General,Outpatient,2026-01-30,Blood,Susceptible
+DEMO-019,1,1,1,2,2,2,2,2,2,2,2,2,South,South Medical,Outpatient,2026-02-01,Blood,Susceptible
+DEMO-020,1,1,1,2,2,2,2,2,2,2,2,2,South,South Medical,ICU,2026-02-02,Sputum,Susceptible
+DEMO-021,1,1,2,2,2,2,2,2,2,2,2,2,East,East Clinic,ICU,2026-02-04,Sputum,Susceptible
+DEMO-022,1,1,2,2,2,2,2,2,2,2,2,2,East,West Health,Ward A,2026-02-05,Urine,Susceptible
+DEMO-023,1,2,2,2,2,2,2,2,2,2,2,2,West,West Health,Ward A,2026-02-07,Urine,Susceptible
+DEMO-024,1,2,2,2,2,2,2,2,2,2,2,2,West,West Health,Ward B,2026-02-08,Blood,Susceptible
+DEMO-025,2,2,2,2,2,2,2,2,2,2,2,2,North,North General,Ward B,2026-02-10,Blood,MDR
+DEMO-026,2,2,2,2,2,2,2,2,2,2,2,2,South,North General,Ward C,2026-02-11,Sputum,MDR
+DEMO-027,3,1,1,1,1,1,1,2,2,2,2,2,South,South Medical,Ward C,2026-02-13,Sputum,MDR
+DEMO-028,3,1,1,1,1,1,1,2,2,2,2,2,South,South Medical,Outpatient,2026-02-14,Urine,MDR
+DEMO-029,3,3,1,1,1,1,1,2,2,2,2,2,East,East Clinic,Outpatient,2026-02-16,Urine,MDR
+DEMO-030,3,3,1,1,1,1,1,2,2,2,2,2,East,East Clinic,ICU,2026-02-17,Blood,MDR
+DEMO-031,3,3,3,1,1,1,1,2,2,2,2,2,West,West Health,ICU,2026-02-19,Blood,MDR
+DEMO-032,3,3,3,1,1,1,1,2,2,2,2,2,West,North General,Ward A,2026-02-20,Sputum,MDR
+DEMO-033,3,3,3,3,1,1,1,2,2,2,2,2,North,North General,Ward A,2026-02-22,Sputum,MDR
+DEMO-034,3,3,3,3,1,1,1,2,2,2,2,2,South,North General,Ward B,2026-02-23,Urine,MDR
+DEMO-035,3,3,3,3,3,1,1,2,2,2,2,2,South,South Medical,Ward B,2026-02-25,Urine,MDR
+DEMO-036,3,3,3,3,3,1,1,2,2,2,2,2,South,South Medical,Ward C,2026-02-26,Blood,MDR
+DEMO-037,3,3,3,3,3,3,1,2,2,2,2,2,East,East Clinic,Ward C,2026-02-28,Blood,MDR
+DEMO-038,3,3,3,3,3,3,1,2,2,2,2,2,East,East Clinic,Outpatient,2026-03-01,Sputum,MDR
+DEMO-039,3,3,3,3,3,3,3,2,2,2,2,2,West,West Health,Outpatient,2026-03-03,Sputum,MDR
+DEMO-040,3,3,3,3,3,3,3,2,2,2,2,2,West,West Health,ICU,2026-03-04,Urine,MDR
+DEMO-041,2,2,2,2,2,2,2,2,2,2,2,4,North,North General,ICU,2026-03-06,Urine,MDR
+DEMO-042,2,2,2,2,2,2,2,2,2,2,2,4,South,South Medical,Ward A,2026-03-07,Blood,MDR
+DEMO-043,2,2,2,2,2,2,2,2,2,2,4,4,South,South Medical,Ward A,2026-03-09,Blood,MDR
+DEMO-044,2,2,2,2,2,2,2,2,2,2,4,4,South,South Medical,Ward B,2026-03-10,Sputum,MDR
+DEMO-045,2,2,2,2,2,2,2,2,2,4,4,4,East,East Clinic,Ward B,2026-03-12,Sputum,MDR
+DEMO-046,2,2,2,2,2,2,2,2,2,4,4,4,East,East Clinic,Ward C,2026-03-13,Urine,MDR
+DEMO-047,2,2,2,2,2,2,2,2,4,4,4,4,West,West Health,Ward C,2026-03-15,Urine,MDR
+DEMO-048,2,2,2,2,2,2,2,2,4,4,4,4,West,West Health,Outpatient,2026-03-16,Blood,MDR
+DEMO-049,2,2,2,2,2,2,2,4,4,4,4,4,North,North General,Outpatient,2026-03-18,Blood,XDR
+DEMO-050,2,2,2,2,2,2,2,4,4,4,4,4,South,North General,ICU,2026-03-19,Sputum,XDR
+DEMO-051,2,2,2,2,2,2,4,4,4,4,4,4,South,South Medical,ICU,2026-03-21,Sputum,XDR
+DEMO-052,2,2,2,2,2,2,4,4,4,4,4,4,South,East Clinic,Ward A,2026-03-22,Urine,XDR
+DEMO-053,3,3,3,3,3,1,1,2,2,2,2,-,East,East Clinic,Ward A,2026-03-24,Urine,XDR
+DEMO-054,3,3,3,3,3,1,1,2,2,2,2,-,East,East Clinic,Ward B,2026-03-25,Blood,XDR
+DEMO-055,3,3,3,3,3,3,1,2,2,2,-,-,West,West Health,Ward B,2026-03-27,Blood,XDR
+DEMO-056,3,3,3,3,3,3,1,2,2,2,-,-,West,West Health,Ward C,2026-03-28,Sputum,XDR
+DEMO-057,5,1,1,2,2,2,2,2,2,2,2,2,North,North General,Ward C,2026-03-30,Sputum,XDR
+DEMO-058,5,1,1,2,2,2,2,2,2,2,2,2,South,North General,Outpatient,2026-03-31,Urine,XDR
+DEMO-059,5,5,1,2,2,2,2,2,2,2,2,2,South,South Medical,Outpatient,2026-04-02,Urine,XDR
+DEMO-060,5,5,1,2,2,2,2,2,2,2,2,2,South,South Medical,ICU,2026-04-03,Blood,XDR
+DEMO-061,5,5,5,2,2,2,2,2,2,2,2,2,East,East Clinic,ICU,2026-04-05,Blood,XDR
+DEMO-062,5,5,5,2,2,2,2,2,2,2,2,2,East,West Health,Ward A,2026-04-06,Sputum,XDR
+DEMO-063,5,5,5,5,2,2,2,2,2,2,2,2,West,West Health,Ward A,2026-04-08,Sputum,XDR
+DEMO-064,5,5,5,5,2,2,2,2,2,2,2,2,West,West Health,Ward B,2026-04-09,Urine,XDR
+DEMO-065,5,5,5,5,5,2,2,2,2,2,2,2,North,North General,Ward B,2026-04-11,Urine,XDR
+DEMO-066,5,5,5,5,5,2,2,2,2,2,2,2,South,North General,Ward C,2026-04-12,Blood,XDR
+DEMO-067,5,5,5,5,5,5,2,2,2,2,2,2,South,South Medical,Ward C,2026-04-14,Blood,XDR
+DEMO-068,5,5,5,5,5,5,2,2,2,2,2,2,South,South Medical,Outpatient,2026-04-15,Sputum,XDR
+DEMO-069,5,5,5,5,5,5,5,2,2,2,2,2,East,East Clinic,Outpatient,2026-04-17,Sputum,XDR
+DEMO-070,5,5,5,5,5,5,5,2,2,2,2,2,East,East Clinic,ICU,2026-04-18,Urine,XDR
+DEMO-071,5,5,5,5,5,5,5,5,2,2,2,2,West,West Health,ICU,2026-04-20,Urine,XDR
+DEMO-072,5,5,5,5,5,5,5,5,2,2,2,2,West,North General,Ward A,2026-04-21,Blood,XDR

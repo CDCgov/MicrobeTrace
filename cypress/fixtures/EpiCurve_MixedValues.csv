@@ -1,0 +1,7 @@
+ID,Date,Cases,Total,Group
+sample-1,2025-01-01,3,100,A
+sample-2,2025-01-02,5,120,A
+sample-3,bad-date,7,150,B
+sample-4,2025-01-03,-4,160,B
+sample-5,2025-01-04,not-reported,180,B
+sample-6,2025-01-05,,200,A

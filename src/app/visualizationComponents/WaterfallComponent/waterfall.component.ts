@@ -402,9 +402,7 @@ export class WaterfallComponent extends BaseComponentDirective implements OnInit
         let value = source[k];
 
         if (shouldFormatClusterDistance) {
-          value = this.commonService.tn93PercentageDisplayEnabled('mean_genetic_distance')
-            ? this.commonService.formatDisplayedDistanceValue(source[k], 'mean_genetic_distance')
-            : Number(source[k]).toFixed(3);
+          value = this.commonService.formatDisplayedDistanceValue(source[k], 'mean_genetic_distance');
         } else if (shouldFormatLinksPerNode) {
           value = Number(source[k]).toFixed(3);
         } else if (shouldFormatLinkDistance) {

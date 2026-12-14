@@ -1,0 +1,241 @@
+sample_id,locus01,locus02,locus03,locus04,locus05,locus06,locus07,locus08,locus09,locus10,locus11,locus12,locus13,locus14,locus15,locus16,locus17,locus18,region,facility,ward,collection_date,specimen,resistance,cohort,patient_group,care_status
+RICH-001,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,-,-,-,North,North General,ICU,2026-01-05,Blood,Susceptible,Cohort A,Adult,Inpatient
+RICH-002,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,-,-,-,South,South Medical,Ward A,2026-01-06,Urine,ESBL,Cohort A,Pediatric,Outpatient
+RICH-003,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,-,-,-,East,East Clinic,Ward B,2026-01-07,CSF,MDR,Cohort A,Senior,Transferred
+RICH-004,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,-,-,-,West,West Health,Ward C,2026-01-08,Sputum,Carbapenem-resistant,Cohort A,Adult,Inpatient
+RICH-005,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,-,-,-,Central,Central Hospital,Outpatient,2026-01-09,Wound,Unknown,Cohort A,Pediatric,Outpatient
+RICH-006,2,1,1,1,1,1,1,1,1,1,1,1,1,1,1,-,-,-,North,South Medical,Ward B,2026-01-08,Sputum,ESBL,Cohort B,Pediatric,Transferred
+RICH-007,2,1,1,1,1,1,1,1,1,1,1,1,1,1,1,-,-,-,South,East Clinic,Ward C,2026-01-09,Wound,MDR,Cohort B,Senior,Inpatient
+RICH-008,2,1,1,1,1,1,1,1,1,1,1,1,1,1,1,-,-,-,East,West Health,Outpatient,2026-01-10,Blood,Carbapenem-resistant,Cohort B,Adult,Outpatient
+RICH-009,2,1,1,1,1,1,1,1,1,1,1,1,1,1,1,-,-,-,West,Central Hospital,Emergency,2026-01-11,Urine,Unknown,Cohort B,Pediatric,Transferred
+RICH-010,2,1,1,1,1,1,1,1,1,1,1,1,1,1,1,-,-,-,Central,Riverside Lab,ICU,2026-01-12,CSF,Susceptible,Cohort B,Senior,Inpatient
+RICH-011,1,3,1,1,1,1,1,1,1,1,1,1,1,1,1,-,-,-,North,East Clinic,Outpatient,2026-01-11,Urine,MDR,Cohort C,Senior,Outpatient
+RICH-012,1,3,1,1,1,1,1,1,1,1,1,1,1,1,1,-,-,-,South,West Health,Emergency,2026-01-12,CSF,Carbapenem-resistant,Cohort C,Adult,Transferred
+RICH-013,1,3,1,1,1,1,1,1,1,1,1,1,1,1,1,-,-,-,East,Central Hospital,ICU,2026-01-13,Sputum,Unknown,Cohort C,Pediatric,Inpatient
+RICH-014,1,3,1,1,1,1,1,1,1,1,1,1,1,1,1,-,-,-,West,Riverside Lab,Ward A,2026-01-14,Wound,Susceptible,Cohort C,Senior,Outpatient
+RICH-015,1,3,1,1,1,1,1,1,1,1,1,1,1,1,1,-,-,-,Central,North General,Ward B,2026-01-15,Blood,ESBL,Cohort C,Adult,Transferred
+RICH-016,1,1,4,1,1,1,1,1,1,1,1,1,1,1,1,-,-,-,North,West Health,ICU,2026-01-14,Wound,Carbapenem-resistant,Cohort D,Adult,Inpatient
+RICH-017,1,1,4,1,1,1,1,1,1,1,1,1,1,1,1,-,-,-,South,Central Hospital,Ward A,2026-01-15,Blood,Unknown,Cohort D,Pediatric,Outpatient
+RICH-018,1,1,4,1,1,1,1,1,1,1,1,1,1,1,1,-,-,-,East,Riverside Lab,Ward B,2026-01-16,Urine,Susceptible,Cohort D,Senior,Transferred
+RICH-019,1,1,4,1,1,1,1,1,1,1,1,1,1,1,1,-,-,-,West,North General,Ward C,2026-01-17,CSF,ESBL,Cohort D,Adult,Inpatient
+RICH-020,1,1,4,1,1,1,1,1,1,1,1,1,1,1,1,-,-,-,Central,South Medical,Outpatient,2026-01-18,Sputum,MDR,Cohort D,Pediatric,Outpatient
+RICH-021,1,1,1,5,1,1,1,1,1,1,1,1,1,1,1,-,-,-,North,Central Hospital,Ward B,2026-01-17,CSF,Unknown,Cohort A,Pediatric,Transferred
+RICH-022,1,1,1,5,1,1,1,1,1,1,1,1,1,1,1,-,-,-,South,Riverside Lab,Ward C,2026-01-18,Sputum,Susceptible,Cohort A,Senior,Inpatient
+RICH-023,1,1,1,5,1,1,1,1,1,1,1,1,1,1,1,-,-,-,East,North General,Outpatient,2026-01-19,Wound,ESBL,Cohort A,Adult,Outpatient
+RICH-024,1,1,1,5,1,1,1,1,1,1,1,1,1,1,1,-,-,-,West,South Medical,Emergency,2026-01-20,Blood,MDR,Cohort A,Pediatric,Transferred
+RICH-025,1,1,1,5,1,1,1,1,1,1,1,1,1,1,1,-,-,-,Central,East Clinic,ICU,2026-01-21,Urine,Carbapenem-resistant,Cohort A,Senior,Inpatient
+RICH-026,2,1,1,1,6,1,1,1,1,1,1,1,1,1,1,-,-,-,North,Riverside Lab,Outpatient,2026-01-20,Blood,Susceptible,Cohort B,Senior,Outpatient
+RICH-027,2,1,1,1,6,1,1,1,1,1,1,1,1,1,1,-,-,-,South,North General,Emergency,2026-01-21,Urine,ESBL,Cohort B,Adult,Transferred
+RICH-028,2,1,1,1,6,1,1,1,1,1,1,1,1,1,1,-,-,-,East,South Medical,ICU,2026-01-22,CSF,MDR,Cohort B,Pediatric,Inpatient
+RICH-029,2,1,1,1,6,1,1,1,1,1,1,1,1,1,1,-,-,-,West,East Clinic,Ward A,2026-01-23,Sputum,Carbapenem-resistant,Cohort B,Senior,Outpatient
+RICH-030,2,1,1,1,6,1,1,1,1,1,1,1,1,1,1,-,-,-,Central,West Health,Ward B,2026-01-24,Wound,Unknown,Cohort B,Adult,Transferred
+RICH-031,2,1,1,1,1,7,1,1,1,1,1,1,1,1,1,-,-,-,North,North General,ICU,2026-01-23,Sputum,ESBL,Cohort C,Adult,Inpatient
+RICH-032,2,1,1,1,1,7,1,1,1,1,1,1,1,1,1,-,-,-,South,South Medical,Ward A,2026-01-24,Wound,MDR,Cohort C,Pediatric,Outpatient
+RICH-033,2,1,1,1,1,7,1,1,1,1,1,1,1,1,1,-,-,-,East,East Clinic,Ward B,2026-01-25,Blood,Carbapenem-resistant,Cohort C,Senior,Transferred
+RICH-034,2,1,1,1,1,7,1,1,1,1,1,1,1,1,1,-,-,-,West,West Health,Ward C,2026-01-26,Urine,Unknown,Cohort C,Adult,Inpatient
+RICH-035,2,1,1,1,1,7,1,1,1,1,1,1,1,1,1,-,-,-,Central,Central Hospital,Outpatient,2026-01-27,CSF,Susceptible,Cohort C,Pediatric,Outpatient
+RICH-036,2,1,1,1,6,1,8,1,1,1,1,1,1,1,1,-,-,-,North,South Medical,Ward B,2026-01-26,Urine,MDR,Cohort D,Pediatric,Transferred
+RICH-037,2,1,1,1,6,1,8,1,1,1,1,1,1,1,1,-,-,-,South,East Clinic,Ward C,2026-01-27,CSF,Carbapenem-resistant,Cohort D,Senior,Inpatient
+RICH-038,2,1,1,1,6,1,8,1,1,1,1,1,1,1,1,-,-,-,East,West Health,Outpatient,2026-01-28,Sputum,Unknown,Cohort D,Adult,Outpatient
+RICH-039,2,1,1,1,6,1,8,1,1,1,1,1,1,1,1,-,-,-,West,Central Hospital,Emergency,2026-01-29,Wound,Susceptible,Cohort D,Pediatric,Transferred
+RICH-040,2,1,1,1,6,1,8,1,1,1,1,1,1,1,1,-,-,-,Central,Riverside Lab,ICU,2026-01-30,Blood,ESBL,Cohort D,Senior,Inpatient
+RICH-041,1,3,1,1,9,1,1,1,1,1,1,1,1,1,1,2,-,-,North,East Clinic,Outpatient,2026-01-29,Wound,Carbapenem-resistant,Cohort A,Senior,Outpatient
+RICH-042,1,3,1,1,9,1,1,1,1,1,1,1,1,1,1,2,-,-,South,West Health,Emergency,2026-01-30,Blood,Unknown,Cohort A,Adult,Transferred
+RICH-043,1,3,1,1,9,1,1,1,1,1,1,1,1,1,1,2,-,-,East,Central Hospital,ICU,2026-01-31,Urine,Susceptible,Cohort A,Pediatric,Inpatient
+RICH-044,1,3,1,1,9,1,1,1,1,1,1,1,1,1,1,2,-,-,West,Riverside Lab,Ward A,2026-02-01,CSF,ESBL,Cohort A,Senior,Outpatient
+RICH-045,1,3,1,1,9,1,1,1,1,1,1,1,1,1,1,2,-,-,Central,North General,Ward B,2026-02-02,Sputum,MDR,Cohort A,Adult,Transferred
+RICH-046,1,3,1,1,1,10,1,1,1,1,1,1,1,1,1,2,-,-,North,West Health,ICU,2026-02-01,CSF,Unknown,Cohort B,Adult,Inpatient
+RICH-047,1,3,1,1,1,10,1,1,1,1,1,1,1,1,1,2,-,-,South,Central Hospital,Ward A,2026-02-02,Sputum,Susceptible,Cohort B,Pediatric,Outpatient
+RICH-048,1,3,1,1,1,10,1,1,1,1,1,1,1,1,1,2,-,-,East,Riverside Lab,Ward B,2026-02-03,Wound,ESBL,Cohort B,Senior,Transferred
+RICH-049,1,3,1,1,1,10,1,1,1,1,1,1,1,1,1,2,-,-,West,North General,Ward C,2026-02-04,Blood,MDR,Cohort B,Adult,Inpatient
+RICH-050,1,3,1,1,1,10,1,1,1,1,1,1,1,1,1,2,-,-,Central,South Medical,Outpatient,2026-02-05,Urine,Carbapenem-resistant,Cohort B,Pediatric,Outpatient
+RICH-051,1,1,4,1,11,1,1,1,1,1,1,1,1,1,1,2,-,-,North,Central Hospital,Ward B,2026-02-04,Blood,Susceptible,Cohort C,Pediatric,Transferred
+RICH-052,1,1,4,1,11,1,1,1,1,1,1,1,1,1,1,2,-,-,South,Riverside Lab,Ward C,2026-02-05,Urine,ESBL,Cohort C,Senior,Inpatient
+RICH-053,1,1,4,1,11,1,1,1,1,1,1,1,1,1,1,2,-,-,East,North General,Outpatient,2026-02-06,CSF,MDR,Cohort C,Adult,Outpatient
+RICH-054,1,1,4,1,11,1,1,1,1,1,1,1,1,1,1,2,-,-,West,South Medical,Emergency,2026-02-07,Sputum,Carbapenem-resistant,Cohort C,Pediatric,Transferred
+RICH-055,1,1,4,1,11,1,1,1,1,1,1,1,1,1,1,2,-,-,Central,East Clinic,ICU,2026-02-08,Wound,Unknown,Cohort C,Senior,Inpatient
+RICH-056,1,1,4,1,1,12,1,1,1,1,1,1,1,1,1,2,-,-,North,Riverside Lab,Outpatient,2026-02-07,Sputum,ESBL,Cohort D,Senior,Outpatient
+RICH-057,1,1,4,1,1,12,1,1,1,1,1,1,1,1,1,2,-,-,South,North General,Emergency,2026-02-08,Wound,MDR,Cohort D,Adult,Transferred
+RICH-058,1,1,4,1,1,12,1,1,1,1,1,1,1,1,1,2,-,-,East,South Medical,ICU,2026-02-09,Blood,Carbapenem-resistant,Cohort D,Pediatric,Inpatient
+RICH-059,1,1,4,1,1,12,1,1,1,1,1,1,1,1,1,2,-,-,West,East Clinic,Ward A,2026-02-10,Urine,Unknown,Cohort D,Senior,Outpatient
+RICH-060,1,1,4,1,1,12,1,1,1,1,1,1,1,1,1,2,-,-,Central,West Health,Ward B,2026-02-11,CSF,Susceptible,Cohort D,Adult,Transferred
+RICH-061,1,1,1,5,13,1,1,1,1,1,1,1,1,1,1,2,-,-,North,North General,ICU,2026-02-10,Urine,MDR,Cohort A,Adult,Inpatient
+RICH-062,1,1,1,5,13,1,1,1,1,1,1,1,1,1,1,2,-,-,South,South Medical,Ward A,2026-02-11,CSF,Carbapenem-resistant,Cohort A,Pediatric,Outpatient
+RICH-063,1,1,1,5,13,1,1,1,1,1,1,1,1,1,1,2,-,-,East,East Clinic,Ward B,2026-02-12,Sputum,Unknown,Cohort A,Senior,Transferred
+RICH-064,1,1,1,5,13,1,1,1,1,1,1,1,1,1,1,2,-,-,West,West Health,Ward C,2026-02-13,Wound,Susceptible,Cohort A,Adult,Inpatient
+RICH-065,1,1,1,5,13,1,1,1,1,1,1,1,1,1,1,2,-,-,Central,Central Hospital,Outpatient,2026-02-14,Blood,ESBL,Cohort A,Pediatric,Outpatient
+RICH-066,2,1,1,1,1,7,14,1,1,1,1,1,1,1,1,2,-,-,North,South Medical,Ward B,2026-02-13,Wound,Carbapenem-resistant,Cohort B,Pediatric,Transferred
+RICH-067,2,1,1,1,1,7,14,1,1,1,1,1,1,1,1,2,-,-,South,East Clinic,Ward C,2026-02-14,Blood,Unknown,Cohort B,Senior,Inpatient
+RICH-068,2,1,1,1,1,7,14,1,1,1,1,1,1,1,1,2,-,-,East,West Health,Outpatient,2026-02-15,Urine,Susceptible,Cohort B,Adult,Outpatient
+RICH-069,2,1,1,1,1,7,14,1,1,1,1,1,1,1,1,2,-,-,West,Central Hospital,Emergency,2026-02-16,CSF,ESBL,Cohort B,Pediatric,Transferred
+RICH-070,2,1,1,1,1,7,14,1,1,1,1,1,1,1,1,2,-,-,Central,Riverside Lab,ICU,2026-02-17,Sputum,MDR,Cohort B,Senior,Inpatient
+RICH-071,2,1,1,1,1,7,1,15,1,1,1,1,1,1,1,2,-,-,North,East Clinic,Outpatient,2026-02-16,CSF,Unknown,Cohort C,Senior,Outpatient
+RICH-072,2,1,1,1,1,7,1,15,1,1,1,1,1,1,1,2,-,-,South,West Health,Emergency,2026-02-17,Sputum,Susceptible,Cohort C,Adult,Transferred
+RICH-073,2,1,1,1,1,7,1,15,1,1,1,1,1,1,1,2,-,-,East,Central Hospital,ICU,2026-02-18,Wound,ESBL,Cohort C,Pediatric,Inpatient
+RICH-074,2,1,1,1,1,7,1,15,1,1,1,1,1,1,1,2,-,-,West,Riverside Lab,Ward A,2026-02-19,Blood,MDR,Cohort C,Senior,Outpatient
+RICH-075,2,1,1,1,1,7,1,15,1,1,1,1,1,1,1,2,-,-,Central,North General,Ward B,2026-02-20,Urine,Carbapenem-resistant,Cohort C,Adult,Transferred
+RICH-076,1,3,1,1,1,10,16,1,1,1,1,1,1,1,1,2,-,-,North,West Health,ICU,2026-02-19,Blood,Susceptible,Cohort D,Adult,Inpatient
+RICH-077,1,3,1,1,1,10,16,1,1,1,1,1,1,1,1,2,-,-,South,Central Hospital,Ward A,2026-02-20,Urine,ESBL,Cohort D,Pediatric,Outpatient
+RICH-078,1,3,1,1,1,10,16,1,1,1,1,1,1,1,1,2,-,-,East,Riverside Lab,Ward B,2026-02-21,CSF,MDR,Cohort D,Senior,Transferred
+RICH-079,1,3,1,1,1,10,16,1,1,1,1,1,1,1,1,2,-,-,West,North General,Ward C,2026-02-22,Sputum,Carbapenem-resistant,Cohort D,Adult,Inpatient
+RICH-080,1,3,1,1,1,10,16,1,1,1,1,1,1,1,1,2,-,-,Central,South Medical,Outpatient,2026-02-23,Wound,Unknown,Cohort D,Pediatric,Outpatient
+RICH-081,1,1,4,1,11,1,17,1,1,1,1,1,1,1,1,2,3,-,North,Central Hospital,Ward B,2026-02-22,Sputum,ESBL,Cohort A,Pediatric,Transferred
+RICH-082,1,1,4,1,11,1,17,1,1,1,1,1,1,1,1,2,3,-,South,Riverside Lab,Ward C,2026-02-23,Wound,MDR,Cohort A,Senior,Inpatient
+RICH-083,1,1,4,1,11,1,17,1,1,1,1,1,1,1,1,2,3,-,East,North General,Outpatient,2026-02-24,Blood,Carbapenem-resistant,Cohort A,Adult,Outpatient
+RICH-084,1,1,4,1,11,1,17,1,1,1,1,1,1,1,1,2,3,-,West,South Medical,Emergency,2026-02-25,Urine,Unknown,Cohort A,Pediatric,Transferred
+RICH-085,1,1,4,1,11,1,17,1,1,1,1,1,1,1,1,2,3,-,Central,East Clinic,ICU,2026-02-26,CSF,Susceptible,Cohort A,Senior,Inpatient
+RICH-086,1,1,4,1,11,1,1,18,1,1,1,1,1,1,1,2,3,-,North,Riverside Lab,Outpatient,2026-02-25,Urine,MDR,Cohort B,Senior,Outpatient
+RICH-087,1,1,4,1,11,1,1,18,1,1,1,1,1,1,1,2,3,-,South,North General,Emergency,2026-02-26,CSF,Carbapenem-resistant,Cohort B,Adult,Transferred
+RICH-088,1,1,4,1,11,1,1,18,1,1,1,1,1,1,1,2,3,-,East,South Medical,ICU,2026-02-27,Sputum,Unknown,Cohort B,Pediatric,Inpatient
+RICH-089,1,1,4,1,11,1,1,18,1,1,1,1,1,1,1,2,3,-,West,East Clinic,Ward A,2026-02-28,Wound,Susceptible,Cohort B,Senior,Outpatient
+RICH-090,1,1,4,1,11,1,1,18,1,1,1,1,1,1,1,2,3,-,Central,West Health,Ward B,2026-03-01,Blood,ESBL,Cohort B,Adult,Transferred
+RICH-091,1,1,4,1,1,12,19,1,1,1,1,1,1,1,1,2,3,-,North,North General,ICU,2026-02-28,Wound,Carbapenem-resistant,Cohort C,Adult,Inpatient
+RICH-092,1,1,4,1,1,12,19,1,1,1,1,1,1,1,1,2,3,-,South,South Medical,Ward A,2026-03-01,Blood,Unknown,Cohort C,Pediatric,Outpatient
+RICH-093,1,1,4,1,1,12,19,1,1,1,1,1,1,1,1,2,3,-,East,East Clinic,Ward B,2026-03-02,Urine,Susceptible,Cohort C,Senior,Transferred
+RICH-094,1,1,4,1,1,12,19,1,1,1,1,1,1,1,1,2,3,-,West,West Health,Ward C,2026-03-03,CSF,ESBL,Cohort C,Adult,Inpatient
+RICH-095,1,1,4,1,1,12,19,1,1,1,1,1,1,1,1,2,3,-,Central,Central Hospital,Outpatient,2026-03-04,Sputum,MDR,Cohort C,Pediatric,Outpatient
+RICH-096,1,1,4,1,1,12,1,20,1,1,1,1,1,1,1,2,3,-,North,South Medical,Ward B,2026-03-03,CSF,Unknown,Cohort D,Pediatric,Transferred
+RICH-097,1,1,4,1,1,12,1,20,1,1,1,1,1,1,1,2,3,-,South,East Clinic,Ward C,2026-03-04,Sputum,Susceptible,Cohort D,Senior,Inpatient
+RICH-098,1,1,4,1,1,12,1,20,1,1,1,1,1,1,1,2,3,-,East,West Health,Outpatient,2026-03-05,Wound,ESBL,Cohort D,Adult,Outpatient
+RICH-099,1,1,4,1,1,12,1,20,1,1,1,1,1,1,1,2,3,-,West,Central Hospital,Emergency,2026-03-06,Blood,MDR,Cohort D,Pediatric,Transferred
+RICH-100,1,1,4,1,1,12,1,20,1,1,1,1,1,1,1,2,3,-,Central,Riverside Lab,ICU,2026-03-07,Urine,Carbapenem-resistant,Cohort D,Senior,Inpatient
+RICH-101,1,1,1,5,13,21,1,1,1,1,1,1,1,1,1,2,3,-,North,East Clinic,Outpatient,2026-03-06,Blood,Susceptible,Cohort A,Senior,Outpatient
+RICH-102,1,1,1,5,13,21,1,1,1,1,1,1,1,1,1,2,3,-,South,West Health,Emergency,2026-03-07,Urine,ESBL,Cohort A,Adult,Transferred
+RICH-103,1,1,1,5,13,21,1,1,1,1,1,1,1,1,1,2,3,-,East,Central Hospital,ICU,2026-03-08,CSF,MDR,Cohort A,Pediatric,Inpatient
+RICH-104,1,1,1,5,13,21,1,1,1,1,1,1,1,1,1,2,3,-,West,Riverside Lab,Ward A,2026-03-09,Sputum,Carbapenem-resistant,Cohort A,Senior,Outpatient
+RICH-105,1,1,1,5,13,21,1,1,1,1,1,1,1,1,1,2,3,-,Central,North General,Ward B,2026-03-10,Wound,Unknown,Cohort A,Adult,Transferred
+RICH-106,2,1,1,1,1,7,1,15,22,1,1,1,1,1,1,2,3,-,North,West Health,ICU,2026-03-09,Sputum,ESBL,Cohort B,Adult,Inpatient
+RICH-107,2,1,1,1,1,7,1,15,22,1,1,1,1,1,1,2,3,-,South,Central Hospital,Ward A,2026-03-10,Wound,MDR,Cohort B,Pediatric,Outpatient
+RICH-108,2,1,1,1,1,7,1,15,22,1,1,1,1,1,1,2,3,-,East,Riverside Lab,Ward B,2026-03-11,Blood,Carbapenem-resistant,Cohort B,Senior,Transferred
+RICH-109,2,1,1,1,1,7,1,15,22,1,1,1,1,1,1,2,3,-,West,North General,Ward C,2026-03-12,Urine,Unknown,Cohort B,Adult,Inpatient
+RICH-110,2,1,1,1,1,7,1,15,22,1,1,1,1,1,1,2,3,-,Central,South Medical,Outpatient,2026-03-13,CSF,Susceptible,Cohort B,Pediatric,Outpatient
+RICH-111,1,3,1,1,1,10,16,23,1,1,1,1,1,1,1,2,3,-,North,Central Hospital,Ward B,2026-03-12,Urine,MDR,Cohort C,Pediatric,Transferred
+RICH-112,1,3,1,1,1,10,16,23,1,1,1,1,1,1,1,2,3,-,South,Riverside Lab,Ward C,2026-03-13,CSF,Carbapenem-resistant,Cohort C,Senior,Inpatient
+RICH-113,1,3,1,1,1,10,16,23,1,1,1,1,1,1,1,2,3,-,East,North General,Outpatient,2026-03-14,Sputum,Unknown,Cohort C,Adult,Outpatient
+RICH-114,1,3,1,1,1,10,16,23,1,1,1,1,1,1,1,2,3,-,West,South Medical,Emergency,2026-03-15,Wound,Susceptible,Cohort C,Pediatric,Transferred
+RICH-115,1,3,1,1,1,10,16,23,1,1,1,1,1,1,1,2,3,-,Central,East Clinic,ICU,2026-03-16,Blood,ESBL,Cohort C,Senior,Inpatient
+RICH-116,1,1,1,5,13,21,24,1,1,1,1,1,1,1,1,2,3,-,North,Riverside Lab,Outpatient,2026-03-15,Wound,Carbapenem-resistant,Cohort D,Senior,Outpatient
+RICH-117,1,1,1,5,13,21,24,1,1,1,1,1,1,1,1,2,3,-,South,North General,Emergency,2026-03-16,Blood,Unknown,Cohort D,Adult,Transferred
+RICH-118,1,1,1,5,13,21,24,1,1,1,1,1,1,1,1,2,3,-,East,South Medical,ICU,2026-03-17,Urine,Susceptible,Cohort D,Pediatric,Inpatient
+RICH-119,1,1,1,5,13,21,24,1,1,1,1,1,1,1,1,2,3,-,West,East Clinic,Ward A,2026-03-18,CSF,ESBL,Cohort D,Senior,Outpatient
+RICH-120,1,1,1,5,13,21,24,1,1,1,1,1,1,1,1,2,3,-,Central,West Health,Ward B,2026-03-19,Sputum,MDR,Cohort D,Adult,Transferred
+RICH-121,-,-,-,20,20,20,20,20,20,20,20,20,20,20,20,20,20,20,North,North General,ICU,2026-03-18,CSF,Unknown,Cohort A,Adult,Inpatient
+RICH-122,-,-,-,20,20,20,20,20,20,20,20,20,20,20,20,20,20,20,South,South Medical,Ward A,2026-03-19,Sputum,Susceptible,Cohort A,Pediatric,Outpatient
+RICH-123,-,-,-,20,20,20,20,20,20,20,20,20,20,20,20,20,20,20,East,East Clinic,Ward B,2026-03-20,Wound,ESBL,Cohort A,Senior,Transferred
+RICH-124,-,-,-,20,20,20,20,20,20,20,20,20,20,20,20,20,20,20,West,West Health,Ward C,2026-03-21,Blood,MDR,Cohort A,Adult,Inpatient
+RICH-125,-,-,-,20,20,20,20,20,20,20,20,20,20,20,20,20,20,20,Central,Central Hospital,Outpatient,2026-03-22,Urine,Carbapenem-resistant,Cohort A,Pediatric,Outpatient
+RICH-126,-,-,-,31,20,20,20,20,20,20,20,20,20,20,20,20,20,20,North,South Medical,Ward B,2026-03-21,Blood,Susceptible,Cohort B,Pediatric,Transferred
+RICH-127,-,-,-,31,20,20,20,20,20,20,20,20,20,20,20,20,20,20,South,East Clinic,Ward C,2026-03-22,Urine,ESBL,Cohort B,Senior,Inpatient
+RICH-128,-,-,-,31,20,20,20,20,20,20,20,20,20,20,20,20,20,20,East,West Health,Outpatient,2026-03-23,CSF,MDR,Cohort B,Adult,Outpatient
+RICH-129,-,-,-,31,20,20,20,20,20,20,20,20,20,20,20,20,20,20,West,Central Hospital,Emergency,2026-03-24,Sputum,Carbapenem-resistant,Cohort B,Pediatric,Transferred
+RICH-130,-,-,-,31,20,20,20,20,20,20,20,20,20,20,20,20,20,20,Central,Riverside Lab,ICU,2026-03-25,Wound,Unknown,Cohort B,Senior,Inpatient
+RICH-131,-,-,-,20,32,20,20,20,20,20,20,20,20,20,20,20,20,20,North,East Clinic,Outpatient,2026-03-24,Sputum,ESBL,Cohort C,Senior,Outpatient
+RICH-132,-,-,-,20,32,20,20,20,20,20,20,20,20,20,20,20,20,20,South,West Health,Emergency,2026-03-25,Wound,MDR,Cohort C,Adult,Transferred
+RICH-133,-,-,-,20,32,20,20,20,20,20,20,20,20,20,20,20,20,20,East,Central Hospital,ICU,2026-03-26,Blood,Carbapenem-resistant,Cohort C,Pediatric,Inpatient
+RICH-134,-,-,-,20,32,20,20,20,20,20,20,20,20,20,20,20,20,20,West,Riverside Lab,Ward A,2026-03-27,Urine,Unknown,Cohort C,Senior,Outpatient
+RICH-135,-,-,-,20,32,20,20,20,20,20,20,20,20,20,20,20,20,20,Central,North General,Ward B,2026-03-28,CSF,Susceptible,Cohort C,Adult,Transferred
+RICH-136,-,-,-,20,20,33,20,20,20,20,20,20,20,20,20,20,20,20,North,West Health,ICU,2026-03-27,Urine,MDR,Cohort D,Adult,Inpatient
+RICH-137,-,-,-,20,20,33,20,20,20,20,20,20,20,20,20,20,20,20,South,Central Hospital,Ward A,2026-03-28,CSF,Carbapenem-resistant,Cohort D,Pediatric,Outpatient
+RICH-138,-,-,-,20,20,33,20,20,20,20,20,20,20,20,20,20,20,20,East,Riverside Lab,Ward B,2026-03-29,Sputum,Unknown,Cohort D,Senior,Transferred
+RICH-139,-,-,-,20,20,33,20,20,20,20,20,20,20,20,20,20,20,20,West,North General,Ward C,2026-03-30,Wound,Susceptible,Cohort D,Adult,Inpatient
+RICH-140,-,-,-,20,20,33,20,20,20,20,20,20,20,20,20,20,20,20,Central,South Medical,Outpatient,2026-03-31,Blood,ESBL,Cohort D,Pediatric,Outpatient
+RICH-141,-,-,-,20,20,20,34,20,20,20,20,20,20,20,20,20,20,20,North,Central Hospital,Ward B,2026-03-30,Wound,Carbapenem-resistant,Cohort A,Pediatric,Transferred
+RICH-142,-,-,-,20,20,20,34,20,20,20,20,20,20,20,20,20,20,20,South,Riverside Lab,Ward C,2026-03-31,Blood,Unknown,Cohort A,Senior,Inpatient
+RICH-143,-,-,-,20,20,20,34,20,20,20,20,20,20,20,20,20,20,20,East,North General,Outpatient,2026-04-01,Urine,Susceptible,Cohort A,Adult,Outpatient
+RICH-144,-,-,-,20,20,20,34,20,20,20,20,20,20,20,20,20,20,20,West,South Medical,Emergency,2026-04-02,CSF,ESBL,Cohort A,Pediatric,Transferred
+RICH-145,-,-,-,20,20,20,34,20,20,20,20,20,20,20,20,20,20,20,Central,East Clinic,ICU,2026-04-03,Sputum,MDR,Cohort A,Senior,Inpatient
+RICH-146,-,-,-,31,20,20,20,35,20,20,20,20,20,20,20,20,20,20,North,Riverside Lab,Outpatient,2026-04-02,CSF,Unknown,Cohort B,Senior,Outpatient
+RICH-147,-,-,-,31,20,20,20,35,20,20,20,20,20,20,20,20,20,20,South,North General,Emergency,2026-04-03,Sputum,Susceptible,Cohort B,Adult,Transferred
+RICH-148,-,-,-,31,20,20,20,35,20,20,20,20,20,20,20,20,20,20,East,South Medical,ICU,2026-04-04,Wound,ESBL,Cohort B,Pediatric,Inpatient
+RICH-149,-,-,-,31,20,20,20,35,20,20,20,20,20,20,20,20,20,20,West,East Clinic,Ward A,2026-04-05,Blood,MDR,Cohort B,Senior,Outpatient
+RICH-150,-,-,-,31,20,20,20,35,20,20,20,20,20,20,20,20,20,20,Central,West Health,Ward B,2026-04-06,Urine,Carbapenem-resistant,Cohort B,Adult,Transferred
+RICH-151,-,-,-,31,20,20,20,20,36,20,20,20,20,20,20,20,20,20,North,North General,ICU,2026-04-05,Blood,Susceptible,Cohort C,Adult,Inpatient
+RICH-152,-,-,-,31,20,20,20,20,36,20,20,20,20,20,20,20,20,20,South,South Medical,Ward A,2026-04-06,Urine,ESBL,Cohort C,Pediatric,Outpatient
+RICH-153,-,-,-,31,20,20,20,20,36,20,20,20,20,20,20,20,20,20,East,East Clinic,Ward B,2026-04-07,CSF,MDR,Cohort C,Senior,Transferred
+RICH-154,-,-,-,31,20,20,20,20,36,20,20,20,20,20,20,20,20,20,West,West Health,Ward C,2026-04-08,Sputum,Carbapenem-resistant,Cohort C,Adult,Inpatient
+RICH-155,-,-,-,31,20,20,20,20,36,20,20,20,20,20,20,20,20,20,Central,Central Hospital,Outpatient,2026-04-09,Wound,Unknown,Cohort C,Pediatric,Outpatient
+RICH-156,-,-,-,31,20,20,20,35,20,37,20,20,20,20,20,20,20,20,North,South Medical,Ward B,2026-04-08,Sputum,ESBL,Cohort D,Pediatric,Transferred
+RICH-157,-,-,-,31,20,20,20,35,20,37,20,20,20,20,20,20,20,20,South,East Clinic,Ward C,2026-04-09,Wound,MDR,Cohort D,Senior,Inpatient
+RICH-158,-,-,-,31,20,20,20,35,20,37,20,20,20,20,20,20,20,20,East,West Health,Outpatient,2026-04-10,Blood,Carbapenem-resistant,Cohort D,Adult,Outpatient
+RICH-159,-,-,-,31,20,20,20,35,20,37,20,20,20,20,20,20,20,20,West,Central Hospital,Emergency,2026-04-11,Urine,Unknown,Cohort D,Pediatric,Transferred
+RICH-160,-,-,-,31,20,20,20,35,20,37,20,20,20,20,20,20,20,20,Central,Riverside Lab,ICU,2026-04-12,CSF,Susceptible,Cohort D,Senior,Inpatient
+RICH-161,-,-,-,20,32,20,20,38,20,20,20,20,20,20,20,20,20,20,North,East Clinic,Outpatient,2026-04-11,Urine,MDR,Cohort A,Senior,Outpatient
+RICH-162,-,-,-,20,32,20,20,38,20,20,20,20,20,20,20,20,20,20,South,West Health,Emergency,2026-04-12,CSF,Carbapenem-resistant,Cohort A,Adult,Transferred
+RICH-163,-,-,-,20,32,20,20,38,20,20,20,20,20,20,20,20,20,20,East,Central Hospital,ICU,2026-04-13,Sputum,Unknown,Cohort A,Pediatric,Inpatient
+RICH-164,-,-,-,20,32,20,20,38,20,20,20,20,20,20,20,20,20,20,West,Riverside Lab,Ward A,2026-04-14,Wound,Susceptible,Cohort A,Senior,Outpatient
+RICH-165,-,-,-,20,32,20,20,38,20,20,20,20,20,20,20,20,20,20,Central,North General,Ward B,2026-04-15,Blood,ESBL,Cohort A,Adult,Transferred
+RICH-166,-,-,-,20,32,20,20,20,39,20,20,20,20,20,20,20,20,20,North,West Health,ICU,2026-04-14,Wound,Carbapenem-resistant,Cohort B,Adult,Inpatient
+RICH-167,-,-,-,20,32,20,20,20,39,20,20,20,20,20,20,20,20,20,South,Central Hospital,Ward A,2026-04-15,Blood,Unknown,Cohort B,Pediatric,Outpatient
+RICH-168,-,-,-,20,32,20,20,20,39,20,20,20,20,20,20,20,20,20,East,Riverside Lab,Ward B,2026-04-16,Urine,Susceptible,Cohort B,Senior,Transferred
+RICH-169,-,-,-,20,32,20,20,20,39,20,20,20,20,20,20,20,20,20,West,North General,Ward C,2026-04-17,CSF,ESBL,Cohort B,Adult,Inpatient
+RICH-170,-,-,-,20,32,20,20,20,39,20,20,20,20,20,20,20,20,20,Central,South Medical,Outpatient,2026-04-18,Sputum,MDR,Cohort B,Pediatric,Outpatient
+RICH-171,-,-,-,20,20,33,20,40,20,20,20,20,20,20,20,20,20,20,North,Central Hospital,Ward B,2026-04-17,CSF,Unknown,Cohort C,Pediatric,Transferred
+RICH-172,-,-,-,20,20,33,20,40,20,20,20,20,20,20,20,20,20,20,South,Riverside Lab,Ward C,2026-04-18,Sputum,Susceptible,Cohort C,Senior,Inpatient
+RICH-173,-,-,-,20,20,33,20,40,20,20,20,20,20,20,20,20,20,20,East,North General,Outpatient,2026-04-19,Wound,ESBL,Cohort C,Adult,Outpatient
+RICH-174,-,-,-,20,20,33,20,40,20,20,20,20,20,20,20,20,20,20,West,South Medical,Emergency,2026-04-20,Blood,MDR,Cohort C,Pediatric,Transferred
+RICH-175,-,-,-,20,20,33,20,40,20,20,20,20,20,20,20,20,20,20,Central,East Clinic,ICU,2026-04-21,Urine,Carbapenem-resistant,Cohort C,Senior,Inpatient
+RICH-176,-,-,-,20,20,33,20,20,41,20,20,20,20,20,20,20,20,20,North,Riverside Lab,Outpatient,2026-04-20,Blood,Susceptible,Cohort D,Senior,Outpatient
+RICH-177,-,-,-,20,20,33,20,20,41,20,20,20,20,20,20,20,20,20,South,North General,Emergency,2026-04-21,Urine,ESBL,Cohort D,Adult,Transferred
+RICH-178,-,-,-,20,20,33,20,20,41,20,20,20,20,20,20,20,20,20,East,South Medical,ICU,2026-04-22,CSF,MDR,Cohort D,Pediatric,Inpatient
+RICH-179,-,-,-,20,20,33,20,20,41,20,20,20,20,20,20,20,20,20,West,East Clinic,Ward A,2026-04-23,Sputum,Carbapenem-resistant,Cohort D,Senior,Outpatient
+RICH-180,-,-,-,20,20,33,20,20,41,20,20,20,20,20,20,20,20,20,Central,West Health,Ward B,2026-04-24,Wound,Unknown,Cohort D,Adult,Transferred
+RICH-181,-,-,-,20,20,20,34,42,20,20,20,20,20,20,20,20,20,20,North,North General,ICU,2026-04-23,Sputum,ESBL,Cohort A,Adult,Inpatient
+RICH-182,-,-,-,20,20,20,34,42,20,20,20,20,20,20,20,20,20,20,South,South Medical,Ward A,2026-04-24,Wound,MDR,Cohort A,Pediatric,Outpatient
+RICH-183,-,-,-,20,20,20,34,42,20,20,20,20,20,20,20,20,20,20,East,East Clinic,Ward B,2026-04-25,Blood,Carbapenem-resistant,Cohort A,Senior,Transferred
+RICH-184,-,-,-,20,20,20,34,42,20,20,20,20,20,20,20,20,20,20,West,West Health,Ward C,2026-04-26,Urine,Unknown,Cohort A,Adult,Inpatient
+RICH-185,-,-,-,20,20,20,34,42,20,20,20,20,20,20,20,20,20,20,Central,Central Hospital,Outpatient,2026-04-27,CSF,Susceptible,Cohort A,Pediatric,Outpatient
+RICH-186,-,-,-,31,20,20,20,20,36,43,20,20,20,20,20,20,20,20,North,South Medical,Ward B,2026-04-26,Urine,MDR,Cohort B,Pediatric,Transferred
+RICH-187,-,-,-,31,20,20,20,20,36,43,20,20,20,20,20,20,20,20,South,East Clinic,Ward C,2026-04-27,CSF,Carbapenem-resistant,Cohort B,Senior,Inpatient
+RICH-188,-,-,-,31,20,20,20,20,36,43,20,20,20,20,20,20,20,20,East,West Health,Outpatient,2026-04-28,Sputum,Unknown,Cohort B,Adult,Outpatient
+RICH-189,-,-,-,31,20,20,20,20,36,43,20,20,20,20,20,20,20,20,West,Central Hospital,Emergency,2026-04-29,Wound,Susceptible,Cohort B,Pediatric,Transferred
+RICH-190,-,-,-,31,20,20,20,20,36,43,20,20,20,20,20,20,20,20,Central,Riverside Lab,ICU,2026-04-30,Blood,ESBL,Cohort B,Senior,Inpatient
+RICH-191,-,-,-,31,20,20,20,20,36,20,44,20,20,20,20,20,20,20,North,East Clinic,Outpatient,2026-04-29,Wound,Carbapenem-resistant,Cohort C,Senior,Outpatient
+RICH-192,-,-,-,31,20,20,20,20,36,20,44,20,20,20,20,20,20,20,South,West Health,Emergency,2026-04-30,Blood,Unknown,Cohort C,Adult,Transferred
+RICH-193,-,-,-,31,20,20,20,20,36,20,44,20,20,20,20,20,20,20,East,Central Hospital,ICU,2026-05-01,Urine,Susceptible,Cohort C,Pediatric,Inpatient
+RICH-194,-,-,-,31,20,20,20,20,36,20,44,20,20,20,20,20,20,20,West,Riverside Lab,Ward A,2026-05-02,CSF,ESBL,Cohort C,Senior,Outpatient
+RICH-195,-,-,-,31,20,20,20,20,36,20,44,20,20,20,20,20,20,20,Central,North General,Ward B,2026-05-03,Sputum,MDR,Cohort C,Adult,Transferred
+RICH-196,-,-,-,20,32,20,20,20,39,45,20,20,20,20,20,20,20,20,North,West Health,ICU,2026-05-02,CSF,Unknown,Cohort D,Adult,Inpatient
+RICH-197,-,-,-,20,32,20,20,20,39,45,20,20,20,20,20,20,20,20,South,Central Hospital,Ward A,2026-05-03,Sputum,Susceptible,Cohort D,Pediatric,Outpatient
+RICH-198,-,-,-,20,32,20,20,20,39,45,20,20,20,20,20,20,20,20,East,Riverside Lab,Ward B,2026-05-04,Wound,ESBL,Cohort D,Senior,Transferred
+RICH-199,-,-,-,20,32,20,20,20,39,45,20,20,20,20,20,20,20,20,West,North General,Ward C,2026-05-05,Blood,MDR,Cohort D,Adult,Inpatient
+RICH-200,-,-,-,20,32,20,20,20,39,45,20,20,20,20,20,20,20,20,Central,South Medical,Outpatient,2026-05-06,Urine,Carbapenem-resistant,Cohort D,Pediatric,Outpatient
+RICH-201,-,-,-,20,20,33,20,40,20,46,20,20,20,20,20,20,20,20,North,Central Hospital,Ward B,2026-05-05,Blood,Susceptible,Cohort A,Pediatric,Transferred
+RICH-202,-,-,-,20,20,33,20,40,20,46,20,20,20,20,20,20,20,20,South,Riverside Lab,Ward C,2026-05-06,Urine,ESBL,Cohort A,Senior,Inpatient
+RICH-203,-,-,-,20,20,33,20,40,20,46,20,20,20,20,20,20,20,20,East,North General,Outpatient,2026-05-07,CSF,MDR,Cohort A,Adult,Outpatient
+RICH-204,-,-,-,20,20,33,20,40,20,46,20,20,20,20,20,20,20,20,West,South Medical,Emergency,2026-05-08,Sputum,Carbapenem-resistant,Cohort A,Pediatric,Transferred
+RICH-205,-,-,-,20,20,33,20,40,20,46,20,20,20,20,20,20,20,20,Central,East Clinic,ICU,2026-05-09,Wound,Unknown,Cohort A,Senior,Inpatient
+RICH-206,-,-,-,20,20,33,20,40,20,20,47,20,20,20,20,20,20,20,North,Riverside Lab,Outpatient,2026-05-08,Sputum,ESBL,Cohort B,Senior,Outpatient
+RICH-207,-,-,-,20,20,33,20,40,20,20,47,20,20,20,20,20,20,20,South,North General,Emergency,2026-05-09,Wound,MDR,Cohort B,Adult,Transferred
+RICH-208,-,-,-,20,20,33,20,40,20,20,47,20,20,20,20,20,20,20,East,South Medical,ICU,2026-05-10,Blood,Carbapenem-resistant,Cohort B,Pediatric,Inpatient
+RICH-209,-,-,-,20,20,33,20,40,20,20,47,20,20,20,20,20,20,20,West,East Clinic,Ward A,2026-05-11,Urine,Unknown,Cohort B,Senior,Outpatient
+RICH-210,-,-,-,20,20,33,20,40,20,20,47,20,20,20,20,20,20,20,Central,West Health,Ward B,2026-05-12,CSF,Susceptible,Cohort B,Adult,Transferred
+RICH-211,-,-,-,20,20,33,20,20,41,48,20,20,20,20,20,20,20,20,North,North General,ICU,2026-05-11,Urine,MDR,Cohort C,Adult,Inpatient
+RICH-212,-,-,-,20,20,33,20,20,41,48,20,20,20,20,20,20,20,20,South,South Medical,Ward A,2026-05-12,CSF,Carbapenem-resistant,Cohort C,Pediatric,Outpatient
+RICH-213,-,-,-,20,20,33,20,20,41,48,20,20,20,20,20,20,20,20,East,East Clinic,Ward B,2026-05-13,Sputum,Unknown,Cohort C,Senior,Transferred
+RICH-214,-,-,-,20,20,33,20,20,41,48,20,20,20,20,20,20,20,20,West,West Health,Ward C,2026-05-14,Wound,Susceptible,Cohort C,Adult,Inpatient
+RICH-215,-,-,-,20,20,33,20,20,41,48,20,20,20,20,20,20,20,20,Central,Central Hospital,Outpatient,2026-05-15,Blood,ESBL,Cohort C,Pediatric,Outpatient
+RICH-216,-,-,-,20,20,33,20,20,41,20,49,20,20,20,20,20,20,20,North,South Medical,Ward B,2026-05-14,Wound,Carbapenem-resistant,Cohort D,Pediatric,Transferred
+RICH-217,-,-,-,20,20,33,20,20,41,20,49,20,20,20,20,20,20,20,South,East Clinic,Ward C,2026-05-15,Blood,Unknown,Cohort D,Senior,Inpatient
+RICH-218,-,-,-,20,20,33,20,20,41,20,49,20,20,20,20,20,20,20,East,West Health,Outpatient,2026-05-16,Urine,Susceptible,Cohort D,Adult,Outpatient
+RICH-219,-,-,-,20,20,33,20,20,41,20,49,20,20,20,20,20,20,20,West,Central Hospital,Emergency,2026-05-17,CSF,ESBL,Cohort D,Pediatric,Transferred
+RICH-220,-,-,-,20,20,33,20,20,41,20,49,20,20,20,20,20,20,20,Central,Riverside Lab,ICU,2026-05-18,Sputum,MDR,Cohort D,Senior,Inpatient
+RICH-221,-,-,-,20,20,20,34,42,50,20,20,20,20,20,20,20,20,20,North,East Clinic,Outpatient,2026-05-17,CSF,Unknown,Cohort A,Senior,Outpatient
+RICH-222,-,-,-,20,20,20,34,42,50,20,20,20,20,20,20,20,20,20,South,West Health,Emergency,2026-05-18,Sputum,Susceptible,Cohort A,Adult,Transferred
+RICH-223,-,-,-,20,20,20,34,42,50,20,20,20,20,20,20,20,20,20,East,Central Hospital,ICU,2026-05-19,Wound,ESBL,Cohort A,Pediatric,Inpatient
+RICH-224,-,-,-,20,20,20,34,42,50,20,20,20,20,20,20,20,20,20,West,Riverside Lab,Ward A,2026-05-20,Blood,MDR,Cohort A,Senior,Outpatient
+RICH-225,-,-,-,20,20,20,34,42,50,20,20,20,20,20,20,20,20,20,Central,North General,Ward B,2026-05-21,Urine,Carbapenem-resistant,Cohort A,Adult,Transferred
+RICH-226,-,-,-,31,20,20,20,20,36,20,44,51,20,20,20,20,20,20,North,West Health,ICU,2026-05-20,Blood,Susceptible,Cohort B,Adult,Inpatient
+RICH-227,-,-,-,31,20,20,20,20,36,20,44,51,20,20,20,20,20,20,South,Central Hospital,Ward A,2026-05-21,Urine,ESBL,Cohort B,Pediatric,Outpatient
+RICH-228,-,-,-,31,20,20,20,20,36,20,44,51,20,20,20,20,20,20,East,Riverside Lab,Ward B,2026-05-22,CSF,MDR,Cohort B,Senior,Transferred
+RICH-229,-,-,-,31,20,20,20,20,36,20,44,51,20,20,20,20,20,20,West,North General,Ward C,2026-05-23,Sputum,Carbapenem-resistant,Cohort B,Adult,Inpatient
+RICH-230,-,-,-,31,20,20,20,20,36,20,44,51,20,20,20,20,20,20,Central,South Medical,Outpatient,2026-05-24,Wound,Unknown,Cohort B,Pediatric,Outpatient
+RICH-231,-,-,-,20,32,20,20,20,39,45,52,20,20,20,20,20,20,20,North,Central Hospital,Ward B,2026-05-23,Sputum,ESBL,Cohort C,Pediatric,Transferred
+RICH-232,-,-,-,20,32,20,20,20,39,45,52,20,20,20,20,20,20,20,South,Riverside Lab,Ward C,2026-05-24,Wound,MDR,Cohort C,Senior,Inpatient
+RICH-233,-,-,-,20,32,20,20,20,39,45,52,20,20,20,20,20,20,20,East,North General,Outpatient,2026-05-25,Blood,Carbapenem-resistant,Cohort C,Adult,Outpatient
+RICH-234,-,-,-,20,32,20,20,20,39,45,52,20,20,20,20,20,20,20,West,South Medical,Emergency,2026-05-26,Urine,Unknown,Cohort C,Pediatric,Transferred
+RICH-235,-,-,-,20,32,20,20,20,39,45,52,20,20,20,20,20,20,20,Central,East Clinic,ICU,2026-05-27,CSF,Susceptible,Cohort C,Senior,Inpatient
+RICH-236,-,-,-,20,20,20,34,42,50,53,20,20,20,20,20,20,20,20,North,Riverside Lab,Outpatient,2026-05-26,Urine,MDR,Cohort D,Senior,Outpatient
+RICH-237,-,-,-,20,20,20,34,42,50,53,20,20,20,20,20,20,20,20,South,North General,Emergency,2026-05-27,CSF,Carbapenem-resistant,Cohort D,Adult,Transferred
+RICH-238,-,-,-,20,20,20,34,42,50,53,20,20,20,20,20,20,20,20,East,South Medical,ICU,2026-05-28,Sputum,Unknown,Cohort D,Pediatric,Inpatient
+RICH-239,-,-,-,20,20,20,34,42,50,53,20,20,20,20,20,20,20,20,West,East Clinic,Ward A,2026-05-29,Wound,Susceptible,Cohort D,Senior,Outpatient
+RICH-240,-,-,-,20,20,20,34,42,50,53,20,20,20,20,20,20,20,20,Central,West Health,Ward B,2026-05-30,Blood,ESBL,Cohort D,Adult,Transferred

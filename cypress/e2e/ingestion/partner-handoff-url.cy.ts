@@ -28,6 +28,111 @@ describe('partner handoff URL handling', () => {
     });
   });
 
+  it('opens Map with handed-off coordinate fields and renders the points immediately', () => {
+    const handoffId = 'cypress-map-launch-options-handoff';
+
+    visitAndSeedHandoff(handoffId, {
+      files: [
+        {
+          name: 'mapped-nodes.csv',
+          kind: 'node',
+          mimeType: 'text/csv',
+          contents: [
+            'id,seq,group,Latitude,Longitude',
+            'A,ACTG,alpha,33.7490,-84.3880',
+            'B,ACTA,beta,34.0522,-84.3915',
+          ].join('\n') + '\n',
+        },
+        {
+          name: 'mapped-links.csv',
+          kind: 'link',
+          mimeType: 'text/csv',
+          contents: 'source,target,distance\nA,B,0.02\n',
+        },
+      ],
+      launchOverrides: {
+        defaultView: 'Map',
+        globalSettings: {
+          clusterMinimumSize: 1,
+        },
+        mapSettings: {
+          location: {
+            type: 'coordinates',
+            latitudeField: 'Latitude',
+            longitudeField: 'Longitude',
+          },
+          background: { type: 'none' },
+          network: { showNodes: true, showLinks: false },
+          nodes: {
+            collapse: false,
+            autoExpandSelected: false,
+            transparency: 0.25,
+            jitter: -2,
+            tooltipField: 'group',
+            size: 32,
+          },
+          links: {
+            transparency: 0.5,
+            tooltipField: 'distance',
+          },
+        },
+      },
+    });
+    cy.visit(`/#handoff=${handoffId}`);
+
+    cy.window({ timeout: 120000 })
+      .its('commonService.session.network.isFullyLoaded')
+      .should('equal', true);
+
+    cy.window({ timeout: 120000 }).should((win) => {
+      const commonService = (win as any).commonService;
+      const widgets = commonService.session.style.widgets;
+      const map = commonService.visuals.gisMap;
+
+      expect(commonService.activeTab).to.equal('Map');
+      expect(widgets['default-view']).to.equal('Map');
+      expect(widgets['map-field-lat']).to.equal('Latitude');
+      expect(widgets['map-field-lon']).to.equal('Longitude');
+      expect(widgets['map-field-tract']).to.equal('None');
+      expect(widgets['map-field-zipcode']).to.equal('None');
+      expect(widgets['map-field-county']).to.equal('None');
+      expect(widgets['map-field-state']).to.equal('None');
+      expect(widgets['map-field-country']).to.equal('None');
+      expect(widgets['map-basemap-show']).to.equal(false);
+      expect(widgets['map-satellite-show']).to.equal(false);
+      expect(widgets['map-node-show']).to.equal(true);
+      expect(widgets['map-link-show']).to.equal(false);
+      expect(widgets['map-collapsing-on']).to.equal(false);
+      expect(widgets['map-auto-expand-selected']).to.equal(false);
+      expect(widgets['map-node-transparency']).to.equal(0.25);
+      expect(widgets['map-node-jitter']).to.equal(-2);
+      expect(widgets['map-node-tooltip-variable']).to.equal('group');
+      expect(widgets['map-node-size']).to.equal(32);
+      expect(widgets['map-link-transparency']).to.equal(0.5);
+      expect(widgets['map-link-tooltip-variable']).to.equal('distance');
+
+      expect(map, 'Map component').to.exist;
+      const mapState = JSON.stringify({
+        initialSettingsLoaded: map.initialSettingsLoaded,
+        initialSettingsLoadScheduled: map.initialSettingsLoadScheduled,
+        applyingSettings: map.applyingSettings,
+        selectedLatitude: map.SelectedLatitude,
+        selectedLongitude: map.SelectedLongitude,
+        mapNodes: map.nodes?.length,
+        filteredNodes: commonService.session.data.nodeFilteredValues?.length,
+        hasLeafletMap: Boolean(map.lmap),
+        markerLayers: map.layers.nodes().getLayers().length,
+      });
+      expect(commonService.session.data.nodes.map((node) => [node._lat, node._lon]), mapState).to.deep.equal([
+        [33.749, -84.388],
+        [34.0522, -84.3915],
+      ]);
+      expect(map.layers.nodes().getLayers()).to.have.length(2);
+    });
+
+    cy.location('href').should('not.contain', `handoff=${handoffId}`);
+  });
+
   it('preserves Auspice launch defaults through rendering', () => {
     const handoffId = 'cypress-auspice-launch-handoff';
 
@@ -90,6 +195,122 @@ describe('partner handoff URL handling', () => {
       tn93DistanceDisplayFormat: undefined,
     });
   });
+
+  it('uses MAPLE distances while retaining Newick as tree-only data', () => {
+    const handoffId = 'cypress-maple-network-source-handoff';
+
+    visitAndSeedHandoff(handoffId, {
+      files: [
+        {
+          name: 'syrup-tree.nwk',
+          kind: 'newick',
+          mimeType: 'text/plain',
+          contents: '(A:0.1,B:0.1);',
+        },
+        {
+          name: 'syrup-alignment.maple',
+          kind: 'maple',
+          mimeType: 'text/x-maple',
+          contents: '>REF\nAAAA\n>A\n>B\nT\t1\n',
+        },
+      ],
+      launchOverrides: {
+        defaultView: '2D Network',
+        networkDistanceSource: 'sequences',
+        distanceMetric: 'snps',
+        linkThreshold: 16,
+        globalSettings: {
+          nodeColorBy: 'None',
+          linkColorBy: 'None',
+          nodeShapeBy: 'None',
+        },
+      },
+    });
+    cy.visit(`/#handoff=${handoffId}`);
+
+    cy.window({ timeout: 120000 }).should((win) => {
+      const session = (win as any).commonService.session;
+      const handoffError = win.document.querySelector('.alert-danger')?.textContent?.trim();
+      const files = session.files?.map((file) => file.name).join(', ') || 'none';
+      expect(
+        session.meta?.partnerEmbed?.networkDistanceSource,
+        `handoff error: ${handoffError || 'none'}; files: ${files}`
+      ).to.equal('sequences');
+    });
+    cy.window({ timeout: 120000 })
+      .its('commonService.session.network.isFullyLoaded')
+      .should('equal', true);
+
+    cy.window().should((win) => {
+      const session = (win as any).commonService.session;
+      expect(session.meta.partnerEmbed.networkDistanceSource).to.equal('sequences');
+      expect(session.data.newickString).to.contain('(A:0.1,B:0.1)');
+      expect(session.data.links).to.have.length(1);
+      expect(session.data.links[0].origin).to.deep.equal(['Genetic Distance']);
+      expect(session.data.links[0].distanceOrigin).to.equal('Genetic Distance');
+    });
+  });
+
+  it('uses thresholded molten links without recomputing MAPLE or Newick distances', () => {
+    const handoffId = 'cypress-molten-network-source-handoff';
+
+    visitAndSeedHandoff(handoffId, {
+      files: [
+        {
+          name: 'syrup-tree.nwk',
+          kind: 'newick',
+          mimeType: 'text/plain',
+          contents: '(A:0.1,B:0.1,C:0.2);',
+        },
+        {
+          name: 'thresholded-molten.tsv',
+          kind: 'link',
+          mimeType: 'text/tab-separated-values',
+          contents: 'sequence_1\tsequence_2\tdistance\nA\tA\t0\nA\tB\t1\nB\tA\t1\n',
+          options: {
+            extension: 'tsv',
+            field1: 'sequence_1',
+            field2: 'sequence_2',
+            field3: 'distance',
+          },
+        },
+        {
+          name: 'syrup-alignment.maple',
+          kind: 'maple',
+          mimeType: 'text/x-maple',
+          contents: '>REF\nAAAA\n>A\n>B\nT\t1\n>C\nG\t2\n',
+        },
+      ],
+      launchOverrides: {
+        defaultView: '2D Network',
+        networkDistanceSource: 'links',
+        distanceMetric: 'snps',
+        linkThreshold: 1,
+        globalSettings: {
+          nodeColorBy: 'None',
+          linkColorBy: 'None',
+          nodeShapeBy: 'None',
+        },
+      },
+    });
+    cy.visit(`/#handoff=${handoffId}`);
+
+    cy.window({ timeout: 120000 })
+      .its('commonService.session.meta.partnerEmbed.networkDistanceSource')
+      .should('equal', 'links');
+    cy.window({ timeout: 120000 })
+      .its('commonService.session.network.isFullyLoaded')
+      .should('equal', true);
+
+    cy.window().should((win) => {
+      const session = (win as any).commonService.session;
+      expect(session.meta.partnerEmbed.networkDistanceSource).to.equal('links');
+      expect(session.data.newickString).to.contain('(A:0.1,B:0.1,C:0.2)');
+      expect(session.data.links).to.have.length(1);
+      expect(session.data.links[0].origin).to.deep.equal(['thresholded-molten.tsv']);
+      expect(session.data.links[0].distance).to.equal(1);
+    });
+  });
 });
 
 type HandoffSeedOptions = {
@@ -121,6 +342,7 @@ function assertHandoffLoadedAndUrlCleaned(handoffId: string, expected: ExpectedL
   cy.window({ timeout: 30000 }).should((win) => {
     const widgets = (win as any).commonService?.session?.style?.widgets;
     const meta = (win as any).commonService?.session?.meta;
+    const microbeTrace = (win as any).commonService?.visuals?.microbeTrace;
 
     expect(meta?.partnerEmbed?.datasetName).to.equal('Cypress Partner Dataset');
     expect(widgets?.['default-view']).to.equal('Table');
@@ -140,6 +362,15 @@ function assertHandoffLoadedAndUrlCleaned(handoffId: string, expected: ExpectedL
     if (expected.tn93DistanceDisplayFormat) {
       expect(widgets?.['tn93-distance-display-format']).to.equal(expected.tn93DistanceDisplayFormat);
     }
+
+    expect(microbeTrace?.SelectedColorNodesByVariable).to.equal(expected.nodeColorBy ?? 'group');
+    expect(microbeTrace?.SelectedColorLinksByVariable).to.equal('distance');
+    expect(microbeTrace?.SelectedNodeSymbolVariable).to.equal(expected.nodeShapeBy ?? 'seq');
+    expect(microbeTrace?.SelectedNodeColorVariable).to.equal('#123456');
+    expect(microbeTrace?.SelectedLinkColorVariable).to.equal('#654321');
+    expect(microbeTrace?.SelectedColorVariable).to.equal('#ff00aa');
+    expect(microbeTrace?.SelectedClusterMinimumSizeVariable).to.equal(3);
+    expect(microbeTrace?.SelectedBackgroundColorVariable).to.equal('#abcdef');
   });
 
   cy.location('href').should('not.contain', `handoff=${handoffId}`);

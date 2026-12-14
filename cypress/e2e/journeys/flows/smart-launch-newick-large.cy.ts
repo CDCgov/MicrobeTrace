@@ -31,7 +31,7 @@ const launchSmallTree = (analysisLimit?: number): void => {
   cy.window().its('commonService.session.network.isFullyLoaded').should('eq', true);
 };
 
-describe.skip('Smart Launch Newick analysis above the pair limit (feature disabled)', () => {
+describe('Smart Launch Newick analysis above the pair limit', () => {
   it('uses spanning edges for the same composite recommendation as all pairs', () => {
     let expectedThreshold = 0;
     let expectedScore = 0;
@@ -87,7 +87,7 @@ describe.skip('Smart Launch Newick analysis above the pair limit (feature disabl
     });
   });
 
-  it('shows the renderable Smart Launch recommendation in Global Settings', () => {
+  it('shows the recommended-limit Smart Launch choice in Global Settings', () => {
     let selected = 0;
     visitAppAndAcceptEula();
     cy.loadFiles(smallProfile.files);
@@ -96,7 +96,7 @@ describe.skip('Smart Launch Newick analysis above the pair limit (feature disabl
     cy.window().then((win: any) => {
       win.commonService.session.meta.guardrails = {
         ...(win.commonService.session.meta.guardrails || {}),
-        newickVisibleLinkHardLimit: 10,
+        newickAllLinksRecommendedLimit: 10,
       };
     });
 
@@ -115,8 +115,13 @@ describe.skip('Smart Launch Newick analysis above the pair limit (feature disabl
     openGlobalFilteringTab();
     cy.get('[data-testid="threshold-stability-toggle"]').click({ force: true });
     cy.get('[data-testid="threshold-score-recommendation"]')
-      .should('contain.text', '10-link browser limit')
-      .find('[data-testid="threshold-score-apply"]')
+      .should('contain.text', 'Highest composite score within the 10-link browser limit')
+      .find('[data-testid="threshold-score-preview"]')
+      .should(($button) => {
+        expect(Number($button.attr('data-threshold'))).to.eq(selected);
+      })
+      .click({ force: true });
+    cy.get('[data-testid="threshold-preview-apply"]')
       .should(($button) => {
         expect(Number($button.attr('data-threshold'))).to.eq(selected);
       });

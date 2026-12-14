@@ -75,6 +75,9 @@ function validatePartnerAllowlist(config) {
       if (partnerId !== 'local-dev' && isLocalOrigin) {
         errors.push(`Partner "${partnerId}" may not contain local development origin "${normalizedOrigin}".`);
       }
+      if (partnerId !== 'local-dev' && !normalizedOrigin.startsWith('https://')) {
+        errors.push(`Partner "${partnerId}" origin "${normalizedOrigin}" must use HTTPS.`);
+      }
 
       const existingOwner = originOwners.get(normalizedOrigin);
       if (existingOwner && existingOwner !== partnerId) {

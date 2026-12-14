@@ -1,0 +1,94 @@
+@if (explanation; as evidence) {
+  <aside class="connection-evidence-panel" data-testid="connection-evidence-panel"
+    [attr.data-classification]="evidence.classification"
+    role="dialog" aria-modal="false" aria-labelledby="connection-evidence-heading"
+    (keydown)="onKeydown($event)">
+    <header class="connection-evidence-panel__header">
+      <div>
+        <p class="connection-evidence-panel__eyebrow">Connection evidence</p>
+        <h2 #panelHeading id="connection-evidence-heading" tabindex="-1">
+          {{ evidence.sourceId }}
+          <span [attr.aria-label]="evidence.directed ? 'to' : 'and'">{{ evidence.directed ? '→' : '↔' }}</span>
+          {{ evidence.targetId }}
+        </h2>
+      </div>
+      <button type="button" class="connection-evidence-panel__close" data-testid="connection-evidence-close"
+        aria-label="Close connection evidence" (click)="close()">
+        <i class="pi pi-times" aria-hidden="true"></i>
+      </button>
+    </header>
+
+    <div class="connection-evidence-panel__badges">
+      <span class="evidence-badge evidence-badge--classification"
+        [attr.data-status]="evidence.classification">
+        {{ classificationLabel(evidence.classification) }}
+      </span>
+      <span class="evidence-badge evidence-badge--confidence">
+        {{ confidenceLabel(evidence.confidence) }} confidence
+        <span class="sr-only">in this classification</span>
+      </span>
+    </div>
+
+    @if (!evidence.visible) {
+      <p class="connection-evidence-panel__visibility" role="status">
+        This connection is no longer visible under the current filters or threshold.
+      </p>
+    }
+
+    <p class="connection-evidence-panel__verdict" data-testid="connection-evidence-verdict">
+      {{ evidence.reason }}
+    </p>
+
+    <section aria-labelledby="connection-evidence-dimensions">
+      <h3 id="connection-evidence-dimensions">Evidence reviewed</h3>
+      <div class="connection-evidence-panel__dimensions">
+        @for (dimension of evidence.dimensions; track dimension.dimension) {
+          <article class="evidence-dimension" [attr.data-state]="dimension.state"
+            [attr.data-testid]="'connection-evidence-' + dimension.dimension">
+            <div class="evidence-dimension__heading">
+              <i class="pi" [ngClass]="dimensionIcon(dimension)" aria-hidden="true"></i>
+              <h4>{{ dimension.label }}</h4>
+              <span>{{ stateLabel(dimension.state) }}</span>
+            </div>
+            <p>{{ dimension.summary }}</p>
+            @if (dimension.observed || dimension.expected) {
+              <dl>
+                @if (dimension.observed) {
+                  <div><dt>Observed</dt><dd>{{ dimension.observed }}</dd></div>
+                }
+                @if (dimension.expected) {
+                  <div><dt>Compared with</dt><dd>{{ dimension.expected }}</dd></div>
+                }
+              </dl>
+            }
+          </article>
+        }
+      </div>
+    </section>
+
+    <details class="connection-evidence-panel__provenance">
+      <summary>Method and provenance</summary>
+      <dl>
+        <div><dt>Algorithm</dt><dd>{{ evidence.provenance.algorithm }}</dd></div>
+        @if (evidence.provenance.algorithmVersion) {
+          <div><dt>Algorithm version</dt><dd>{{ evidence.provenance.algorithmVersion }}</dd></div>
+        }
+        @if (evidence.provenance.metric) {
+          <div><dt>Metric</dt><dd>{{ evidence.provenance.metric }}</dd></div>
+        }
+        @if (evidence.provenance.threshold !== undefined) {
+          <div><dt>Threshold</dt><dd>{{ evidence.provenance.threshold }}</dd></div>
+        }
+        <div><dt>Rule set</dt><dd>{{ evidence.provenance.ruleSetId }} ({{ evidence.provenance.ruleSetVersion }})</dd></div>
+        <div>
+          <dt>Sources</dt>
+          <dd>{{ evidence.provenance.sourceNames.length ? evidence.provenance.sourceNames.join(', ') : 'Not provided' }}</dd>
+        </div>
+      </dl>
+    </details>
+
+    <p class="connection-evidence-panel__caution">
+      This assessment describes compatibility of the available evidence. It does not establish direct transmission or causality.
+    </p>
+  </aside>
+}
