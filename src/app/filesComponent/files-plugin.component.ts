@@ -1950,7 +1950,9 @@ export class FilesComponent extends BaseComponentDirective implements OnInit, On
       console.log('launch click not launched ', wasAlreadyLaunched);
     }
 
+    this.SelectedDefaultDistanceMetricVariable = selectedMetricOnLaunch;
     this.commonService.session.style.widgets["default-distance-metric"] = metricOnLaunch;
+    this.SelectedAmbiguityResolutionStrategyVariable = ambiguityOnLaunch;
     this.commonService.session.style.widgets["ambiguity-resolution-strategy"] = ambiguityOnLaunch;
     this.SelectedAmbiguityThresholdVariable = ambiguityThresholdOnLaunch;
     this.commonService.session.style.widgets["ambiguity-threshold"] = ambiguityThresholdOnLaunch;
@@ -1958,9 +1960,11 @@ export class FilesComponent extends BaseComponentDirective implements OnInit, On
       ? minimumOverlapOnLaunch
       : 100;
     this.commonService.session.style.widgets["tn93-minimum-overlap"] = this.SelectedTn93MinimumOverlapVariable;
+    this.SelectedDefaultViewVariable = configuredViewOnLaunch;
     this.commonService.session.style.widgets["default-view"] = viewOnLaunch;
     this.commonService.GlobalSettingsModel.SelectedDistanceMetricVariable = metricOnLaunch;
     this.store.setMetricChanged(metricOnLaunch);
+    this.store.updatecurrentThresholdStepSize(metricOnLaunch);
 
     this.SelectedDefaultDistanceThresholdVariable = thresholdOnLaunch;
     this.commonService.session.style.widgets["link-threshold"] = thresholdOnLaunch;
