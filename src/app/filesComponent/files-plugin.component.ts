@@ -164,13 +164,11 @@ export class FilesComponent extends BaseComponentDirective implements OnInit, On
   ];
   SelectedReferenceTypeVariable: string = "LoadFrom FASTA";
 
-  SelectedRefSeqFileLoadVariable: string = "";
-
-
-  RefSeqIDTypes: any = [
-
-  ];
-  SelectedRefSeqIDVariable: string = "";
+  referenceFileName = 'HXB2';
+  referenceFileError = '';
+  RefSeqIDTypes: Array<{ label: string; value: string }> = [];
+  SelectedRefSeqIDVariable: string | null = null;
+  private referenceFileLoadGeneration = 0;
 
   SelectedAlignerMatchVariable: any = "1";
   SelectedAlignerMismatchVariable: any = 1;
@@ -1008,17 +1006,16 @@ export class FilesComponent extends BaseComponentDirective implements OnInit, On
 
   ngOnInit() {
 
-    this.RefSeqIDTypes.push(
-      { label: 'Pol', value: this.commonService.HXB2.substr(2000, 2100) });
-
-    this.RefSeqIDTypes.push(
-      { label: 'Complete', value: this.commonService.HXB2 });
+    this.RefSeqIDTypes = [
+      { label: 'Pol', value: this.commonService.HXB2.slice(2000, 4100) },
+      { label: 'Complete', value: this.commonService.HXB2 },
+    ];
 
 
     this.SelectedDefaultDistanceThresholdVariable = this.commonService.GlobalSettingsModel.SelectedLinkThresholdVariable;
     this.SelectedDefaultDistanceMetricVariable = this.commonService.GlobalSettingsModel.SelectedDistanceMetricVariable;
     this.loadViewSubscription = this.commonService.LoadViewEvent.subscribe((v) => { this.loadDefaultVisualization(v); });
-    this.commonService.session.data.reference = this.commonService.HXB2.substr(2000, 2100);
+    this.commonService.session.data.reference = this.RefSeqIDTypes[0].value;
 
     if (this.eventEmitterService.subsVar==undefined) {    
       this.eventEmitterService.subsVar = this.eventEmitterService.    
@@ -1090,7 +1087,7 @@ export class FilesComponent extends BaseComponentDirective implements OnInit, On
       this.commonService.session.style.widgets['reference-source-file'] = true;
       this.commonService.session.style.widgets['reference-source-first'] = false;
       this.commonService.session.style.widgets['reference-source-consensus'] = false;
-      this.commonService.session.data.reference = $('#refSeqID').val().toString();
+      this.commonService.session.data.reference = this.SelectedRefSeqIDVariable ?? this.RefSeqIDTypes[0].value;
 
       //debugger;
 
@@ -1112,38 +1109,6 @@ export class FilesComponent extends BaseComponentDirective implements OnInit, On
     });
 
     $('#reference-file-row').hide();
-
-    $('#refSeqFileLoad').on('change', () => {
-
-      //debugger;
-
-      const file = this.commonService.session.files[0];   //this.files[0];
-      let reader = new FileReader();
-      reader.onloadend = (e: any) => {
-        if (e.target.readyState === FileReader.DONE) {
-          this.commonService.parseFASTA(e.target.result).then(nodes => {
-            $('#refSeqID')
-              .html(nodes.map((d, i) => `
-                                <option value="${this.commonService.filterXSS(d.seq)}" ${i === 0 ? "selected" : ""}>${this.commonService.filterXSS(d.id)}</option>
-                              `))
-              .trigger('change');
-          });
-          $('label[for="refSeqFileLoad"]').text(this.commonService.filterXSS(file.name));
-        }
-      };
-      reader.readAsText(file);
-    });
-
-    $('#refSeqID').html(`
-          <option value="${this.commonService.HXB2.substr(2000, 2100)}" selected>Pol</option>
-          <option value="${this.commonService.HXB2}">Complete</option>
-        `).on('change', (e) => {
-
-          //debugger;
-          const target = e.target as HTMLInputElement | HTMLSelectElement | null;
-          this.commonService.session.data.reference = target?.value ?? e.data;
-
-        });
 
     $('#alignment-preview').on('click', () => {
       this.readFastas().then(data => {
@@ -1622,6 +1587,7 @@ export class FilesComponent extends BaseComponentDirective implements OnInit, On
   ngOnDestroy() {
     console.log('---files-plugin.component.ts ngOnDestroy');
 
+    this.referenceFileLoadGeneration++;
     this.destroy$.next();
     this.destroy$.complete();
     //unsubscribe on destroy of files tab
@@ -1725,6 +1691,37 @@ export class FilesComponent extends BaseComponentDirective implements OnInit, On
    */
   showSequenceSettings() {
     this.displaySequenceSettings = !this.displaySequenceSettings;
+  }
+
+  async loadReferenceFasta(event: Event): Promise<void> {
+    const input = event.target as HTMLInputElement;
+    const file = input.files?.[0];
+    if (!file) return;
+
+    input.value = '';
+    const generation = ++this.referenceFileLoadGeneration;
+    this.referenceFileError = '';
+    const sequences: Array<{ id: string; seq: string }> = await file.text()
+      .then(text => this.commonService.parseFASTA(text))
+      .catch(() => []);
+    if (generation !== this.referenceFileLoadGeneration) return;
+
+    const options = sequences
+      .filter(sequence => sequence.seq.length > 0)
+      .map(sequence => ({ label: sequence.id, value: sequence.seq }));
+    if (options.length > 0) {
+      this.RefSeqIDTypes = options;
+      this.referenceFileName = file.name;
+      this.selectReferenceSequence(options[0].value);
+    } else {
+      this.referenceFileError = 'Unable to load a reference sequence from this FASTA file.';
+    }
+    this.refreshTemplateState();
+  }
+
+  selectReferenceSequence(sequence: string): void {
+    this.SelectedRefSeqIDVariable = sequence;
+    this.commonService.session.data.reference = sequence;
   }
 
   /**
@@ -1996,6 +1993,9 @@ export class FilesComponent extends BaseComponentDirective implements OnInit, On
 
     console.log('launch click');
     this.commonService.resetData();
+    if (this.IsReferenceSourceSelected && this.IsReferenceOptionsSelected && this.SelectedRefSeqIDVariable !== null) {
+      this.commonService.session.data.reference = this.SelectedRefSeqIDVariable;
+    }
     this.allelicTreeSessionService.setAnalysis(null);
     this.commonService.session.meta.smartLaunchRecommendation = null;
     this.commonService.session.network.launched = true;

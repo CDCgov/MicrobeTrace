@@ -461,12 +461,18 @@
                                     <div class="col-2" title="Against what sequence should MicrobeTrace align your sequences?">Reference</div>
                                     <div class="col-5">
                                       <div class="custom-file">
-                                        <input type="file" class="custom-file-input" id="refSeqFileLoad" [(ngModel)]="SelectedRefSeqFileLoadVariable">
-                                        <label class="custom-file-label" for="refSeqFileLoad" style="overflow:hidden">HXB2</label>
+                                        <input type="file" class="custom-file-input" id="refSeqFileLoad" (change)="loadReferenceFasta($event)">
+                                        <label class="custom-file-label" for="refSeqFileLoad" style="overflow:hidden">{{ referenceFileName }}</label>
                                       </div>
+                                      @if (referenceFileError) {
+                                        <small class="text-danger" role="alert">{{ referenceFileError }}</small>
+                                      }
                                     </div>
                                     <div class="col-5">
-                                      <p-select id="refSeqID" class="width-percent-100" [options]="RefSeqIDTypes" [(ngModel)]="SelectedRefSeqIDVariable"></p-select>
+                                      <p-select id="refSeqID" class="width-percent-100" [options]="RefSeqIDTypes"
+                                        optionLabel="label" optionValue="value"
+                                        [ngModel]="SelectedRefSeqIDVariable ?? RefSeqIDTypes[0]?.value"
+                                        (ngModelChange)="selectReferenceSequence($event)"></p-select>
                                     </div>
                                   </div>
                                 </p-accordion-content>
