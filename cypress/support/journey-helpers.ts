@@ -688,10 +688,12 @@ export function applyPreLaunchFileSettings(profile: DatasetProfile): void {
   });
 }
 
+const missingNodeCoverageDialog = byTestId(testIds.filesMissingNodeCoverageDialog);
+
 export function continuePastMissingNodeCoverageWarning(): void {
   cy.get('body').then(($body) => {
     const coverageDialog = $body
-      .find(byTestId(testIds.filesMissingNodeCoverageDialog))
+      .find(missingNodeCoverageDialog)
       .filter(':visible')
       .closest('.p-dialog');
 
@@ -706,9 +708,20 @@ export function continuePastMissingNodeCoverageWarning(): void {
 }
 
 export function launchAndWaitForProcessing(timeout = 60000): void {
-  cy.get('#launch', { timeout: 15000 }).should('not.be.disabled');
-  cy.get('#launch').click({ force: true });
+  cy.window().then((win: unknown) => {
+    const { commonService } = win as WinWithMT;
+    const previousGeneration = commonService.getDataLoadGeneration();
+
+    cy.get('#launch', { timeout: 15000 }).should('not.be.disabled').click({ force: true });
+    cy.get('body', { timeout }).should(($body) => {
+      const warningVisible = $body.find(`${missingNodeCoverageDialog}:visible`).length > 0;
+      const launchStarted = commonService.getDataLoadGeneration() !== previousGeneration;
+      expect(warningVisible || launchStarted, 'missing-node warning shown or network load started').to.be.true;
+    });
+  });
+
   continuePastMissingNodeCoverageWarning();
+  cy.get(missingNodeCoverageDialog).should('not.exist');
   cy.get('#loading-information', { timeout }).should('not.exist');
   cy.window({ timeout })
     .its('commonService.session.network.isFullyLoaded')
@@ -1552,37 +1565,42 @@ function cloneHeatmapMatrix(matrix: any, size?: number): any[] {
   ));
 }
 
+function readVisibleStyles(win: unknown): StyleSnapshot {
+  const cyInstance = (win as WinWithMT).cytoscapeInstance as Core;
+  expect(cyInstance, 'cytoscapeInstance').to.exist;
+
+  const visibleNodes = cyInstance
+    .nodes(':visible')
+    .filter((node) => !node.hasClass('parent'));
+  const visibleEdges = cyInstance.edges(':visible');
+
+  return {
+    nodes: visibleNodes.reduce((acc: Record<string, string>, node) => {
+      acc[node.id()] = String(node.style('background-color') || '').replace(/\s+/g, '');
+      return acc;
+    }, {}),
+    nodeShapes: visibleNodes.reduce((acc: Record<string, string>, node) => {
+      acc[node.id()] = String(node.data('shapeKey') || node.style('shape') || '').trim();
+      return acc;
+    }, {}),
+    nodeWidths: visibleNodes.reduce((acc: Record<string, string>, node) => {
+      acc[node.id()] = String(node.style('width') || '').trim();
+      return acc;
+    }, {}),
+    edges: visibleEdges.reduce((acc: Record<string, string>, edge) => {
+      acc[edge.id()] = String(edge.style('line-color') || '').replace(/\s+/g, '');
+      return acc;
+    }, {}),
+  };
+}
+
 export function snapshotVisibleStyles(): Cypress.Chainable<StyleSnapshot> {
-  return cy.window().then((win: unknown) => {
-    const w = win as WinWithMT;
-    const cyInstance = w.cytoscapeInstance as Core;
+  return cy.window().then(readVisibleStyles);
+}
 
-    expect(cyInstance, 'cytoscapeInstance').to.exist;
-
-    const visibleNodes = cyInstance
-      .nodes(':visible')
-      .filter((node) => !node.hasClass('parent'));
-
-    const visibleEdges = cyInstance.edges(':visible');
-
-    return {
-      nodes: visibleNodes.reduce((acc: Record<string, string>, node) => {
-        acc[node.id()] = String(node.style('background-color') || '').replace(/\s+/g, '');
-        return acc;
-      }, {}),
-      nodeShapes: visibleNodes.reduce((acc: Record<string, string>, node) => {
-        acc[node.id()] = String(node.data('shapeKey') || node.style('shape') || '').trim();
-        return acc;
-      }, {}),
-      nodeWidths: visibleNodes.reduce((acc: Record<string, string>, node) => {
-        acc[node.id()] = String(node.style('width') || '').trim();
-        return acc;
-      }, {}),
-      edges: visibleEdges.reduce((acc: Record<string, string>, edge) => {
-        acc[edge.id()] = String(edge.style('line-color') || '').replace(/\s+/g, '');
-        return acc;
-      }, {}),
-    };
+export function assertVisibleStylesRestored(before: StyleSnapshot): void {
+  cy.window().should((win: unknown) => {
+    expect(readVisibleStyles(win), 'rendered styles after reveal').to.deep.equal(before);
   });
 }
 
@@ -1607,6 +1625,36 @@ export function assertVisibleStylePreserved(
 
   Object.entries(after.edges).forEach(([id, lineColor]) => {
     expect(before.edges[id], `edge ${id} color`).to.equal(lineColor);
+  });
+}
+
+export function assertDegreeSizingStillFollowsVisibleDegrees(): void {
+  cy.window().should((win: unknown) => {
+    const { commonService, cytoscapeInstance } = win as WinWithMT;
+    expect(cytoscapeInstance, 'cytoscapeInstance').to.exist;
+    const rankedByDegree = cytoscapeInstance!
+      .nodes(':visible')
+      .filter((node) => !node.hasClass('parent'))
+      .map((node) => ({
+        degree: Number(node.data('degree') ?? 0),
+        width: parseFloat(String(node.style('width'))),
+      }))
+      .sort((a, b) => a.degree - b.degree);
+
+    expect(rankedByDegree.length, 'visible nodes available for degree sizing').to.be.greaterThan(1);
+    const smallest = rankedByDegree[0];
+    const largest = rankedByDegree[rankedByDegree.length - 1];
+    const widgets = commonService.session.style.widgets;
+    const mapNodeSize = (size: number): number => size / 100 * 40 + 10;
+    const expectedMinimumWidth = mapNodeSize(Number(widgets['node-radius-min']));
+    const expectedMaximumWidth = mapNodeSize(Number(widgets['node-radius-max']));
+
+    expect(largest.degree, 'visible degree range').to.be.greaterThan(smallest.degree);
+    expect(largest.width, 'higher visible degree still renders larger').to.be.greaterThan(smallest.width);
+    expect(smallest.width, 'minimum visible degree uses configured minimum size')
+      .to.be.closeTo(expectedMinimumWidth, 1);
+    expect(largest.width, 'maximum visible degree uses configured maximum size')
+      .to.be.closeTo(expectedMaximumWidth, 1);
   });
 }
 

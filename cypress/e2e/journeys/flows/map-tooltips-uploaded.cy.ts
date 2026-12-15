@@ -166,12 +166,15 @@ describe('Journey Flow - Map uploaded tooltip controls', () => {
       links: 4,
     });
 
+    cy.get('#centerMapButton').click();
+
     cy.window().then((win: unknown) => {
       const typedWindow = win as WinWithMap;
       const lmap = typedWindow.commonService.visuals.gisMap.lmap;
       const linkLayer = typedWindow.commonService.visuals.gisMap.layers.links.getLayers()[0];
 
       expect(linkLayer, 'rendered TN93 map link').to.exist;
+      expect(lmap.getBounds().contains(linkLayer.getBounds().getCenter()), 'TN93 link is in the map viewport').to.be.true;
 
       const expectedTooltipValue = typedWindow.commonService.formatDisplayedDistanceValue(linkLayer.data.distance, 'distance');
       expect(expectedTooltipValue, 'formatted TN93 map tooltip value').to.match(/^-?\d+(?:\.\d+)?%$/);

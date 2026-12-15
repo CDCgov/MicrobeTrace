@@ -60,6 +60,7 @@ const hexToRgbString = (hex: string): string => {
 };
 
 const selectPrimeOption = (selector: string, label: string): void => {
+  cy.get(selector).scrollIntoView();
   cy.get(selector).should('be.visible').click({ force: true });
   cy.get('.p-select-overlay:visible', { timeout: 15000 })
     .last()

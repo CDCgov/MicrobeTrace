@@ -92,10 +92,10 @@ export function getRenderedMapNodeContainerPoint(lmap: L.Map, layer: any): L.Poi
 export function getRenderedMapLinkContainerPoint(lmap: L.Map, layer: any): L.Point {
   const rawBounds = layer?._rawPxBounds;
   if (rawBounds?.min && rawBounds?.max) {
-    return L.point(
+    return lmap.layerPointToContainerPoint(L.point(
       (rawBounds.min.x + rawBounds.max.x) / 2,
       (rawBounds.min.y + rawBounds.max.y) / 2,
-    );
+    ));
   }
 
   const bounds = layer?.getBounds?.();

@@ -4,8 +4,10 @@ import { getProfile } from '../datasets/profile';
 import {
   applyStyleFromProfile,
   assertAfterLaunchCounts,
+  assertDegreeSizingStillFollowsVisibleDegrees,
   assertStyleTablesFromProfile,
   assertVisibleStylePreserved,
+  assertVisibleStylesRestored,
   launchProfileToTwoD,
   openGlobalFilteringTab,
   readMetricCount,
@@ -38,7 +40,8 @@ describe('Journey Flow - Style survives Minimum Cluster Size filtering', () => {
     cy.closeGlobalSettings();
     assertStyleTablesFromProfile(profile);
 
-    snapshotVisibleStyles().as('preFilterStyles');
+    assertDegreeSizingStillFollowsVisibleDegrees();
+    snapshotVisibleStyles().as('preFilterStyles', { type: 'static' });
 
     let launchNodeCount = 0;
     let launchLinkCount = 0;
@@ -56,6 +59,7 @@ describe('Journey Flow - Style survives Minimum Cluster Size filtering', () => {
     cy.window().its('commonService.session.style.widgets.cluster-minimum-size').should('equal', 2);
     cy.closeGlobalSettings();
     assertStyleTablesFromProfile(profile);
+    assertDegreeSizingStillFollowsVisibleDegrees();
 
     readMetricCount('#numberOfNodes').then((filteredNodeCount) => {
       expect(filteredNodeCount, 'nodes reduced after minimum cluster filtering').to.be.lessThan(launchNodeCount);
@@ -67,7 +71,7 @@ describe('Journey Flow - Style survives Minimum Cluster Size filtering', () => {
 
     snapshotVisibleStyles().then((afterFilter) => {
       cy.get<StyleSnapshot>('@preFilterStyles').then((before) => {
-        assertVisibleStylePreserved(before, afterFilter);
+        assertVisibleStylePreserved(before, afterFilter, { ignoreNodeWidths: true });
       });
     });
 
@@ -75,6 +79,7 @@ describe('Journey Flow - Style survives Minimum Cluster Size filtering', () => {
     cy.get(byTestId(testIds.filterRevealEverything)).click({ force: true });
     cy.closeGlobalSettings();
     assertStyleTablesFromProfile(profile);
+    assertDegreeSizingStillFollowsVisibleDegrees();
 
     readMetricCount('#numberOfNodes').then((revealedNodeCount) => {
       expect(revealedNodeCount, 'nodes restored after reveal').to.equal(launchNodeCount);
@@ -84,10 +89,8 @@ describe('Journey Flow - Style survives Minimum Cluster Size filtering', () => {
       expect(revealedLinkCount, 'links restored after reveal').to.equal(launchLinkCount);
     });
 
-    snapshotVisibleStyles().then((afterReveal) => {
-      cy.get<StyleSnapshot>('@preFilterStyles').then((before) => {
-        assertVisibleStylePreserved(before, afterReveal);
-      });
+    cy.get<StyleSnapshot>('@preFilterStyles').then((before) => {
+      assertVisibleStylesRestored(before);
     });
   });
 });

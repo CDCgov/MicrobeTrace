@@ -4,6 +4,7 @@ import { getProfile } from '../datasets/profile';
 import {
   applyStyleFromProfile,
   assertAfterLaunchCounts,
+  assertDegreeSizingStillFollowsVisibleDegrees,
   assertMetricCount,
   assertStyleTablesFromProfile,
   assertStyleWidgetsFromProfile,
@@ -37,37 +38,6 @@ describe('Journey Flow - Style survives threshold filtering', () => {
         fileName: 'imported-filter.style',
         mimeType: 'application/json',
       }, { force: true });
-    });
-  };
-
-  const assertDegreeSizingStillFollowsVisibleDegrees = (): void => {
-    cy.window().then((win: any) => {
-      const cyInstance = win.cytoscapeInstance;
-      const rankedByDegree = cyInstance
-        .nodes()
-        .filter((node: any) => !node.hasClass('parent') && node.visible())
-        .map((node: any) => ({
-          id: String(node.id()),
-          degree: Number(node.data('degree') ?? 0),
-          width: parseFloat(String(node.style('width'))),
-        }))
-        .sort((a: any, b: any) => a.degree - b.degree);
-
-      expect(rankedByDegree.length, 'visible nodes available for degree sizing').to.be.greaterThan(1);
-
-      const smallest = rankedByDegree[0];
-      const largest = rankedByDegree[rankedByDegree.length - 1];
-      const widgets = win.commonService.session.style.widgets;
-      const mapNodeSize = (size: number): number => size / 100 * 40 + 10;
-      const expectedMinimumWidth = mapNodeSize(Number(widgets['node-radius-min']));
-      const expectedMaximumWidth = mapNodeSize(Number(widgets['node-radius-max']));
-
-      expect(largest.degree, 'visible degree range after threshold').to.be.greaterThan(smallest.degree);
-      expect(largest.width, 'higher visible degree still renders larger after threshold').to.be.greaterThan(smallest.width);
-      expect(smallest.width, 'minimum visible degree uses configured minimum size')
-        .to.be.closeTo(expectedMinimumWidth, 1);
-      expect(largest.width, 'maximum visible degree uses configured maximum size')
-        .to.be.closeTo(expectedMaximumWidth, 1);
     });
   };
 
