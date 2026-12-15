@@ -256,6 +256,36 @@ describe('File Handling and Processing', () => {
     cy.get('#sequence-controls-modal').should('not.be.visible');
   });
 
+  it('loads a reference FASTA and keeps its labels as text', () => {
+    const firstLabel = 'Reference "A" & 2 < 4';
+    const fileName = 'references.fasta';
+
+    loadNodeFile();
+    cy.contains('button', 'Sequence Controls').click();
+    cy.get('#sequence-controls-modal').contains('.nav-link', 'Alignment').click();
+    cy.get('#sequence-controls-modal').contains(/^Smith-Waterman$/).click();
+    cy.get('#sequence-controls-modal').contains('p-accordion-header', 'Reference Source Options').click();
+    cy.get('#sequence-controls-modal').contains('p-accordion-header', /^Reference Options$/).click();
+    cy.get('#refSeqID').should('contain.text', 'Pol');
+
+    cy.get('#refSeqFileLoad').selectFile({
+      contents: Cypress.Buffer.from(`>${firstLabel}\nACGT\n>Reference B\nTGCA\n`),
+      fileName,
+    }, { force: true });
+
+    cy.get('label[for="refSeqFileLoad"]').should('have.text', fileName);
+    cy.get('#refSeqID').should('contain.text', firstLabel).click();
+    cy.contains('[role="option"]', firstLabel).should('be.visible');
+    cy.window().its('commonService.session.data.reference').should('equal', 'ACGT');
+    cy.contains('[role="option"]', 'Reference B').click();
+    cy.window().its('commonService.session.data.reference').should('equal', 'TGCA');
+
+    cy.get('#sequence-controls-modal').contains('button', 'Confirm').click();
+    cy.get('#launch').click();
+    cy.window({ timeout: 30000 }).its('commonService.session.network.isFullyLoaded').should('be.true');
+    cy.window().its('commonService.session.data.reference').should('equal', 'TGCA');
+  });
+
   it('opens and closes the file settings modal', () => {
     loadNodeFile();
 
