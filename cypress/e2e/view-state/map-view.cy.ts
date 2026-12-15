@@ -10,6 +10,36 @@ const selectCategoricalColorScale = (target: 'node' | 'link'): void => {
   cy.contains('li[role="option"]', 'Categorical', { timeout: 10000 }).click();
 };
 
+function commitGlobalMapColor(target: 'node' | 'link', color: string): void {
+  const widget = `${target}-color`;
+  const updateMethod = target === 'node' ? 'updateNodeColors' : 'updateLinkColor';
+
+  cy.window().then((win: any) => {
+    const common = win.commonService;
+    const previousColor = common.session.style.widgets[widget];
+    const redraw = cy.spy(common.visuals.gisMap, updateMethod);
+
+    cy.get(`#${widget}`).should('be.visible').then(($picker) => {
+      const picker = $picker.get(0) as HTMLInputElement;
+      for (const preview of ['#000000', '#000001', '#000002']) {
+        picker.value = preview;
+        picker.dispatchEvent(new Event('input', { bubbles: true }));
+      }
+      expect(common.session.style.widgets[widget], 'saved color during preview').to.equal(previousColor);
+      expect(redraw, 'map updates during preview').not.to.have.been.called;
+
+      picker.value = color;
+      picker.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+
+    cy.then(() => {
+      expect(common.session.style.widgets[widget], 'saved color after selection').to.equal(color);
+      expect(redraw, 'map updates after selection').to.have.been.calledOnce;
+      redraw.restore();
+    });
+  });
+}
+
 const findClusteredMapNodeTarget = (mapView: any, excludedNodeIds: string[] = []): string => {
   const markerClusterGroup = mapView.layers.markerClusterGroup;
   const excluded = new Set(excludedNodeIds);
@@ -916,26 +946,19 @@ describe('Map View', () => {
     });
 
     // Map node colors should be mappable and remappable
-    it('should update node color to red', () => {
+    it('updates map node color once when the selection is committed', () => {
       cy.get('#node-color-variable').click()
       cy.get('li[role="option"]').contains('None').click()
 
-      cy.wait(250);
-      cy.get('#node-color').invoke('val', '#ff0000').trigger('input');
-
-      // wait for the session model to update
-      cy.window().its('commonService.session.style.widgets.node-color', { timeout: 5000 })
-        .should('equal', '#ff0000');
+      commitGlobalMapColor('node', '#ff0000');
 
       // check collapsed markers (markerClusterGroup -> internal featureGroup layers)
       cy.window().its('commonService.visuals.gisMap.layers.markerClusterGroup._featureGroup._layers', { timeout: 5000 })
         .should(layers => {
-          Object.values(layers).forEach((layer: any) => {
-            if (layer._childCount > 0) {
-              return;
-            } else {
-              expect(layer.options.fillColor).to.equal('#ff0000');
-            }
+          const nodeLayers = Object.values(layers).filter((layer: any) => !(layer._childCount > 0));
+          expect(nodeLayers, 'visible map nodes').not.to.be.empty;
+          nodeLayers.forEach((layer: any) => {
+            expect(layer.options.fillColor).to.equal('#ff0000');
           });
         });
 
@@ -1004,22 +1027,23 @@ describe('Map View', () => {
     })
 
     // Map link colors should be mappable and remappable
-    it('should update link colors to red', () => {
+    it('updates map link color once when the selection is committed', () => {
       cy.get('#link-tooltip-variable').click()
       cy.get('li[role="option"]').contains('None').click()
 
-      cy.wait(250);
-      cy.get('#link-color').invoke('val', '#ff0000').trigger('input');
-      cy.wait(100);
+      commitGlobalMapColor('link', '#ff0000');
 
       cy.closeGlobalSettings();
       if (takeScreenshots) cy.screenshot('map/links-color-red', { overwrite: true})
 
       cy.window().its('commonService.visuals.gisMap.layers.links._layers', { timeout: 5000 })
-        .should(layers => { Object.values(layers).forEach((layer: any) => {
-          expect(layer.options.color).to.equal('#ff0000');
+        .should(layers => {
+          const linkLayers = Object.values(layers);
+          expect(linkLayers, 'visible map links').not.to.be.empty;
+          linkLayers.forEach((layer: any) => {
+            expect(layer.options.color).to.equal('#ff0000');
+          });
         });
-      });
     })
 
     it('should update link colors variable to Cluster and then change one of the colors', () => {

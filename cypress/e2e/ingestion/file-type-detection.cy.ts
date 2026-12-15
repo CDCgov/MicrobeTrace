@@ -1,5 +1,7 @@
 /// <reference types="cypress" />
 
+import { byTestId, testIds } from '../../support/selectors';
+
 describe('File Type Detection', () => {
   const metadataFile = 'CaseMetadata.csv';
   const mapleFile = 'simple-alignment.maple';
@@ -70,6 +72,14 @@ describe('File Type Detection', () => {
     cy.get(`[id="file-${moltenFile}-field-3"]`).should('have.value', 'distance');
 
     cy.get('#launch').click({ force: true });
+    cy.get(byTestId(testIds.filesMissingNodeDataSection))
+      .should('be.visible')
+      .find('li')
+      .should(($items) => {
+        expect($items.toArray().map((item) => item.textContent?.trim()))
+          .to.deep.equal(['sample-a', 'sample-b', 'sample-c']);
+      });
+    cy.get(byTestId(testIds.filesMissingNodeCoverageContinue)).click();
 
     cy.window({ timeout: 30000 }).should((win) => {
       const commonService = (win as any).commonService;

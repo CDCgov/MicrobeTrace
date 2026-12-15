@@ -194,6 +194,12 @@ describe('GraphML import/export', () => {
       .should('be.checked');
 
     cy.get('#launch').should('not.be.disabled').click({ force: true });
+    cy.get(byTestId(testIds.filesMissingLinkInformationSection))
+      .should('be.visible')
+      .find('li')
+      .should('have.length', 1)
+      .and('have.text', 'Parent');
+    cy.get(byTestId(testIds.filesMissingNodeCoverageContinue)).click();
 
     cy.contains('.p-dialog-title', 'Network Import Warnings', { timeout: 30000 })
       .should('be.visible')
