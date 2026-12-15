@@ -594,7 +594,15 @@ available if a user later raises the MicrobeTrace threshold.
 ### Sending MAPLE output from Syrup
 
 MAPLE is the preferred alignment handoff when Syrup already has reference-relative
-output. It avoids serializing a complete aligned sequence for every sample:
+output. It avoids serializing a complete aligned sequence for every sample.
+The `syrup` partner ID accepts handoffs from the dedicated Syrup application at
+`https://syrup.cpg.org.au` and from the CPG Portal at
+`https://portal.cpg.unimelb.edu.au`. These are exact browser origins; paths on
+either host do not need separate entries, while other schemes, hosts, or ports
+remain rejected.
+
+For the standard MAPLE plus Newick workflow, use MAPLE-derived distances for
+the 2D Network and retain Newick for the Phylogenetic Tree:
 
 ```js
 await MicrobeTraceEmbed.open({

@@ -10,6 +10,9 @@ const { getRouteHeaders } = require('./serve-partner-embed-demo');
 const repoRoot = path.resolve(__dirname, '..');
 const sdkCode = fs.readFileSync(path.join(repoRoot, 'src/assets/embed/microbetrace-embed.js'), 'utf8');
 const receiverCode = fs.readFileSync(path.join(repoRoot, 'src/assets/embed/receiver.js'), 'utf8');
+const partnerAllowlist = JSON.parse(
+  fs.readFileSync(path.join(repoRoot, 'src/assets/embed/partner-allowlist.json'), 'utf8')
+);
 
 test('isolated partner demo limits COOP and COEP to the analysis route', () => {
   assert.deepEqual(getRouteHeaders('/isolated.html'), {
@@ -525,6 +528,13 @@ test('partner allowlist validator requires HTTPS for production partners', () =>
   });
 
   assert.ok(errors.some((error) => error.includes('must use HTTPS')));
+});
+
+test('Syrup partner allowlist covers the dedicated app and CPG Portal', () => {
+  assert.deepEqual(partnerAllowlist.partners.syrup.origins, [
+    'https://syrup.cpg.org.au',
+    'https://portal.cpg.unimelb.edu.au',
+  ]);
 });
 
 function createSdkContext(overrides = {}) {
