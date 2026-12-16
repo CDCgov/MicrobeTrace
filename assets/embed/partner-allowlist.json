@@ -19,7 +19,8 @@
     },
     "syrup": {
       "origins": [
-        "https://syrup.cpg.org.au"
+        "https://syrup.cpg.org.au",
+        "https://portal.cpg.unimelb.edu.au"
       ]
     },
     "maage": {
