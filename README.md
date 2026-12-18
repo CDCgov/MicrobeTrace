@@ -9,10 +9,9 @@ Developed By ([some folks](https://github.com/CDCgov/MicrobeTrace/blob/master/hu
 ## To Use MicrobeTrace:
 
 * **[Launch MicrobeTrace](https://microbetrace.cdc.gov/MicrobeTrace/)**
-* [Download Sample Data](https://github.com/CDCgov/MicrobeTrace/raw/master/demo/MicrobetraceDemoData.zip)
-* [Download Sample COVID Data](https://github.com/CDCgov/MicrobeTrace/raw/master/demo/COVID%20Dummy%20Data.zip)
+* [Download Sample Data](https://github.com/CDCgov/MicrobeTrace/raw/master/DemoFilesForGithub.zip)
 * [View the Help Wiki](https://github.com/CDCgov/MicrobeTrace/wiki)
-* [Read the Latest Manual](https://github.com/CDCgov/MicrobeTrace/raw/master/docs/MicrobeTrace_Manual.pdf)
+* [Read the Latest Manual](https://github.com/CDCgov/MicrobeTrace/blob/dev/docs/MicrobeTrace2.0UserManual_2026_FINAL_508pass.pdf)
 * [Watch and follow along with the webinar](https://www.youtube.com/watch?v=5E-_Kb7yvHU)
 * [Watch how to use MicrobeTrace for COVID-19](https://www.youtube.com/watch?v=he0Yq5yvToc)
 * [Cite MicrobeTrace](https://github.com/CDCgov/MicrobeTrace/wiki/Cite-MicrobeTrace)
@@ -20,16 +19,13 @@ Developed By ([some folks](https://github.com/CDCgov/MicrobeTrace/blob/master/hu
 ## To Spread the Word:
 
 * [View the MicrobeTrace Flyer](https://github.com/CDCgov/MicrobeTrace/blob/master/docs/MicrobeTrace%20Flyer_Sept_2019.pdf)
-* [Read our Reports](https://medium.com/microbetrace-reports/latest)
-* [Connect with our User Community](https://www.reddit.com/r/MicrobeTrace/)
 
 ## To Help Us Build:
 
 * [Report Bugs or Request Features](https://github.com/CDCgov/MicrobeTrace/issues)
-* [Request Access to Our Slack](mailto:microbetrace@cdc.gov?subject=Slack%20Request&body=Hello!%0AI'd%20like%20an%20invitation%20to%20join%20the%20MicrobeTrace%20Slack%20Channel%2C%20please.%0AThank%20you!)
+* [Integrate the Partner Embed Button](docs/integrations/partner-embed-integration.md)
 * [Deploy Your Own Instance of MicrobeTrace](https://github.com/CDCgov/MicrobeTrace/wiki/z-Deployment)
 * [Help us Develop MicrobeTrace](https://github.com/CDCgov/MicrobeTrace/wiki/z-Development)
-* [Integrate the Partner Embed Button](docs/integrations/partner-embed-integration.md)
 
 ## Public Domain
 This project constitutes a work of the United States Government and is not
